@@ -13,7 +13,7 @@ from main_api.application import (
     authorize_app_request,
 )
 from main_api.application.notification_delivery import ExternalDeliveryError
-from platform_core.authorization import resolve_business_app_id
+from platform_core.authorization import app_permission_catalog, resolve_business_app_id
 from platform_core.contracts import IdentityEntryKind, PUBLIC_API_V1
 from platform_core.security import get_auth_context
 
@@ -200,15 +200,18 @@ def _actor(request: Request) -> str:
     return actor_id
 
 
-async def _require_platform(request: Request, permission_code: str) -> str:
+async def _require_platform(request: Request, permission_code: str, *additional_permissions: str) -> str:
     context = get_auth_context(request)
     if context.entry_kind != IdentityEntryKind.PLATFORM:
         raise HTTPException(403, {"code": "PLATFORM_SESSION_REQUIRED", "message": "请使用平台会话"})
     actor_id = _actor(request)
     try:
-        await _access(request).require_platform(user_id=actor_id, permission_code=permission_code)
+        snapshot = await _access(request).require_platform(user_id=actor_id, permission_code=permission_code)
     except AccessDeniedError as exc:
         raise HTTPException(403, {"code": "PLATFORM_PERMISSION_DENIED", "permission": permission_code}) from exc
+    for required in additional_permissions:
+        if required not in snapshot.permissions:
+            raise HTTPException(403, {"code": "PLATFORM_PERMISSION_DENIED", "permission": required})
     return actor_id
 
 
@@ -353,6 +356,62 @@ async def delete_platform_role(role_code: str, request: Request):
 async def list_applications(request: Request):
     await _require_platform(request, "platform:app_manage")
     return await _call(lambda: _management(request).list_applications())
+
+
+@router.get(f"{PUBLIC_API_V1}/platform/apps/{{app_id}}/permissions")
+async def list_platform_app_permissions(app_id: str, request: Request):
+    await _require_platform(request, "platform:role_manage", "platform:app_manage")
+    app_id = _canonical_app_id(app_id)
+    return await _call(lambda: _management(request).list_permissions(
+        app_id=app_id, require_active_app=True,
+    ))
+
+
+@router.get(f"{PUBLIC_API_V1}/platform/apps/{{app_id}}/roles")
+async def list_platform_app_roles(app_id: str, request: Request):
+    await _require_platform(request, "platform:role_manage", "platform:app_manage")
+    app_id = _canonical_app_id(app_id)
+    return await _call(lambda: _management(request).list_roles(
+        app_id=app_id, require_active_app=True,
+    ))
+
+
+def _platform_app_assignable_permissions(app_id: str) -> frozenset[str]:
+    # 平台治理仅可配置目标 App 规范允许的自定义权限，不授予业务会话。
+    return frozenset(item.code for item in app_permission_catalog(app_id) if item.custom_assignable)
+
+
+@router.post(f"{PUBLIC_API_V1}/platform/apps/{{app_id}}/roles", status_code=status.HTTP_201_CREATED)
+async def create_platform_app_role(
+    app_id: str, payload: RoleCreatePayload, request: Request, response: Response,
+):
+    actor_id = await _require_platform(request, "platform:role_manage", "platform:app_manage")
+    app_id = _canonical_app_id(app_id)
+    result = await _call(lambda: _management(request).create_role(
+        app_id=app_id, role_code=payload.role_code,
+        display_name=payload.display_name, permission_codes=payload.permissions,
+        assignable_permissions=_platform_app_assignable_permissions(app_id), actor_id=actor_id,
+    ))
+    response.headers["ETag"] = f'"rv-{result["row_version"]}"'
+    return result
+
+
+@router.put(f"{PUBLIC_API_V1}/platform/apps/{{app_id}}/roles/{{role_code}}")
+async def update_platform_app_role(
+    app_id: str, role_code: str, payload: AppRoleUpdatePayload,
+    request: Request, response: Response,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+):
+    actor_id = await _require_platform(request, "platform:role_manage", "platform:app_manage")
+    app_id = _canonical_app_id(app_id)
+    result = await _call(lambda: _management(request).update_role(
+        app_id=app_id, role_code=role_code,
+        display_name=payload.display_name, status="ACTIVE", permission_codes=payload.permissions,
+        assignable_permissions=_platform_app_assignable_permissions(app_id),
+        actor_id=actor_id, expected_version=_expected_role_version(if_match),
+    ))
+    response.headers["ETag"] = f'"rv-{result["row_version"]}"'
+    return result
 
 
 @router.patch(f"{PUBLIC_API_V1}/platform/apps/{{app_id}}/status")

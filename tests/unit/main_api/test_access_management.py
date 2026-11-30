@@ -6,12 +6,15 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from main_api.application import AccessManagementError, AccessManagementService
+from main_api.app import create_main_api_app
+from main_api.application import AccessControlService, AccessManagementError, AccessManagementService
 from main_api.entities.access_control import PermissionEntity
 from main_api.persistence.uow import create_main_api_uow
+from platform_core.contracts import AuthContext, IdentityEntryKind, PrincipalKind
 
 
 class _Access:
@@ -127,7 +130,7 @@ class _Access:
         return self.role_permissions.get((app_id, role_code), ())
 
     async def list_permissions(self, *, app_id):
-        return self.permissions
+        return [row for row in self.permissions if getattr(row, "app_id", app_id) == app_id]
 
     async def add_role(self, row):
         self.roles[(row.app_id, row.role_code)] = row
@@ -303,6 +306,138 @@ class PermissionCatalogTest(unittest.IsolatedAsyncioTestCase):
                 )
                 adapter.rollback.assert_awaited_once()
                 adapter.close.assert_awaited_once()
+
+
+class PlatformAppRoleRouteTest(unittest.TestCase):
+    base = "/api/v1/platform/apps/media-studio"
+    headers = {"Authorization": "Bearer isolated-platform"}
+    create_payload = {
+        "role_code": "reviewer", "display_name": "媒体审核员",
+        "permissions": ["media_studio:use", "media_studio:media_read"],
+    }
+
+    def setUp(self):
+        async def authenticate(request):
+            token = request.headers.get("Authorization")
+            if token not in {"Bearer isolated-platform", "Bearer isolated-business"}:
+                return None
+            platform = token == "Bearer isolated-platform"
+            return AuthContext(
+                principal_kind=PrincipalKind.PORTAL, client_id="isolated-user", api_key_id="user-jwt",
+                request_id="permission-contract", trace_id="permission-contract",
+                entry_kind=IdentityEntryKind.PLATFORM if platform else IdentityEntryKind.BUSINESS,
+                app_id=None if platform else "media_studio", domain_id=None if platform else "1",
+                asserted_user_id="ADMIN" if platform else "MEDIA_OWNER",
+            )
+
+        async def validate_domain(domain_id):
+            return domain_id == "1"
+
+        self.uow = _Uow()
+        self.uow.access.platform_permissions["ADMIN"] = {
+            "platform:role_manage", "platform:app_manage",
+        }
+        base_codes = {
+            "aiops": ("use",),
+            "knowledge_retrieval": ("use",),
+            "media_studio": ("use", "media_read", "role_manage"),
+        }
+        self.uow.access.permissions = [
+            SimpleNamespace(app_id=app_id, permission_code=f"{app_id}:{code}", display_name=code)
+            for app_id, codes in base_codes.items() for code in codes
+        ]
+        for app_id in base_codes:
+            self.uow.access.apps[app_id] = SimpleNamespace(status="ACTIVE")
+            self.uow.access.roles[(app_id, "app_user")] = SimpleNamespace(
+                app_id=app_id, role_code="app_user", display_name="应用用户",
+                status="ACTIVE", is_system="Y", row_version=1, scope_policy="SELECTABLE",
+            )
+        factory = lambda: self.uow
+        app = create_main_api_app(
+            domain_validator=validate_domain, enable_access_log=False,
+            test_authenticator=authenticate,
+        )
+        app.state.access_control_service = AccessControlService(uow_factory=factory)
+        app.state.access_management_service = AccessManagementService(uow_factory=factory)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+
+    def test_platform_catalogs_work_without_app_or_domain(self):
+        for app_id in ("media_studio", "knowledge_retrieval", "aiops"):
+            with self.subTest(app_id=app_id):
+                base = f"/api/v1/platform/apps/{app_id}"
+                for resource in ("permissions", "roles"):
+                    response = self.client.get(f"{base}/{resource}", headers=self.headers)
+                    self.assertEqual(200, response.status_code, response.text)
+                    self.assertEqual({app_id}, {item["app_id"] for item in response.json()})
+        denied = self.client.get("/api/v1/apps/media-studio/roles", headers=self.headers)
+        self.assertEqual(403, denied.status_code)
+        self.assertEqual("DOMAIN_CONTEXT_REQUIRED", denied.json()["code"])
+        self.assertFalse(self.uow.access.members)
+
+    def test_platform_and_both_permissions_are_required(self):
+        no_token = self.client.get(f"{self.base}/roles")
+        self.assertEqual(401, no_token.status_code)
+        business = self.client.get(
+            f"{self.base}/roles", headers={"Authorization": "Bearer isolated-business"},
+        )
+        self.assertEqual(403, business.status_code)
+        self.assertEqual("PLATFORM_SESSION_REQUIRED", business.json()["code"])
+        for permission in ("platform:role_manage", "platform:app_manage"):
+            with self.subTest(permission=permission):
+                grants = self.uow.access.platform_permissions["ADMIN"]
+                grants.remove(permission)
+                response = self.client.post(
+                    f"{self.base}/roles", headers=self.headers, json=self.create_payload,
+                )
+                grants.add(permission)
+                self.assertEqual(403, response.status_code)
+                self.assertEqual("PLATFORM_PERMISSION_DENIED", response.json()["code"])
+        self.assertFalse(self.uow.committed)
+
+    def test_role_writes_use_version_and_audit_without_granting_memberships(self):
+        created = self.client.post(f"{self.base}/roles", headers=self.headers, json=self.create_payload)
+        self.assertEqual(201, created.status_code, created.text)
+        self.assertEqual('"rv-1"', created.headers["ETag"])
+        url = f"{self.base}/roles/reviewer"
+        body = {"display_name": "媒体复核员", "permissions": ["media_studio:use"]}
+        for extra, expected in (({}, 428), ({"If-Match": '"rv-2"'}, 412)):
+            response = self.client.put(url, headers={**self.headers, **extra}, json=body)
+            self.assertEqual(expected, response.status_code, response.text)
+        edited = self.client.put(
+            url, headers={**self.headers, "If-Match": created.headers["ETag"]}, json=body,
+        )
+        self.assertEqual(200, edited.status_code, edited.text)
+        self.assertEqual('"rv-2"', edited.headers["ETag"])
+        self.assertEqual(["media_studio:use"], edited.json()["permissions"])
+        self.assertEqual(
+            [("ADMIN", "media_studio", "ROLE_CREATED"), ("ADMIN", "media_studio", "ROLE_UPDATED")],
+            [(row.actor_id, row.app_id, row.action) for row in self.uow.access.audit_events],
+        )
+        self.assertFalse(self.uow.access.members)
+        self.assertFalse(self.uow.access.bindings)
+
+    def test_platform_role_management_keeps_app_boundaries(self):
+        protected = self.client.put(
+            f"{self.base}/roles/app_user", headers={**self.headers, "If-Match": '"rv-1"'},
+            json={"display_name": "修改系统角色", "permissions": ["media_studio:use"]},
+        )
+        self.assertEqual(409, protected.status_code)
+        self.assertEqual("SYSTEM_ROLE_PROTECTED", protected.json()["code"])
+        for invalid_code in ("media_studio:role_manage", "aiops:use"):
+            with self.subTest(permission=invalid_code):
+                result = self.client.post(
+                    f"{self.base}/roles", headers=self.headers,
+                    json={**self.create_payload, "permissions": ["media_studio:use", invalid_code]},
+                )
+                self.assertIn(result.status_code, (403, 422))
+        invalid_app = self.client.get("/api/v1/platform/apps/platform/roles", headers=self.headers)
+        self.assertEqual(404, invalid_app.status_code)
+        self.uow.access.apps["media_studio"].status = "DISABLED"
+        disabled = self.client.get(f"{self.base}/permissions", headers=self.headers)
+        self.assertEqual(409, disabled.status_code)
+        self.assertEqual("APP_DISABLED", disabled.json()["code"])
+        self.assertFalse(self.uow.committed)
 
 
 class AccessManagementProtectionTest(unittest.IsolatedAsyncioTestCase):

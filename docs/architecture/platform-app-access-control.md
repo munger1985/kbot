@@ -33,6 +33,11 @@ App 管理员仍可维护本 App 的角色，不再创建用户或管理全局�
 
 - `/users` 为全局用户目录，普通平台账号在这里创建、修改、停用和重置密码；受保护账号的资料、状态和授权只读；
 - `/roles` 维护平台角色；
+- `/apps/{app_id}/permissions` 和 `/apps/{app_id}/roles` 允许同时具备
+  `platform:role_manage`、`platform:app_manage` 的管理员通过平台会话读取
+  已注册且启用的业务 App 权限目录和角色，创建或更新自定义角色。更新需要
+  `If-Match`；系统角色不可修改，变更写入角色审计。这些接口不授予业务会话、
+  App 成员资格或业务空间访问，也不替代用户的 App Grant；
 - `/apps/{app_id}/status` 控制 App 生命周期；
 - `/apps/{app_id}/domains/{domain_id}` 维护 App 可用 Domain；
 - `/apps/{app_id}/initial-admin` 创建唯一的受保护初始管理员；

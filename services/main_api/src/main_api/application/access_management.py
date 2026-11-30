@@ -444,12 +444,16 @@ class AccessManagementService:
             await uow.commit()
             return {"user_id": user_id, "deleted": True}
 
-    async def list_permissions(self, *, app_id: str | None) -> list[dict[str, object]]:
+    async def list_permissions(
+        self, *, app_id: str | None, require_active_app: bool = False,
+    ) -> list[dict[str, object]]:
         metadata = {
             item.code: item
             for item in app_permission_catalog(app_id)
         } if app_id and app_id != "platform" else {}
         async with self._uow_factory() as uow:
+            if require_active_app and app_id:
+                await self._require_app(uow=uow, app_id=app_id)
             rows = await uow.access.list_permissions(app_id=app_id)
             return [{
                 "app_id": row.app_id,
@@ -461,8 +465,12 @@ class AccessManagementService:
                 } if row.permission_code in metadata else {}),
             } for row in rows]
 
-    async def list_roles(self, *, app_id: str | None) -> list[dict[str, object]]:
+    async def list_roles(
+        self, *, app_id: str | None, require_active_app: bool = False,
+    ) -> list[dict[str, object]]:
         async with self._uow_factory() as uow:
+            if require_active_app and app_id:
+                await self._require_app(uow=uow, app_id=app_id)
             result = []
             for row in await uow.access.list_all_roles(app_id=app_id):
                 permissions = await uow.access.list_role_permission_codes(app_id=row.app_id, role_code=row.role_code)
@@ -522,6 +530,8 @@ class AccessManagementService:
                 "ROLE_STATUS_INVALID", "App 自定义角色只能通过物理删除下线"
             )
         async with self._uow_factory() as uow:
+            if app_id != "platform":
+                await self._require_app(uow=uow, app_id=app_id)
             role = await uow.access.get_role_for_update(
                 app_id=app_id, role_code=role_code
             )
