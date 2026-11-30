@@ -18,36 +18,36 @@ whenever sqlerror exit sql.sqlcode rollback
 --------------------------------------------------------------------------------
 begin
 wwv_flow_imp.import_begin (
- p_version_yyyy_mm_dd=>'2026.03.30'
-,p_release=>'26.1.1'
-,p_default_workspace_id=>9500698675212448
+ p_version_yyyy_mm_dd=>'2026.04.07'
+,p_release=>'26.2.0'
+,p_default_workspace_id=>10802068506115143
 ,p_default_application_id=>1003
 ,p_default_id_offset=>0
-,p_default_owner=>'KBOTUI_DEV'
+,p_default_owner=>'WB_KBOTUI_DEV'
 );
 end;
 /
  
-prompt APPLICATION 1003 - 知识中心
+prompt APPLICATION 1003 - KBot-知识库
 --
 -- Application Export:
 --   Application:     1003
---   Name:            知识中心
---   Date and Time:   02:57 星期四 10月 22, 2026
---   Exported By:     KBOTUI_DEV
+--   Name:            KBot-知识库
+--   Date and Time:   08:18 Monday November 30, 2026
+--   Exported By:     WB_KBOTUI_DEV
 --   Flashback:       0
 --   Export Type:     Application Export
 --     Pages:                     19
 --       Items:                   72
 --       Computations:             1
---       Processes:               24
+--       Processes:               25
 --       Regions:                 58
 --       Buttons:                 16
 --       Dynamic Actions:         29
 --     Shared Components:
 --       Logic:
---         Processes:             13
---         App Settings:           2
+--         Processes:             14
+--         App Settings:           3
 --         Build Options:          1
 --       Navigation:
 --         Lists:                  5
@@ -62,9 +62,9 @@ prompt APPLICATION 1003 - 知识中心
 --       Globalization:
 --       Reports:
 --       E-Mail:
---     Supporting Objects:  Included
---   Version:         26.1.1
---   Instance ID:     743303280526948
+--     Supporting Objects:  Excluded
+--   Version:         26.2.0
+--   Instance ID:     2600137813128741
 --
 
 prompt --application/delete_application
@@ -76,8 +76,8 @@ prompt --application/create_application
 begin
 wwv_imp_workspace.create_flow(
  p_id=>wwv_flow.g_flow_id
-,p_owner=>nvl(wwv_flow_application_install.get_schema,'KBOTUI_DEV')
-,p_name=>nvl(wwv_flow_application_install.get_application_name,unistr('\77E5\8BC6\4E2D\5FC3'))
+,p_owner=>nvl(wwv_flow_application_install.get_schema,'WB_KBOTUI_DEV')
+,p_name=>nvl(wwv_flow_application_install.get_application_name,unistr('KBot-\77E5\8BC6\5E93'))
 ,p_alias=>nvl(wwv_flow_application_install.get_application_alias,'KBOT-AGENT-KNOWLEDGE-CENTER')
 ,p_application_group=>wwv_flow_imp.id(48625796752984849)
 ,p_application_group_name=>'KBOT Agent Apps'
@@ -106,13 +106,15 @@ wwv_imp_workspace.create_flow(
 ,p_flow_status=>'AVAILABLE_W_EDIT_LINK'
 ,p_browser_cache=>'N'
 ,p_browser_frame=>'D'
+,p_allow_bots=>'Y'
 ,p_authorize_batch_job=>'N'
 ,p_rejoin_existing_sessions=>'N'
 ,p_csv_encoding=>'Y'
+,p_modernization_available=>'Y'
 ,p_substitution_string_01=>'APP_NAME'
 ,p_substitution_value_01=>unistr('\77E5\8BC6\4E2D\5FC3')
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_app_file_prefix,'')
-,p_files_version=>2461335032700
+,p_files_version=>2461372045945
 ,p_print_server_type=>'NATIVE'
 ,p_file_storage=>'DB'
 ,p_is_pwa=>'Y'
@@ -221,7 +223,8 @@ wwv_flow_imp_shared.create_plugin_setting(
 ,p_plugin_type=>'REGION TYPE'
 ,p_plugin=>'NATIVE_IR'
 ,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
-  'actions_menu_structure', 'IG')).to_clob
+  'actions_menu_structure', 'IG',
+  'auto_ir_reset_button', 'N')).to_clob
 );
 wwv_flow_imp_shared.create_plugin_setting(
  p_id=>wwv_flow_imp.id(48401721926827647)
@@ -26111,12 +26114,13 @@ unistr('                raise_application_error(-20002, ''\5F53\524D\8D26\53F7\6
 '                apex_web_service.g_request_headers(2).value := ''application/json'';',
 '                apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
 '                apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'                l_auth_response := apex_web_service.make_rest_request(',
+'                l_auth_response := kbot_apex_portal.request(',
 '                    p_url => rtrim(l_base_url, ''/'') || ''/api/v1/auth/refresh'',',
 '                    p_http_method => ''POST''',
 '                );',
 '                if apex_web_service.g_status_code <> 200',
-'                   or upper(json_value(l_auth_response, ''$.entry_kind'')) <> ''PLATFORM'' then',
+'                   or NVL(upper(json_value(l_auth_response, ''$.entry_kind'')), ''?'') NOT IN (''PLATFORM'', ''WORKSPACE'')',
+'                   or NVL(UPPER(json_value(l_auth_response, ''$.user_id'')), ''?'') <> UPPER(v(''APP_USER'')) then',
 unistr('                    raise_application_error(-20003, ''\5E73\53F0\767B\5F55\5DF2\8FC7\671F\FF0C\8BF7\91CD\65B0\767B\5F55\3002'');'),
 '                end if;',
 '                l_platform_token := json_value(l_auth_response, ''$.access_token'');',
@@ -26134,7 +26138,7 @@ unistr('                    raise_application_error(-20003, ''\5E73\53F0\767B\5F
 '            apex_web_service.g_request_headers(3).value := ''application/json'';',
 '            apex_web_service.g_request_headers(4).name := ''X-Request-ID'';',
 '            apex_web_service.g_request_headers(4).value := lower(rawtohex(sys_guid()));',
-'            l_auth_response := apex_web_service.make_rest_request(',
+'            l_auth_response := kbot_apex_portal.request(',
 '                p_url => rtrim(l_base_url, ''/'') || ''/api/v1/auth/exchange'',',
 '                p_http_method => ''POST'',',
 '                p_body => json_object(''app_id'' value l_target_app, ''domain_id'' value l_requested_domain)',
@@ -26444,6 +26448,7 @@ wwv_flow_imp_shared.create_flow_process(
 '        return case when l_access > 0 then ''Y'' else ''N'' end;',
 '    end app_enabled;',
 'begin',
+'    kbot_apex_portal.bootstrap;',
 '    select c001, c002, c003, c004, c005, c006, c007, c008',
 '      into l_token,',
 '           l_display_name,',
@@ -26646,6 +26651,23 @@ unistr('    -- \767B\5F55\521D\59CB\5316\5B8C\6210\540E\7ACB\5373\6536\655B\5931
 '        null;',
 'end;'))
 ,p_process_clob_language=>'PLSQL'
+);
+end;
+/
+prompt --application/shared_components/logic/application_processes/kbot_portal_bootstrap
+begin
+wwv_flow_imp_shared.create_flow_process(
+ p_id=>wwv_flow_imp.id(14602748013358645)
+,p_process_sequence=>1
+,p_process_point=>'BEFORE_HEADER'
+,p_process_name=>'KBOT_PORTAL_BOOTSTRAP'
+,p_static_id=>'kbot-portal-bootstrap'
+,p_process_sql_clob=>wwv_flow_string.join(wwv_flow_t_varchar2(
+'BEGIN',
+'    kbot_apex_portal.bootstrap;',
+'END;'))
+,p_process_clob_language=>'PLSQL'
+,p_security_scheme=>'MUST_NOT_BE_PUBLIC_USER'
 );
 end;
 /
@@ -26863,7 +26885,7 @@ unistr('        raise_application_error(-20001, ''\540E\53F0\672A\8FD4\56DE\66FF
 '    apex_web_service.g_request_headers(2).value := ''application/json'';',
 '    apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
 '    apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'    l_response := apex_web_service.make_rest_request(',
+'    l_response := kbot_apex_portal.request(',
 '        p_url => rtrim(l_base_url, ''/'') || ''/api/v1/auth/me'',',
 '        p_http_method => ''GET''',
 '    );',
@@ -26967,6 +26989,7 @@ wwv_flow_imp_shared.create_flow_process(
 '    l_platform_token varchar2(4000);',
 '    l_platform_expires_at varchar2(128);',
 '    l_platform_seq number;',
+'    l_root_kind varchar2(16);',
 '    l_permissions varchar2(32767);',
 'begin',
 '    if l_target_app not in (''platform'', ''knowledge_retrieval'', ''aiops'', ''km_asset'') then',
@@ -26995,12 +27018,20 @@ unistr('        raise_application_error(-20001, ''\76EE\6807\5E94\7528\65E0\6548
 '        );',
 '    end if;',
 '',
-'    select seq_id, c007, c010',
-'      into l_platform_seq, l_platform_token, l_platform_expires_at',
+'    select seq_id, c007, c010, c002',
+'      into l_platform_seq, l_platform_token, l_platform_expires_at, l_root_kind',
 '      from apex_collections',
 '     where collection_name = ''KBOT_ENTRY_TOKENS''',
 '       and c001 = ''PLATFORM''',
 '       and rownum = 1;',
+'',
+'    IF NVL(l_root_kind, ''?'') NOT IN (''PLATFORM'', ''WORKSPACE'') THEN',
+unistr('        RAISE_APPLICATION_ERROR(-20002, ''\6839\4F1A\8BDD\8EAB\4EFD\65E0\6548\3002'');'),
+'    END IF;',
+'    IF l_target_app = ''platform'' AND',
+'       (l_root_kind <> ''PLATFORM'' OR NOT kbot_apex_auth.is_platform_admin(v(''APP_USER''))) THEN',
+unistr('        RAISE_APPLICATION_ERROR(-20001, ''\6CA1\6709\5E73\53F0\7BA1\7406\6743\9650\3002'');'),
+'    END IF;',
 '',
 '    if l_platform_expires_at is null',
 '       or substr(l_platform_expires_at, 1, 19) <=',
@@ -27012,12 +27043,19 @@ unistr('        raise_application_error(-20001, ''\76EE\6807\5E94\7528\65E0\6548
 '        apex_web_service.g_request_headers(2).value := ''application/json'';',
 '        apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
 '        apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'        l_auth_response := apex_web_service.make_rest_request(',
+'        l_auth_response := kbot_apex_portal.request(',
 '            p_url => rtrim(l_base_url, ''/'') || ''/api/v1/auth/refresh'',',
 '            p_http_method => ''POST''',
 '        );',
 '        if apex_web_service.g_status_code <> 200',
-'           or upper(json_value(l_auth_response, ''$.entry_kind'')) <> ''PLATFORM'' then',
+'           or NVL(upper(json_value(l_auth_response, ''$.entry_kind'')), ''?'') <> l_root_kind',
+'           OR JSON_VALUE(l_auth_response, ''$.app_id'') IS NOT NULL',
+'           OR JSON_VALUE(l_auth_response, ''$.domain_id'') IS NOT NULL',
+'           OR JSON_VALUE(l_auth_response, ''$.access_token'') IS NULL',
+'           OR JSON_VALUE(l_auth_response, ''$.expires_at'') IS NULL',
+'           OR SUBSTR(JSON_VALUE(l_auth_response, ''$.expires_at''), 1, 19) <=',
+'              TO_CHAR(SYS_EXTRACT_UTC(SYSTIMESTAMP + INTERVAL ''5'' MINUTE), ''YYYY-MM-DD"T"HH24:MI:SS'')',
+'                   or NVL(UPPER(json_value(l_auth_response, ''$.user_id'')), ''?'') <> UPPER(v(''APP_USER'')) then',
 unistr('            raise_application_error(-20002, ''\5E73\53F0\767B\5F55\5DF2\8FC7\671F\FF0C\8BF7\91CD\65B0\767B\5F55\3002'');'),
 '        end if;',
 '        l_platform_token := json_value(l_auth_response, ''$.access_token'');',
@@ -27085,7 +27123,7 @@ unistr('                    raise_application_error(-20004, ''\5F53\524D\8D26\53
 '                apex_web_service.g_request_headers(3).value := ''application/json'';',
 '                apex_web_service.g_request_headers(4).name := ''X-Request-ID'';',
 '                apex_web_service.g_request_headers(4).value := lower(rawtohex(sys_guid()));',
-'                l_auth_response := apex_web_service.make_rest_request(',
+'                l_auth_response := kbot_apex_portal.request(',
 '                    p_url => rtrim(l_base_url, ''/'') || ''/api/v1/auth/exchange'',',
 '                    p_http_method => ''POST'',',
 '                    p_body => json_object(',
@@ -27375,12 +27413,13 @@ unistr('        raise_application_error(-20001, ''\901A\77E5\4E2D\5FC3\9700\8981
 '                apex_web_service.g_request_headers(2).value := ''application/json'';',
 '                apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
 '                apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'                l_response := apex_web_service.make_rest_request(',
+'                l_response := kbot_apex_portal.request(',
 '                    p_url => rtrim(l_base_url, ''/'') || ''/api/v1/auth/refresh'',',
 '                    p_http_method => ''POST''',
 '                );',
 '                if apex_web_service.g_status_code <> 200',
-'                   or upper(json_value(l_response, ''$.entry_kind'')) <> ''PLATFORM'' then',
+'                   or NVL(upper(json_value(l_response, ''$.entry_kind'')), ''?'') NOT IN (''PLATFORM'', ''WORKSPACE'')',
+'                   or NVL(UPPER(json_value(l_response, ''$.user_id'')), ''?'') <> UPPER(v(''APP_USER'')) then',
 unistr('                    raise_application_error(-20002, ''\5E73\53F0\767B\5F55\5DF2\8FC7\671F\FF0C\8BF7\91CD\65B0\767B\5F55\3002'');'),
 '                end if;',
 '                l_platform_token := json_value(l_response, ''$.access_token'');',
@@ -27398,7 +27437,7 @@ unistr('                    raise_application_error(-20002, ''\5E73\53F0\767B\5F
 '            apex_web_service.g_request_headers(3).value := ''application/json'';',
 '            apex_web_service.g_request_headers(4).name := ''X-Request-ID'';',
 '            apex_web_service.g_request_headers(4).value := lower(rawtohex(sys_guid()));',
-'            l_response := apex_web_service.make_rest_request(',
+'            l_response := kbot_apex_portal.request(',
 '                p_url => rtrim(l_base_url, ''/'') || ''/api/v1/auth/exchange'',',
 '                p_http_method => ''POST'',',
 '                p_body => json_object(''app_id'' value l_app_id, ''domain_id'' value l_domain_id)',
@@ -27685,6 +27724,12 @@ end;
 prompt --application/shared_components/logic/application_settings
 begin
 wwv_flow_imp_shared.create_app_setting(
+ p_id=>wwv_flow_imp.id(14602824341358893)
+,p_name=>'KBOT_IDENTITY_PORTAL_ALIAS'
+,p_value=>'KBOT-PLATFORM-ADMIN'
+,p_is_required=>'N'
+);
+wwv_flow_imp_shared.create_app_setting(
  p_id=>wwv_flow_imp.id(49662270534409846)
 ,p_name=>'KBOT_LAUNCH_REUSE'
 ,p_value=>'Y'
@@ -27791,7 +27836,7 @@ wwv_flow_imp_shared.create_theme(
 ,p_default_required_label=>1610598484065263269
 ,p_default_navbar_list_template=>2849019392706229583
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_theme_file_prefix(42),'#APEX_FILES#themes/theme_42/26.1/')
-,p_files_version=>2461335032700
+,p_files_version=>2461372045945
 ,p_icon_library=>'FONTAPEX'
 ,p_javascript_file_urls=>wwv_flow_string.join(wwv_flow_t_varchar2(
 '#APP_FILES#js/kbot-permission-manifest.js?v=20261008_recovery1',
@@ -27839,11 +27884,6 @@ begin
 null;
 end;
 /
-prompt --application/shared_components/globalization/translations
-begin
-null;
-end;
-/
 prompt --application/shared_components/logic/build_options
 begin
 wwv_flow_imp_shared.create_build_option(
@@ -27875,466 +27915,22 @@ wwv_flow_imp_shared.create_authentication(
   'authentication_function', 'kbot_platform_authenticate',
   'enable_legacy_attributes', 'N')).to_clob
 ,p_plsql_code=>wwv_flow_string.join(wwv_flow_t_varchar2(
-'g_kbot_token        VARCHAR2(4000);',
-'g_kbot_display_name VARCHAR2(256);',
-'g_kbot_entry_kind   VARCHAR2(16);',
-'g_kbot_app_id       VARCHAR2(64);',
-'g_kbot_domain_id    VARCHAR2(64);',
-'g_kbot_domain_name  VARCHAR2(256);',
-'g_kbot_force_change VARCHAR2(5);',
-'g_kbot_expires_at   VARCHAR2(128);',
-'',
-'FUNCTION kbot_platform_authenticate (',
-'    p_username IN VARCHAR2,',
-'    p_password IN VARCHAR2',
-') RETURN BOOLEAN IS',
-'    l_base_url     varchar2(4000);',
-'    l_response     clob;',
-'    l_request      clob;',
-'    l_token        varchar2(4000);',
-'    l_login_user   varchar2(256);',
-'    l_user_id      varchar2(256);',
-'    l_display_name varchar2(256);',
-'    l_domain_id    number;',
-'    l_domain_name  varchar2(256);',
-'    l_force_change varchar2(5);',
-'    l_expires_at   varchar2(128);',
-'    l_entry_kind   varchar2(16);',
-'    l_app_id       varchar2(64);',
-'    l_app_name     varchar2(256);',
-'    l_app_url_id   varchar2(64);',
-'    l_apps_response clob;',
-'    l_domains_response clob;',
-'    l_entries_response clob;',
-'    l_target_access_count pls_integer;',
-'    l_required_app_id constant varchar2(64) := ''knowledge_retrieval'';',
-'begin',
-'    if p_username is null or p_password is null then',
-'        return false;',
-'    end if;',
-'',
-'    l_login_user := upper(trim(p_username));',
-'',
-'    select max(',
-'               case',
-'                   when protocol is not null and host is not null then',
-'                       protocol || ''://'' || host ||',
-'                       case when port is not null then '':'' || to_char(port) end',
-'               end',
-'           )',
-'      into l_base_url',
-'      from kbot_apex_platform_config',
-'     where type_1 = ''KBOT_SERVICE''',
-'       and type_2 = ''SERVICE''',
-'       and status = ''ACTIVE'';',
-'',
-'    if l_base_url is null then',
-'        l_base_url := regexp_replace(',
-'            rtrim(apex_util.host_url(''HOST''), ''/''),',
-'            '':(8080|8181)$'',',
-'            ''''',
-'        );',
-'    end if;',
-'',
-'    apex_web_service.g_request_headers.delete;',
-'    apex_web_service.g_request_headers(1).name := ''Content-Type'';',
-'    apex_web_service.g_request_headers(1).value := ''application/json'';',
-'    apex_web_service.g_request_headers(2).name := ''Accept'';',
-'    apex_web_service.g_request_headers(2).value := ''application/json'';',
-'    apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
-'    apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'',
-'    l_request := json_object(',
-'        ''user_id'' value l_login_user,',
-'        ''password'' value p_password',
-'    );',
-'',
-'    l_entry_kind := ''PLATFORM'';',
-'    l_response := apex_web_service.make_rest_request(',
-'        p_url         => rtrim(l_base_url, ''/'') || ''/api/v1/auth/platform/login'',',
-'        p_http_method => ''POST'',',
-'        p_body        => l_request',
-'    );',
-'    if apex_web_service.g_status_code = 200 then',
-'        l_token := json_value(l_response, ''$.access_token'');',
-'        l_user_id := json_value(l_response, ''$.user_id'');',
-'        l_display_name := json_value(l_response, ''$.display_name'');',
-'        l_app_id := json_value(l_response, ''$.app_id'');',
-'        l_domain_id := json_value(l_response, ''$.domain_id'' returning number);',
-'        l_domain_name := json_value(l_response, ''$.domain_name'');',
-'        l_expires_at := json_value(l_response, ''$.expires_at'');',
-'        if l_token is null',
-'           or upper(trim(l_user_id)) <> l_login_user',
-'           or upper(json_value(l_response, ''$.entry_kind'')) <> ''PLATFORM''',
-'           or l_app_id is not null',
-'           or l_domain_id is not null',
-'           or l_expires_at is null then',
-'            return false;',
-'        end if;',
-'        l_app_id := l_required_app_id;',
-'',
-unistr('        /* \5E73\53F0\6765\6E90\8D26\53F7\4E5F\5FC5\987B\5728\5EFA\7ACB APEX \4F1A\8BDD\524D\62E5\6709\76EE\6807 App \7684'),
-unistr('           \6709\6548 :use \6743\9650\53CA\81F3\5C11\4E00\4E2A\53EF\7528 Domain\FF1B\5E73\53F0\7BA1\7406\5458\4F8B\5916\3002'),
-unistr('           \6B64\5904\76F4\63A5\6838\5BF9\7EDF\4E00\6743\9650\8868\FF0C\786E\4FDD\9996\6B21\5F3A\5236\6539\5BC6\8D26\53F7\540C\6837\53D7\63A7\3002 */'),
-'        if not kbot_apex_auth.is_platform_admin(l_user_id) then',
-'            select count(*)',
-'              into l_target_access_count',
-'              from dual',
-'             where exists (',
-'                   select 1',
-'                     from kbot_app_member m',
-'                     join kbot_app_member_role mr',
-'                       on mr.app_id = m.app_id',
-'                      and mr.user_id = m.user_id',
-'                     join kbot_app_role r',
-'                       on r.app_id = mr.app_id',
-'                      and r.role_code = mr.role_code',
-'                     join kbot_app_role_permission rp',
-'                       on rp.app_id = r.app_id',
-'                      and rp.role_code = r.role_code',
-'                     join kbot_platform_app a',
-'                       on a.app_id = m.app_id',
-'                     join kbot_app_domain ad',
-'                       on ad.app_id = m.app_id',
-'                     join kbot_platform_domain d',
-'                       on d.domain_id = ad.domain_id',
-'                     join kbot_platform_user u',
-'                       on u.user_id = m.user_id',
-'                    where m.app_id = l_required_app_id',
-'                      and upper(m.user_id) = upper(l_user_id)',
-'                      and m.status = ''ACTIVE''',
-'                      and mr.status = ''ACTIVE''',
-'                      and r.status = ''ACTIVE''',
-'                      and a.status = ''ACTIVE''',
-'                      and ad.status = ''ACTIVE''',
-'                      and d.status = ''ACTIVE''',
-'                      and u.status = ''ACTIVE''',
-'                      and rp.permission_code = l_required_app_id || '':use''',
-'                      and (',
-'                          mr.scope_mode = ''ALL_APP_DOMAINS''',
-'                          or exists (',
-'                              select 1',
-'                                from kbot_app_member_role_scope s',
-'                               where s.app_id = mr.app_id',
-'                                 and s.user_id = mr.user_id',
-'                                 and s.role_code = mr.role_code',
-'                                 and s.domain_id = ad.domain_id',
-'                          )',
-'                      )',
-'               );',
-'',
-'            if l_target_access_count = 0 then',
-'                apex_util.remove_preference(',
-'                    p_preference => ''KBOT_DOMAIN_APP_'' || v(''APP_ID''),',
-'                    p_user       => l_login_user',
-'                );',
-'                apex_util.set_custom_auth_status(',
-unistr('                    ''\5F53\524D\8D26\53F7\6CA1\6709\8FDB\5165\6B64\5E94\7528\7684\6743\9650\3002'''),
-'                );',
-'                return false;',
-'            end if;',
-'        end if;',
-'    else',
-unistr('        /* App \6765\6E90\8D26\53F7\4E0D\80FD\4F7F\7528\5E73\53F0\767B\5F55\63A5\53E3\3002\6CBF\7528\540C\4E00\767B\5F55\9875\FF0C\6309 Python'),
-unistr('           \56FA\5B9A\5951\7EA6\53D1\73B0\5176\6240\5C5E App \548C\53EF\7528 Domain\FF0C\5E76\8FDB\5165\9996\4E2A\6709\6548\4E1A\52A1\57DF\FF1B'),
-unistr('           \767B\5F55\540E\4ECD\53EF\901A\8FC7\9876\90E8 Domain \9009\62E9\5668\5207\6362\5176\4ED6\5DF2\6388\6743\4E1A\52A1\57DF\3002 */'),
-'        apex_web_service.g_request_headers.delete;',
-'        apex_web_service.g_request_headers(1).name := ''Content-Type'';',
-'        apex_web_service.g_request_headers(1).value := ''application/json'';',
-'        apex_web_service.g_request_headers(2).name := ''Accept'';',
-'        apex_web_service.g_request_headers(2).value := ''application/json'';',
-'        apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
-'        apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'        l_apps_response := apex_web_service.make_rest_request(',
-'            p_url         => rtrim(l_base_url, ''/'') || ''/api/v1/auth/apps'',',
-'            p_http_method => ''POST'',',
-'            p_body        => l_request',
-'        );',
-'        if apex_web_service.g_status_code <> 200',
-'           or upper(json_value(l_apps_response, ''$.account_origin'')) <> ''APP'' then',
-'            return false;',
-'        end if;',
-'',
-'        begin',
-'            select app_id, app_name',
-'              into l_app_id, l_app_name',
-'              from (',
-'                    select app_id, app_name',
-'                      from json_table(',
-'                               l_apps_response,',
-'                               ''$.apps[*]'' columns (',
-'                                   app_id varchar2(64) path ''$.app_id'',',
-'                                   app_name varchar2(256) path ''$.display_name'',',
-'                                   app_status varchar2(16) path ''$.status''',
-'                               )',
-'                           )',
-'                     where app_id = l_required_app_id',
-'                       and upper(app_status) = ''ACTIVE''',
-'                     order by app_id',
-'                   )',
-'             where rownum = 1;',
-'        exception',
-'            WHEN no_data_found THEN',
-'                apex_util.remove_preference(',
-'                    p_preference => ''KBOT_DOMAIN_APP_'' || v(''APP_ID''),',
-'                    p_user       => l_login_user',
-'                );',
-unistr('                apex_util.set_custom_auth_status(''\5F53\524D\8D26\53F7\6CA1\6709\53EF\7528\4E1A\52A1\5E94\7528\3002'');'),
-'                RETURN false;',
-'        end;',
-'',
-'        l_app_url_id := case l_app_id',
-'            when ''knowledge_retrieval'' then ''knowledge-retrieval''',
-'            when ''km_asset'' then ''km-asset''',
-'            else l_app_id',
-'        end;',
-'        apex_web_service.g_request_headers.delete;',
-'        apex_web_service.g_request_headers(1).name := ''Content-Type'';',
-'        apex_web_service.g_request_headers(1).value := ''application/json'';',
-'        apex_web_service.g_request_headers(2).name := ''Accept'';',
-'        apex_web_service.g_request_headers(2).value := ''application/json'';',
-'        apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
-'        apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'        l_domains_response := apex_web_service.make_rest_request(',
-'            p_url         => rtrim(l_base_url, ''/'') || ''/api/v1/auth/apps/'' || l_app_url_id || ''/domains'',',
-'            p_http_method => ''POST'',',
-'            p_body        => l_request',
-'        );',
-'        if apex_web_service.g_status_code <> 200 then',
-'            return false;',
-'        end if;',
-'        begin',
-'            select domain_id, domain_name',
-'              into l_domain_id, l_domain_name',
-'              from (',
-'                    select domain_id, domain_name',
-'                      from json_table(',
-'                               l_domains_response,',
-'                               ''$.domains[*]'' columns (',
-'                                   domain_id number path ''$.domain_id'',',
-'                                   domain_name varchar2(256) path ''$.name'',',
-'                                   domain_status varchar2(16) path ''$.status''',
-'                               )',
-'                           )',
-'                     where upper(domain_status) = ''ACTIVE''',
-'                     order by case',
-'                                  when domain_id = coalesce(',
-'                                      case',
-'                                          when regexp_like(',
-'                                              apex_util.get_preference(',
-'                                                  ''KBOT_DOMAIN_APP_'' || v(''APP_ID''),',
-'                                                  l_login_user',
-'                                              ),',
-'                                              ''^\d+$''',
-'                                          ) then to_number(',
-'                                              apex_util.get_preference(',
-'                                                  ''KBOT_DOMAIN_APP_'' || v(''APP_ID''),',
-'                                                  l_login_user',
-'                                              )',
-'                                          )',
-'                                      end,',
-'                                      kbot_apex_auth.preferred_domain_id(l_login_user)',
-'                                  )',
-'                                  then 0',
-'                                  else 1',
-'                              end,',
-'                              domain_id desc',
-'                   )',
-'             where rownum = 1;',
-'        exception',
-'            WHEN no_data_found THEN',
-'                apex_util.remove_preference(',
-'                    p_preference => ''KBOT_DOMAIN_APP_'' || v(''APP_ID''),',
-'                    p_user       => l_login_user',
-'                );',
-unistr('                apex_util.set_custom_auth_status(''\5F53\524D\8D26\53F7\6CA1\6709\53EF\7528\4E1A\52A1\57DF\3002'');'),
-'                RETURN false;',
-'        end;',
-'',
-'        l_entry_kind := ''BUSINESS'';',
-'        l_response := apex_web_service.make_rest_request(',
-'            p_url         => rtrim(l_base_url, ''/'') || ''/api/v1/auth/apps/'' || l_app_url_id || ''/login'',',
-'            p_http_method => ''POST'',',
-'            p_body        => json_object(',
-'                ''user_id'' value l_login_user,',
-'                ''password'' value p_password,',
-'                ''domain_id'' value l_domain_id',
-'            )',
-'        );',
-'        if apex_web_service.g_status_code <> 200 then',
-'            return false;',
-'        end if;',
-'        l_token := json_value(l_response, ''$.access_token'');',
-'        l_user_id := json_value(l_response, ''$.user_id'');',
-'        l_display_name := json_value(l_response, ''$.display_name'');',
-'        l_domain_id := json_value(l_response, ''$.domain_id'' returning number);',
-'        l_domain_name := json_value(l_response, ''$.domain_name'');',
-'        l_expires_at := json_value(l_response, ''$.expires_at'');',
-'        if l_token is null',
-'           or upper(trim(l_user_id)) <> l_login_user',
-'           or upper(json_value(l_response, ''$.entry_kind'')) <> ''BUSINESS''',
-'           or json_value(l_response, ''$.app_id'') <> l_app_id',
-'           or l_domain_id is null',
-'           or l_expires_at is null then',
-'            return false;',
-'        end if;',
-'    end if;',
-'    l_force_change := case',
-'        when lower(json_value(l_response, ''$.must_change_password'')) = ''true'' then ''Y''',
-'        else ''N''',
-'    end;',
-'',
-'    apex_collection.create_or_truncate_collection(',
-'        p_collection_name => ''KBOT_ENTRY_TOKENS''',
-'    );',
-'    apex_collection.add_member(',
-'        p_collection_name => ''KBOT_ENTRY_TOKENS'',',
-'        p_c001 => case when l_entry_kind = ''PLATFORM'' then ''PLATFORM'' else l_app_id || '':'' || to_char(l_domain_id) end,',
-'        p_c002 => l_entry_kind,',
-'        p_c003 => l_app_id,',
-'        p_c004 => to_char(l_domain_id),',
-unistr('        p_c005 => case when l_entry_kind = ''PLATFORM'' then ''\5E73\53F0\63A7\5236\53F0'' else l_app_id end,'),
-'        p_c006 => l_domain_name,',
-'        p_c007 => l_token,',
-'        p_c008 => l_display_name,',
-'        p_c009 => l_force_change,',
-'        p_c010 => l_expires_at',
-'    );',
-'',
-'    apex_collection.create_or_truncate_collection(',
-'        p_collection_name => ''KBOT_SSO_ENTRIES''',
-'    );',
-unistr('    /* \9996\6B21\6539\5BC6\7684\5E73\53F0 Token \53EA\80FD\8BFB\53D6\5F53\524D\7528\6237\548C\4FEE\6539\5BC6\7801\3002'),
-unistr('       \8DF3\8FC7\666E\901A SSO \5165\53E3\53D1\73B0\FF0C\8BA9 APEX \4F1A\8BDD\5148\8FDB\5165\5DE5\4F5C\53F0\5F39\51FA\5F3A\5236\6539\5BC6\6846\FF1B'),
-unistr('       \6539\5BC6\6210\529F\6CE8\9500\540E\FF0C\4E0B\4E00\6B21\767B\5F55\518D\6309\5E38\89C4\6D41\7A0B\52A0\8F7D\4E1A\52A1\5165\53E3\3002 */'),
-'    if l_entry_kind = ''PLATFORM'' and l_force_change <> ''Y'' then',
-'        apex_web_service.g_request_headers.delete;',
-'        apex_web_service.g_request_headers(1).name := ''Authorization'';',
-'        apex_web_service.g_request_headers(1).value := ''Bearer '' || l_token;',
-'        apex_web_service.g_request_headers(2).name := ''Accept'';',
-'        apex_web_service.g_request_headers(2).value := ''application/json'';',
-'        apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
-'        apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'        l_entries_response := apex_web_service.make_rest_request(',
-'            p_url         => rtrim(l_base_url, ''/'') || ''/api/v1/auth/entries'',',
-'            p_http_method => ''GET''',
-'        );',
-'        if apex_web_service.g_status_code <> 200 then',
-'            return false;',
-'        end if;',
-'        for entry_row in (',
-'            select app_id, app_name, domain_id, domain_name',
-'              from json_table(',
-'                       l_entries_response,',
-'                       ''$.apps[*]'' columns (',
-'                           app_id varchar2(64) path ''$.app_id'',',
-'                           app_name varchar2(256) path ''$.display_name'',',
-'                           nested path ''$.domains[*]'' columns (',
-'                               domain_id number path ''$.domain_id'',',
-'                               domain_name varchar2(256) path ''$.name''',
-'                           )',
-'                       )',
-'                   )',
-'             where app_id = l_required_app_id',
-'               and domain_id is not null',
-'        ) loop',
-'            apex_collection.add_member(',
-'                p_collection_name => ''KBOT_SSO_ENTRIES'',',
-'                p_c001 => entry_row.app_id,',
-'                p_c002 => entry_row.app_name,',
-'                p_c003 => to_char(entry_row.domain_id),',
-'                p_c004 => entry_row.domain_name',
-'            );',
-'        end loop;',
-'    elsif l_entry_kind <> ''PLATFORM'' then',
-'        for domain_row in (',
-'            select domain_id, domain_name',
-'              from json_table(',
-'                       l_domains_response,',
-'                       ''$.domains[*]'' columns (',
-'                           domain_id number path ''$.domain_id'',',
-'                           domain_name varchar2(256) path ''$.name'',',
-'                           domain_status varchar2(16) path ''$.status''',
-'                       )',
-'                   )',
-'             where upper(domain_status) = ''ACTIVE''',
-'        ) loop',
-'            apex_collection.add_member(',
-'                p_collection_name => ''KBOT_SSO_ENTRIES'',',
-'                p_c001 => l_app_id,',
-'                p_c002 => l_app_name,',
-'                p_c003 => to_char(domain_row.domain_id),',
-'                p_c004 => domain_row.domain_name',
-'            );',
-'        end loop;',
-'    end if;',
-'',
-'    g_kbot_token := l_token;',
-'    g_kbot_display_name := l_display_name;',
-'    g_kbot_entry_kind := l_entry_kind;',
-'    g_kbot_app_id := l_app_id;',
-'    g_kbot_domain_id := to_char(l_domain_id);',
-'    g_kbot_domain_name := l_domain_name;',
-'    g_kbot_force_change := l_force_change;',
-'    g_kbot_expires_at := l_expires_at;',
-'',
-'    apex_collection.create_or_truncate_collection(',
-'        p_collection_name => ''KBOT_AUTH_CONTEXT''',
-'    );',
-'    apex_collection.add_member(',
-'        p_collection_name => ''KBOT_AUTH_CONTEXT'',',
-'        p_c001            => l_token,',
-'        p_c002            => l_display_name,',
-'        p_c003            => to_char(l_domain_id),',
-'        p_c004            => l_domain_name,',
-'        p_c005            => l_force_change',
-'        ,p_c006            => l_entry_kind',
-'        ,p_c007            => l_app_id',
-'        ,p_c008            => l_expires_at',
-'    );',
-'    return true;',
-'exception',
-'    when others then',
-'        return false;',
-'end kbot_platform_authenticate;',
+'FUNCTION kbot_platform_authenticate(p_username IN VARCHAR2, p_password IN VARCHAR2)',
+'    RETURN BOOLEAN IS',
+'BEGIN',
+'    RETURN FALSE;',
+'END;',
 '',
 'PROCEDURE kbot_platform_after_login IS',
 'BEGIN',
-'    apex_util.set_session_state(''P0_USER_TOKEN'', g_kbot_token);',
-'    apex_util.set_session_state(''P0_DOMAIN_ID'', g_kbot_domain_id);',
-'    apex_util.set_session_state(',
-'        ''P0_AUTH_DISPLAY_NAME'',',
-'        g_kbot_display_name',
-'    );',
-'    apex_util.set_session_state(',
-'        ''P0_AUTH_DOMAIN_NAME'',',
-'        g_kbot_domain_name',
-'    );',
-'    apex_util.set_session_state(',
-'        ''P0_AUTH_MUST_CHANGE_PASSWORD'',',
-'        g_kbot_force_change',
-'    );',
-'    apex_util.set_session_state(''P0_AUTH_ENTRY_KIND'', g_kbot_entry_kind);',
-'    apex_util.set_session_state(''P0_AUTH_APP_ID'', g_kbot_app_id);',
-'    apex_util.set_session_state(''P0_AUTH_EXPIRES_AT'', g_kbot_expires_at);',
-unistr('    -- \4E1A\52A1\8D26\53F7\53EF\80FD\56E0\65E7 Domain \88AB\64A4\6743\800C\81EA\52A8\56DE\9000\FF1B\6210\529F\767B\5F55\540E\8986\76D6\65E7\504F\597D\3002'),
-'    IF regexp_like(g_kbot_domain_id, ''^\d+$'') THEN',
-'        apex_util.set_preference(',
-'            p_preference => ''KBOT_DOMAIN_APP_'' || v(''APP_ID''),',
-'            p_value      => g_kbot_domain_id,',
-'            p_user       => :APP_USER',
-'        );',
-'    END IF;',
-'    apex_authorization.reset_cache;',
-'END kbot_platform_after_login;'))
+'    kbot_apex_portal.bootstrap;',
+'END;'))
 ,p_invalid_session_type=>'LOGIN'
 ,p_post_auth_process=>'kbot_platform_after_login'
+,p_cookie_name=>'KBOT_PORTAL_AUTH'
+,p_cookie_path=>'/ords/'
 ,p_use_secure_cookie_yn=>'N'
 ,p_ras_mode=>0
-,p_created_on=>wwv_flow_imp.dz('20261021032701Z')
-,p_updated_on=>wwv_flow_imp.dz('20261021032701Z')
-,p_created_by=>'KBOTUI_DEV'
-,p_updated_by=>'KBOTUI_DEV'
 );
 end;
 /
@@ -28348,10 +27944,6 @@ wwv_flow_imp_shared.create_authentication(
 ,p_invalid_session_type=>'LOGIN'
 ,p_use_secure_cookie_yn=>'N'
 ,p_ras_mode=>0
-,p_created_on=>wwv_flow_imp.dz('20261021032701Z')
-,p_updated_on=>wwv_flow_imp.dz('20261021032701Z')
-,p_created_by=>'KBOTUI_DEV'
-,p_updated_by=>'KBOTUI_DEV'
 );
 end;
 /
@@ -28369,7 +27961,6 @@ wwv_flow_imp_page.create_page(
 ,p_warn_on_unsaved_changes=>null
 ,p_autocomplete_on_off=>'OFF'
 ,p_protection_level=>'D'
-,p_page_component_map=>'14'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48421313207830243)
@@ -28960,7 +28551,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>'MUST_NOT_BE_PUBLIC_USER'
 ,p_protection_level=>'C'
-,p_page_component_map=>'13'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48423565475830286)
@@ -29119,7 +28709,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
-,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48424200628830287)
@@ -29280,7 +28869,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48407262421827728)
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48424744080830335)
@@ -29538,7 +29126,7 @@ unistr('        raise_application_error(-20001, ''\8BF7\5148\9009\62E9\6709\6548
 '        apex_web_service.g_request_headers(2).value := ''application/json'';',
 '        apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
 '        apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'        l_auth_response := apex_web_service.make_rest_request(',
+'        l_auth_response := kbot_apex_portal.request(',
 '            p_url => rtrim(l_base_url, ''/'') || ''/api/v1/auth/refresh'',',
 '            p_http_method => ''POST''',
 '        );',
@@ -29613,7 +29201,7 @@ unistr('            raise_application_error(-20002, ''\5E73\53F0\767B\5F55\5DF2\
 '                apex_web_service.g_request_headers(3).value := ''application/json'';',
 '                apex_web_service.g_request_headers(4).name := ''X-Request-ID'';',
 '                apex_web_service.g_request_headers(4).value := lower(rawtohex(sys_guid()));',
-'                l_auth_response := apex_web_service.make_rest_request(',
+'                l_auth_response := kbot_apex_portal.request(',
 '                    p_url => rtrim(l_base_url, ''/'') || ''/api/v1/auth/exchange'',',
 '                    p_http_method => ''POST'',',
 '                    p_body => json_object(''app_id'' value app_rec.app_id, ''domain_id'' value l_domain_id)',
@@ -29659,7 +29247,7 @@ unistr('            raise_application_error(-20002, ''\5E73\53F0\767B\5F55\5DF2\
 '            apex_web_service.g_request_headers(2).value := ''application/json'';',
 '            apex_web_service.g_request_headers(3).name := ''X-Request-ID'';',
 '            apex_web_service.g_request_headers(3).value := lower(rawtohex(sys_guid()));',
-'            l_response := apex_web_service.make_rest_request(',
+'            l_response := kbot_apex_portal.request(',
 '                p_url => rtrim(l_base_url, ''/'') || ''/api/v1/apps/knowledge-retrieval/agents'',',
 '                p_http_method => ''GET''',
 '            );',
@@ -30284,7 +29872,6 @@ unistr('                state.showError(error.message || "\53D6\6D88\8FD0\884C\5
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48426565976830336)
@@ -30454,7 +30041,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48405033366827728)
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48427747186830337)
@@ -30858,7 +30444,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48407942213827729)
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48429255584830386)
@@ -31168,7 +30753,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48407805154827729)
 ,p_protection_level=>'C'
-,p_page_component_map=>'03'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48430386095830387)
@@ -31895,7 +31479,6 @@ unistr('            message: error.message || "\4FDD\5B58\77E5\8BC6\5E93\5931\8D
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48407805154827729)
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48432827247830441)
@@ -32274,7 +31857,6 @@ wwv_flow_imp_page.create_page_item(
 wwv_flow_imp_page.create_page_item(
  p_id=>wwv_flow_imp.id(48435054303830442)
 ,p_name=>'P41_STATUS'
-,p_is_required=>true
 ,p_item_sequence=>120
 ,p_item_plug_id=>wwv_flow_imp.id(48433017084830441)
 ,p_item_default=>'ACTIVE'
@@ -33007,7 +32589,6 @@ unistr('        showError(error.message || "\6587\4EF6\5165\5E93\5931\8D25\3002"
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48407023374827728)
 ,p_protection_level=>'C'
-,p_page_component_map=>'03'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48436728899830443)
@@ -34056,7 +33637,6 @@ unistr('        showError(error.message || "\5165\5E93\5BA1\6279\5931\8D25\3002"
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48408113266827729)
 ,p_protection_level=>'C'
-,p_page_component_map=>'03'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48441179773830498)
@@ -34424,7 +34004,6 @@ wwv_flow_imp_page.create_page(
 ,p_required_role=>wwv_flow_imp.id(48407805154827729)
 ,p_protection_level=>'C'
 ,p_help_text=>unistr('\672C\9875\4EE5 KBOT_KC_EVIDENCE \4E2D\72B6\6001\4E3A ACTIVE \7684\8BB0\5F55\4E3A\4F9D\636E\FF0C\6309\6587\6863\7248\672C\6C47\603B\5F53\524D\77E5\8BC6\5E93\5DF2\8FDB\5165\53EF\68C0\7D22\72B6\6001\7684\6587\4EF6\3002')
-,p_page_component_map=>'03'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48443433863830499)
@@ -35008,7 +34587,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
 ,p_help_text=>unistr('\672C\9875\76F4\63A5\8BFB\53D6\5F53\524D\4E1A\52A1\57DF\4E0B\7684\6587\6863\7248\672C\4E0E ACTIVE \8BC1\636E\FF0C\5C55\793A\6587\4EF6\5143\6570\636E\548C\89E3\6790\540E\7684\6587\672C\5185\5BB9\3002')
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48446648452830554)
@@ -35632,7 +35210,6 @@ unistr('        "\91CD\65B0\89E3\6790\4F1A\6E05\7406\8BE5\6587\4EF6\5DF2\6709\76
 ,p_required_role=>wwv_flow_imp.id(48407701240827729)
 ,p_protection_level=>'C'
 ,p_help_text=>unistr('\6309\5F53\524D\4E1A\52A1\57DF\548C\77E5\8BC6\5E93\67E5\770B\6587\4EF6\89E3\6790\3001\8BC1\636E\7D22\5F15\4EFB\52A1\3001\91CD\8BD5\6B21\6570\53CA\5931\8D25\539F\56E0\3002\6570\636E\76F4\63A5\6765\81EA\77E5\8BC6\6838\5FC3\5165\5E93\72B6\6001\8868\3002')
-,p_page_component_map=>'03'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48447563425830554)
@@ -36628,7 +36205,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
 ,p_help_text=>unistr('\672C\9875\4F7F\7528\8FD0\884C ID \4E0E\5F15\7528\7F16\53F7\8BFB\53D6\53D7\63A7\5F15\7528\63CF\8FF0\FF1B\77E5\8BC6\5F15\7528\6309\5355\6587\4EF6\9884\89C8\FF0C\77E5\8BC6\8D44\4EA7\5F15\7528\6309\8D44\4EA7\4E0E\9644\4EF6\5206\5C42\5C55\793A\FF0C\4E0D\63A5\6536\5185\90E8\5B9A\4F4D\4E3B\952E\3002')
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48454760698830603)
@@ -36862,7 +36438,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48455546280830604)
@@ -36956,7 +36531,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48455897764830604)
@@ -37032,7 +36606,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48408767016827769)
 ,p_protection_level=>'C'
-,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48457888969830649)
@@ -37254,7 +36827,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_page_is_public_y_n=>'Y'
 ,p_protection_level=>'C'
-,p_page_component_map=>'12'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48458612058830650)
@@ -37399,6 +36971,23 @@ wwv_flow_imp_page.create_page_da_action(
   'js_code', 'KBotLogin.submit();')).to_clob
 );
 wwv_flow_imp_page.create_page_process(
+ p_id=>wwv_flow_imp.id(14607006233359063)
+,p_process_sequence=>1
+,p_process_point=>'BEFORE_HEADER'
+,p_process_type=>'NATIVE_PLSQL'
+,p_process_name=>unistr('\8F6C\5230\7EDF\4E00\767B\5F55')
+,p_static_id=>'kbot-unified-login-redirect'
+,p_process_sql_clob=>wwv_flow_string.join(wwv_flow_t_varchar2(
+'BEGIN',
+'    apex_util.redirect_url(apex_page.get_url(',
+'        p_application => kbot_apex_portal.portal_app_id,',
+'        p_page => 9999, p_session => 0));',
+'    apex_application.stop_apex_engine;',
+'END;'))
+,p_process_clob_language=>'PLSQL'
+,p_internal_uid=>14607006233359063
+);
+wwv_flow_imp_page.create_page_process(
  p_id=>wwv_flow_imp.id(48459564823830650)
 ,p_process_sequence=>20
 ,p_process_point=>'AFTER_SUBMIT'
@@ -37480,21 +37069,6 @@ wwv_flow_imp_shared.create_invokeapi_comp_param(
 ,p_value_language=>'PLSQL'
 ,p_value=>'lower( :P9999_USERNAME )'
 );
-end;
-/
-prompt --application/deployment/definition
-begin
-null;
-end;
-/
-prompt --application/deployment/checks
-begin
-null;
-end;
-/
-prompt --application/deployment/buildoptions
-begin
-null;
 end;
 /
 prompt --application/end_environment
