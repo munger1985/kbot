@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from main_api.application import AccessManagementError, AccessManagementService
+from main_api.entities.access_control import PermissionEntity
+from main_api.persistence.uow import create_main_api_uow
 
 
 class _Access:
@@ -254,6 +260,49 @@ class _Uow:
 class _ForbiddenUowFactory:
     def __call__(self):
         raise AssertionError("保护规则应在访问数据库前生效")
+
+
+class PermissionCatalogTest(unittest.IsolatedAsyncioTestCase):
+    async def test_permission_catalog_survives_session_rollback_and_close(self):
+        platform_item = {
+            "app_id": "platform",
+            "permission_code": "platform:role_manage",
+            "display_name": "管理平台角色",
+        }
+        app_item = {
+            "app_id": "knowledge_retrieval",
+            "permission_code": "knowledge_retrieval:role_manage",
+            "display_name": "管理应用角色",
+        }
+        engine = create_engine("sqlite:///:memory:")
+        self.addCleanup(engine.dispose)
+        PermissionEntity.__table__.create(engine)
+        with Session(engine) as seed:
+            seed.add_all([PermissionEntity(**platform_item), PermissionEntity(**app_item)])
+            seed.commit()
+
+        for expected in (
+            platform_item,
+            {**app_item, "default_tier": "ADMIN", "custom_assignable": False},
+        ):
+            with self.subTest(app_id=expected["app_id"]), Session(
+                engine, expire_on_commit=False
+            ) as session:
+                # 只适配 SQLite 的同步接口，保留真实仓储查询和 ORM 回滚失效行为。
+                adapter = SimpleNamespace(
+                    scalars=AsyncMock(side_effect=session.scalars),
+                    in_transaction=session.in_transaction,
+                    rollback=AsyncMock(side_effect=session.rollback),
+                    close=AsyncMock(side_effect=session.close),
+                )
+                service = AccessManagementService(
+                    uow_factory=create_main_api_uow(lambda: adapter)
+                )
+                self.assertEqual(
+                    [expected], await service.list_permissions(app_id=expected["app_id"])
+                )
+                adapter.rollback.assert_awaited_once()
+                adapter.close.assert_awaited_once()
 
 
 class AccessManagementProtectionTest(unittest.IsolatedAsyncioTestCase):

@@ -445,21 +445,21 @@ class AccessManagementService:
             return {"user_id": user_id, "deleted": True}
 
     async def list_permissions(self, *, app_id: str | None) -> list[dict[str, object]]:
-        async with self._uow_factory() as uow:
-            rows = await uow.access.list_permissions(app_id=app_id)
         metadata = {
             item.code: item
             for item in app_permission_catalog(app_id)
         } if app_id and app_id != "platform" else {}
-        return [{
-            "app_id": row.app_id,
-            "permission_code": row.permission_code,
-            "display_name": row.display_name,
-            **({
-                "default_tier": metadata[row.permission_code].default_tier.value,
-                "custom_assignable": metadata[row.permission_code].custom_assignable,
-            } if row.permission_code in metadata else {}),
-        } for row in rows]
+        async with self._uow_factory() as uow:
+            rows = await uow.access.list_permissions(app_id=app_id)
+            return [{
+                "app_id": row.app_id,
+                "permission_code": row.permission_code,
+                "display_name": row.display_name,
+                **({
+                    "default_tier": metadata[row.permission_code].default_tier.value,
+                    "custom_assignable": metadata[row.permission_code].custom_assignable,
+                } if row.permission_code in metadata else {}),
+            } for row in rows]
 
     async def list_roles(self, *, app_id: str | None) -> list[dict[str, object]]:
         async with self._uow_factory() as uow:
