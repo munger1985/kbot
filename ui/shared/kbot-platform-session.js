@@ -40,9 +40,17 @@
     return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id) ? id : null;
   }
 
-  function logout() {
+  async function logout({ navigate = true } = {}) {
+    const current = load();
+    if (current?.authentication_source === "OIDC") {
+      try {
+        await send("/auth/oidc/logout", "POST", undefined, current);
+      } catch (error) {
+        if (error.status !== 401) throw error;
+      }
+    }
     clear();
-    location.replace("/ui/index.html");
+    if (navigate) location.replace("/ui/index.html");
   }
 
   async function send(path, method, body, session) {
@@ -83,13 +91,29 @@
     return save(session);
   }
 
+  async function redeemOidc() {
+    const response = await fetch("/api/v1/auth/oidc/session", {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      mode: "same-origin", redirect: "error", referrerPolicy: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    const session = await response.json().catch(() => null);
+    if (!response.ok || session?.authentication_source !== "OIDC"
+        || !rootKinds.has(session.entry_kind) || !session.access_token) {
+      throw new Error(session?.message || "企业登录已失效，请从门户重新进入。");
+    }
+    clear({ preserveNotification: true });
+    return save(session);
+  }
+
   async function request(path, method = "GET", body) {
     let session = load();
     if (!session) throw Object.assign(new Error("请先登录 KBot"), { status: 401 });
     const generation = sessionGeneration;
     try {
       const remaining = Date.parse(session.expires_at) - Date.now();
-      if (!session.must_change_password && path !== "/auth/password" && remaining > 0 && remaining < 120_000) {
+      if (session.authentication_source !== "OIDC" && !session.must_change_password
+          && path !== "/auth/password" && remaining > 0 && remaining < 120_000) {
         if (!renewal) {
           const current = session;
           renewal = send("/auth/refresh", "POST", undefined, current).then((next) => {
@@ -145,6 +169,6 @@
   }
 
   globalThis.KBotPlatformSession = {
-    load, clear, login, logout, request, changePassword, enterApp, createKnowledgeFirstDomain, pendingNotification,
+    load, clear, login, redeemOidc, logout, request, changePassword, enterApp, createKnowledgeFirstDomain, pendingNotification,
   };
 })();

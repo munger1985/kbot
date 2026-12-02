@@ -1,8 +1,9 @@
 """Main API 服务专属配置。"""
 
 from functools import lru_cache
+from urllib.parse import SplitResult, urlsplit
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from platform_core.notifications.external_config import ExternalDeliveryConfig
 
 from platform_core.config import (
@@ -62,6 +63,39 @@ class NotificationConfig(BaseModel):
     output_reconcile_seconds: float = Field(default=60.0, ge=5, le=3600)
     sse_poll_interval_seconds: float = Field(default=1.0, ge=0.1, le=10)
     sse_heartbeat_seconds: float = Field(default=15.0, ge=1, le=60)
+
+
+def oidc_https_url(value: str) -> SplitResult:
+    """只接受不带认证信息、查询串和片段的 HTTPS 地址。"""
+    parts = urlsplit(value)
+    if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+            or parts.query or parts.fragment or any(char.isspace() or ord(char) < 32 for char in value)
+            or "\\" in value or "?" in value or "#" in value):
+        raise ValueError("OIDC 地址必须为不带查询串和片段的 HTTPS URL")
+    _ = parts.port
+    return parts
+
+
+class KeycloakOidcConfig(BaseModel):
+    """只配置既有 Keycloak 和公开回调，人员绑定由 Oracle 保存。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    issuer: str = Field(default="", max_length=512)
+    client_id: str = Field(default="", max_length=256)
+    client_secret_env: str = Field(default="KBOT_KEYCLOAK_CLIENT_SECRET", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    redirect_uri: str = ""
+
+    @model_validator(mode="after")
+    def validate_enabled_settings(self):
+        if self.enabled:
+            oidc_https_url(self.issuer)
+            if self.issuer.endswith("/") or not self.client_id.strip():
+                raise ValueError("OIDC Issuer 不带末尾斜杠，且必须指定 Client ID")
+            if oidc_https_url(self.redirect_uri).path != "/api/v1/auth/oidc/callback":
+                raise ValueError("OIDC 回调路径必须为 /api/v1/auth/oidc/callback")
+        return self
 
 
 class MainApiSettings(Settings):
@@ -148,6 +182,7 @@ class MainApiSettings(Settings):
     )
     notifications: NotificationConfig = Field(default_factory=NotificationConfig)
     external_delivery: ExternalDeliveryConfig = Field(default_factory=ExternalDeliveryConfig)
+    keycloak_oidc: KeycloakOidcConfig = Field(default_factory=KeycloakOidcConfig)
 
 
 @lru_cache(maxsize=1)

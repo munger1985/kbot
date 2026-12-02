@@ -519,6 +519,8 @@ def load_settings(
             )
         if service == "main_api" and external_delivery:
             merged = _deep_merge(merged, {"external_delivery": external_delivery})
+        if service == "main_api" and "keycloak_oidc" in integrations:
+            merged = _deep_merge(merged, {"keycloak_oidc": integrations["keycloak_oidc"]})
         if service == "agent_runtime" and integrations.get("mcp_data"):
             merged = _deep_merge(
                 merged, {"ask_data_api": integrations["mcp_data"]}

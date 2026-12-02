@@ -1,7 +1,7 @@
 {
   "component": "main_api",
-  "schema_version": 10,
-  "contract_version": "main-api-oracle-v10",
+  "schema_version": 11,
+  "contract_version": "main-api-oracle-v11",
   "oracle_baseline": "26ai",
   "scripts": [
     {
@@ -18,6 +18,11 @@
       "name": "003_notification_delivery.sql",
       "statements": 17,
       "sha256": "2149658adde8b273a6070380fbd134f55456803d86dc2eebef620da44d5e0b4e"
+    },
+    {
+      "name": "004_oidc.sql",
+      "statements": 5,
+      "sha256": "e371a1c5c783d00c29a42eb7fa56612ced78ee93e2c81ebc7804a331a906b4fd"
     }
   ],
   "tables": [
@@ -45,7 +50,9 @@
     "KBOT_NOTIFY_JOB",
     "KBOT_NOTIFY_ATTEMPT",
     "KBOT_NOTIFY_AUDIT",
-    "KBOT_NOTIFY_THROTTLE"
+    "KBOT_NOTIFY_THROTTLE",
+    "KBOT_OIDC_IDENTITY",
+    "KBOT_OIDC_SESSION"
   ],
   "views": [],
   "invariants": {

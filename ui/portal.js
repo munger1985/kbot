@@ -189,12 +189,12 @@ import { mountFeishuSettings } from "./shared/kbot-feishu-settings.js?v=20261125
     if (event.key === "Escape" && account.open) { account.open = false; accountSummary.focus(); }
   });
   document.addEventListener("pointerdown", (event) => { if (!account.contains(event.target)) account.open = false; });
-  el("portal-logout").onclick = () => {
-    session.clear();
+  el("portal-logout").onclick = () => run(null, async () => {
+    await session.logout({ navigate: false });
     if (dialog.open) dialog.close();
     if (firstDomainDialog.open) firstDomainDialog.close();
-    discover();
-  };
+    await discover();
+  });
   retry.onclick = discover;
   addEventListener("pageshow", (event) => { if (event.persisted) discover(); });
   discover();
