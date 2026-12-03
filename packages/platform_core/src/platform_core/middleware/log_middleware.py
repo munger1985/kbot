@@ -28,6 +28,8 @@ def _safe_url(request: Request) -> str:
     path = request.url.path
     if path.startswith("/api/v1/integrations/aiops/signals/"):
         return "/api/v1/integrations/aiops/signals/{redacted}"
+    if path.startswith("/api/v1/auth/oidc/"):
+        return path
     query = request.url.query
     return f"{path}?{query}" if query else path
 

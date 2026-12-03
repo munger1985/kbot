@@ -62,6 +62,14 @@ mutation_enabled = false
 # model_image = "http://models.internal:18098"
 
 # 以下集成均为可选项，未启用时无需填写。
+[integrations.keycloak_oidc]
+# 按部署启用企业登录；关闭时保留原有账号密码登录。
+enabled = false
+# issuer = "https://sso.example.com/realms/company"
+# client_id = "kbot"
+# client_secret_env = "KBOT_KEYCLOAK_CLIENT_SECRET"
+# redirect_uri = "https://kbot.example.com/api/v1/auth/oidc/callback"
+
 # [integrations.mcp_data]
 # api_endpoint = "http://aireport.internal:10090/aireport/chat/with_selectai_api"
 # profiles_endpoint = "http://aireport.internal:10090/aireport/admin/list_profiles"

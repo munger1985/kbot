@@ -45,8 +45,9 @@ class UserTokenClaims:
     app_id: str | None
     domain_id: int | None
     must_change_password: bool
-    password_version: int
+    password_version: int | None
     expires_at: datetime
+    oidc_session_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +69,8 @@ class UserTokenCodec:
     def issue(
         self, *, user_id: str, entry_kind: str, app_id: str | None,
         domain_id: int | None, must_change_password: bool,
-        password_version: int,
+        password_version: int | None, oidc_session_id: str | None = None,
+        expires_limit: datetime | None = None,
     ) -> tuple[str, datetime]:
         if entry_kind not in _ROOT_ACCOUNT_ORIGINS and entry_kind != "BUSINESS":
             raise ValueError("入口类型无效")
@@ -76,14 +78,23 @@ class UserTokenCodec:
             raise ValueError("工作台根会话不能包含 App 或 Domain")
         if entry_kind == "BUSINESS" and (not app_id or domain_id is None):
             raise ValueError("业务入口必须包含 App 和 Domain")
+        if (password_version is None) == (oidc_session_id is None):
+            raise ValueError("用户会话必须只包含一种认证凭据")
+        if oidc_session_id is not None and (expires_limit is None or must_change_password):
+            raise ValueError("OIDC 会话必须受登录到期时间约束")
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=self._ttl_seconds)
+        if expires_limit is not None:
+            expires_at = min(expires_at, expires_limit)
+        if int(expires_at.timestamp()) <= int(now.timestamp()):
+            raise UserAuthenticationError("USER_TOKEN_EXPIRED", "用户登录已过期，请重新登录")
+        credential = {"oidc_sid": oidc_session_id} if oidc_session_id is not None else {"pwd": password_version}
         token = jwt.encode(
             {
                 "iss": self._issuer, "aud": _AUDIENCE, "sub": user_id,
                 "entry": entry_kind, "app_id": app_id, "domain_id": domain_id,
                 "must_change_password": must_change_password,
-                "pwd": password_version, "typ": _TOKEN_TYPE,
+                **credential, "typ": _TOKEN_TYPE,
                 "iat": int(now.timestamp()), "nbf": int(now.timestamp()),
                 "exp": int(expires_at.timestamp()), "jti": str(uuid4()),
             },
@@ -115,12 +126,21 @@ class UserTokenCodec:
                 raise ValueError("工作台根会话上下文无效")
             if entry_kind == "BUSINESS" and (not app_id or domain_id is None):
                 raise ValueError("业务令牌上下文无效")
+            oidc_session_id = claims.get("oidc_sid")
+            if oidc_session_id is not None and (
+                not isinstance(oidc_session_id, str)
+                or len(oidc_session_id) != 64
+                or any(char not in "0123456789abcdef" for char in oidc_session_id)
+                or "pwd" in claims or claims.get("must_change_password")
+            ):
+                raise ValueError("OIDC 会话凭据无效")
             return UserTokenClaims(
                 user_id=str(claims["sub"]), entry_kind=entry_kind,
                 app_id=app_id, domain_id=domain_id,
                 must_change_password=bool(claims.get("must_change_password")),
-                password_version=int(claims["pwd"]),
+                password_version=None if oidc_session_id is not None else int(claims["pwd"]),
                 expires_at=datetime.fromtimestamp(int(claims["exp"]), timezone.utc),
+                oidc_session_id=oidc_session_id,
             )
         except UserAuthenticationError:
             raise
@@ -158,9 +178,10 @@ class UserTokenCodec:
 class UserAuthService:
     """校验账号凭据并签发入口绑定的公开 API 会话。"""
 
-    def __init__(self, *, uow_factory, codec: UserTokenCodec):
+    def __init__(self, *, uow_factory, codec: UserTokenCodec, oidc_issuer: str | None = None):
         self._uow_factory = uow_factory
         self._codec = codec
+        self._oidc_issuer = oidc_issuer
 
     async def _verify_credentials(self, *, user_id: str, password: str):
         async with self._uow_factory() as uow:
@@ -215,6 +236,21 @@ class UserAuthService:
             entry_kind="PLATFORM" if origin == "PLATFORM" else "WORKSPACE",
             app_id=None, domain_id=None, domain_name=None,
             must_change_password=must_change, password_version=password_version,
+        )
+
+    def issue_oidc_root(
+        self, *, user_id: str, display_name: str | None, origin: str,
+        session_id: str, expires_at: int,
+    ) -> dict[str, object]:
+        """仅为已验证且已绑定的外部身份签发根会话。"""
+        if origin not in _ROOT_ACCOUNT_ORIGINS.values():
+            raise UserAuthenticationError("INVALID_ACCOUNT_ORIGIN", "账号来源无效", status_code=403)
+        return self._token_response(
+            user_id=user_id, display_name=display_name,
+            entry_kind="PLATFORM" if origin == "PLATFORM" else "WORKSPACE",
+            app_id=None, domain_id=None, domain_name=None, must_change_password=False,
+            password_version=None, oidc_session_id=session_id,
+            expires_limit=datetime.fromtimestamp(expires_at, timezone.utc),
         )
 
     async def list_login_apps(self, *, user_id: str, password: str) -> dict[str, object]:
@@ -279,7 +315,9 @@ class UserAuthService:
         app_id: str,
         domain_id: int,
         must_change_password: bool,
-        password_version: int,
+        password_version: int | None,
+        oidc_session_id: str | None = None,
+        expires_limit: datetime | None = None,
     ) -> dict[str, object]:
         """在已认证用户的显式 App 与 Domain 授权范围内签发业务会话。"""
         async with self._uow_factory() as uow:
@@ -297,6 +335,7 @@ class UserAuthService:
             app_id=app_id, domain_id=domain_id, domain_name=domain_snapshot[0],
             must_change_password=must_change_password,
             password_version=password_version,
+            oidc_session_id=oidc_session_id, expires_limit=expires_limit,
         )
 
     async def exchange_app_session(
@@ -315,6 +354,8 @@ class UserAuthService:
             domain_id=domain_id,
             must_change_password=claims.must_change_password,
             password_version=claims.password_version,
+            oidc_session_id=claims.oidc_session_id,
+            expires_limit=claims.expires_at if claims.oidc_session_id else None,
         )
 
     async def _require_root_session(self, claims: UserTokenClaims) -> None:
@@ -391,6 +432,8 @@ class UserAuthService:
             domain_name=domain_name,
             must_change_password=claims.must_change_password,
             password_version=claims.password_version,
+            oidc_session_id=claims.oidc_session_id,
+            expires_limit=claims.expires_at if claims.oidc_session_id else None,
         )
 
     async def login_for_domain_name(self, *, user_id: str, password: str, domain_name: str, app_id: str) -> dict[str, object]:
@@ -501,17 +544,20 @@ class UserAuthService:
     def _token_response(
         self, *, user_id: str, display_name: str | None, entry_kind: str,
         app_id: str | None, domain_id: int | None, domain_name: str | None,
-        must_change_password: bool, password_version: int,
+        must_change_password: bool, password_version: int | None,
+        oidc_session_id: str | None = None, expires_limit: datetime | None = None,
     ) -> dict[str, object]:
         token, expires_at = self._codec.issue(
             user_id=user_id, entry_kind=entry_kind, app_id=app_id, domain_id=domain_id,
             must_change_password=must_change_password, password_version=password_version,
+            oidc_session_id=oidc_session_id, expires_limit=expires_limit,
         )
         return {
             "access_token": token, "token_type": "Bearer", "expires_at": expires_at,
             "user_id": user_id, "display_name": display_name, "entry_kind": entry_kind,
             "app_id": app_id, "domain_id": domain_id, "domain_name": domain_name,
             "must_change_password": must_change_password,
+            **({"authentication_source": "OIDC"} if oidc_session_id else {}),
         }
 
     async def profile(self, *, claims: UserTokenClaims) -> dict[str, object]:
@@ -627,9 +673,13 @@ class UserAuthService:
             app_id=claims.app_id, domain_id=domain_id, domain_name=domain_snapshot[0],
             must_change_password=claims.must_change_password,
             password_version=claims.password_version,
+            oidc_session_id=claims.oidc_session_id,
+            expires_limit=claims.expires_at if claims.oidc_session_id else None,
         )
 
     async def change_password(self, *, claims: UserTokenClaims, current_password: str, new_password: str) -> dict[str, object]:
+        if claims.oidc_session_id is not None:
+            raise UserAuthenticationError("LOCAL_SESSION_REQUIRED", "修改 KBot 本地密码需要先使用本地账号登录", status_code=403)
         async with self._uow_factory() as uow:
             credential = await uow.access.get_user_credential(claims.user_id)
             password_version = await self._update_password(
@@ -667,8 +717,16 @@ class UserAuthService:
     async def validate_session(self, *, claims: UserTokenClaims) -> None:
         async with self._uow_factory() as uow:
             user = await uow.access.get_user(claims.user_id)
-            credential = await uow.access.get_user_credential(claims.user_id)
-            current_version = self._timestamp_version(credential.password_updated_at) if credential else None
+            current_version = None
+            oidc_deadline = None
+            if claims.oidc_session_id is None:
+                credential = await uow.access.get_user_credential(claims.user_id)
+                current_version = self._timestamp_version(credential.password_updated_at) if credential else None
+            elif self._oidc_issuer:
+                oidc_deadline = await uow.oidc.active_deadline(
+                    session_id=claims.oidc_session_id, issuer=self._oidc_issuer,
+                    user_id=claims.user_id, now=int(datetime.now(timezone.utc).timestamp()),
+                )
             user_status = user.status if user else None
             account_origin = user.account_origin if user else None
             if claims.entry_kind == "BUSINESS" and claims.app_id and claims.domain_id is not None:
@@ -683,7 +741,9 @@ class UserAuthService:
             raise UserAuthenticationError("USER_SESSION_REVOKED", "登录会话已失效，请重新登录")
         if claims.entry_kind == "BUSINESS" and claims.domain_id not in domain_ids:
             raise UserAuthenticationError("DOMAIN_ACCESS_DENIED", "用户已失去当前 App Domain 的访问权限")
-        if current_version != claims.password_version:
+        if claims.oidc_session_id is not None and oidc_deadline is None:
+            raise UserAuthenticationError("USER_SESSION_REVOKED", "企业登录会话已失效，请重新登录")
+        if claims.oidc_session_id is None and current_version != claims.password_version:
             raise UserAuthenticationError("USER_SESSION_REVOKED", "密码已更新，请重新登录")
 
     @staticmethod

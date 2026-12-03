@@ -18576,6 +18576,84 @@
         "title": "NotificationSubscriptionView",
         "type": "object"
       },
+      "OidcRootSession": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "app_id": {
+            "title": "App Id",
+            "type": "null"
+          },
+          "authentication_source": {
+            "const": "OIDC",
+            "title": "Authentication Source",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "domain_id": {
+            "title": "Domain Id",
+            "type": "null"
+          },
+          "domain_name": {
+            "title": "Domain Name",
+            "type": "null"
+          },
+          "entry_kind": {
+            "enum": [
+              "PLATFORM",
+              "WORKSPACE"
+            ],
+            "title": "Entry Kind",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "must_change_password": {
+            "const": false,
+            "title": "Must Change Password",
+            "type": "boolean"
+          },
+          "token_type": {
+            "const": "Bearer",
+            "title": "Token Type",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_at",
+          "user_id",
+          "display_name",
+          "entry_kind",
+          "app_id",
+          "domain_id",
+          "domain_name",
+          "must_change_password",
+          "authentication_source"
+        ],
+        "title": "OidcRootSession",
+        "type": "object"
+      },
       "OperationWatchUpdate": {
         "properties": {
           "notify_terminal": {
@@ -52782,6 +52860,73 @@
           }
         },
         "summary": "Get Current User",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/oidc/callback": {
+      "get": {
+        "description": "处理 Keycloak 回调，交换授权码后跳转到不含敏感参数的落地页。",
+        "operationId": "complete_oidc_callback_api_v1_auth_oidc_callback_get",
+        "responses": {
+          "303": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Complete Oidc Callback",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/oidc/logout": {
+      "post": {
+        "description": "注销本次 KBot 企业登录及其业务会话，不退出其他 Keycloak 应用。",
+        "operationId": "logout_oidc_session_api_v1_auth_oidc_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Logout Oidc Session",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/oidc/session": {
+      "post": {
+        "description": "由同源落地页一次性领取 KBot 根会话。",
+        "operationId": "redeem_oidc_session_api_v1_auth_oidc_session_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcRootSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Redeem Oidc Session",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/oidc/start": {
+      "get": {
+        "description": "供外部门户应用卡片使用：由浏览器进入现有 Keycloak。",
+        "operationId": "start_oidc_api_v1_auth_oidc_start_get",
+        "responses": {
+          "303": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start Oidc",
         "tags": [
           "Authentication"
         ]

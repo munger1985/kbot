@@ -243,7 +243,7 @@
     });
     matchMedia("(max-width: 900px)").addEventListener("change", closeNavigation);
     document.getElementById("knowledge-logout").addEventListener("click", () => {
-      void import("../../shared/kbot-platform-session.js?v=20261120_sso")
+      void import("../../shared/kbot-platform-session.js?v=20261202_oidc")
         .then(() => KBotPlatformSession.logout()).catch(() => toast("退出失败，请返回 KBot 工作台后重试。", "error"));
     });
     document.querySelectorAll(".business-nav-group-toggle").forEach((button) => {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from main_api.repositories.notification_delivery import ExternalDeliveryRepository
+from main_api.repositories.oidc import OidcRepository
 from platform_core.managed_credentials.repository import ManagedCredentialRepository
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -26,6 +27,7 @@ class MainApiUnitOfWork:
         self.notifications: NotificationRepository | None = None
         self.access: AccessControlRepository | None = None
         self.app_api_keys: AppApiKeyRepository | None = None
+        self.oidc: OidcRepository | None = None
 
     async def __aenter__(self) -> "MainApiUnitOfWork":
         self.session = self._session_factory()
@@ -35,6 +37,7 @@ class MainApiUnitOfWork:
         self.notifications = NotificationRepository(self.session)
         self.access = AccessControlRepository(self.session)
         self.app_api_keys = AppApiKeyRepository(self.session)
+        self.oidc = OidcRepository(self.session)
         return self
 
     async def __aexit__(self, exc_type, exc, traceback) -> None:
@@ -62,6 +65,7 @@ class MainApiUnitOfWork:
             self.notifications = None
             self.access = None
             self.app_api_keys = None
+            self.oidc = None
 
     @staticmethod
     def _contains_cancellation(exc_type, exc) -> bool:

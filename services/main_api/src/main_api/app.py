@@ -39,6 +39,7 @@ from main_api.api import (
 )
 from main_api.config import get_main_api_settings
 from main_api.api.notification_delivery_auth import accepts_workspace_notification_session
+from main_api.api.oidc import OIDC_LOGOUT_PATH, OIDC_PUBLIC_PATHS, router as oidc_router
 from main_api.api.output_authority import OUTPUT_AUTHORITY_PATH, install_output_authority_boundary
 from main_api.api.system_models import router as system_models_router
 from main_api.application import (
@@ -229,6 +230,7 @@ def create_main_api_app(
             ("POST", "/api/v1/auth/exchange"),
             ("POST", "/api/v1/auth/password"),
             ("POST", "/api/v1/auth/refresh"),
+            ("POST", OIDC_LOGOUT_PATH),
             ("POST", "/api/v1/auth/knowledge-first-domain"),
         } and not accepts_workspace_notification_session(request.method, request.url.path):
             raise PortalApiKeyError(
@@ -255,6 +257,7 @@ def create_main_api_app(
     }
     domainless_prefixes = {"/api/v1/platform/", "/api/v1/notification-delivery/entries/"}
     public_paths = {
+        *OIDC_PUBLIC_PATHS,
         "/health",
         "/healthz",
         "/readyz",
@@ -313,6 +316,7 @@ def create_main_api_app(
         )
     app.include_router(knowledge_router)
     app.include_router(auth_router)
+    app.include_router(oidc_router)
     app.include_router(app_api_clients_router)
     app.include_router(access_management_router)
     app.include_router(knowledge_retrieval_app_router)

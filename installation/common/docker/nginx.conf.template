@@ -1,9 +1,15 @@
+map $uri $kbot_log_access {
+    default 1;
+    ~^/api/v1/auth/oidc/ 0;
+}
+
 server {
     listen 8080;
     server_name _;
     absolute_redirect off;
     root /usr/share/nginx/html;
     index index.html;
+    access_log /var/log/nginx/access.log combined if=$kbot_log_access;
 
     location = / {
         return 302 ${UI_ENTRY_PATH};
