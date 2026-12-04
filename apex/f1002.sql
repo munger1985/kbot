@@ -33,21 +33,20 @@ prompt APPLICATION 1002 - KBot-统一管理平台
 -- Application Export:
 --   Application:     1002
 --   Name:            KBot-统一管理平台
---   Date and Time:   08:18 Monday November 30, 2026
 --   Exported By:     WB_KBOTUI_DEV
 --   Flashback:       0
 --   Export Type:     Application Export
---     Pages:                     11
+--     Pages:                     14
 --       Items:                   45
 --       Computations:             2
---       Processes:               15
---       Regions:                 20
---       Buttons:                  6
+--       Processes:               18
+--       Regions:                 26
+--       Buttons:                  8
 --       Dynamic Actions:          1
 --     Shared Components:
 --       Logic:
 --         Processes:             15
---         App Settings:           1
+--         App Settings:           2
 --         Build Options:          1
 --       Navigation:
 --         Lists:                  2
@@ -63,7 +62,7 @@ prompt APPLICATION 1002 - KBot-统一管理平台
 --       Reports:
 --       E-Mail:
 --     Supporting Objects:  Included (auto-install)
---       Install scripts:         14
+--       Install scripts:         16
 --   Version:         26.2.0
 --   Instance ID:     2600137813128741
 --
@@ -97,8 +96,8 @@ wwv_imp_workspace.create_flow(
 ,p_logo_type=>'IT'
 ,p_logo=>'#APP_FILES#icons/app-108-logo.png'
 ,p_logo_text=>unistr('KBot \4F01\4E1A\667A\80FD\4F53\8FD0\8425\5E73\53F0')
-,p_proxy_server=>nvl(wwv_flow_application_install.get_proxy,'')
-,p_no_proxy_domains=>nvl(wwv_flow_application_install.get_no_proxy_domains,'')
+,p_proxy_server=>null
+,p_no_proxy_domains=>null
 ,p_flow_version=>'Release 1.0'
 ,p_flow_status=>'AVAILABLE_W_EDIT_LINK'
 ,p_browser_cache=>'N'
@@ -111,7 +110,8 @@ wwv_imp_workspace.create_flow(
 ,p_substitution_string_01=>'APP_NAME'
 ,p_substitution_value_01=>unistr('KBOT\667A\80FD\4F53\7BA1\7406\5E73\53F0')
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_app_file_prefix,'')
-,p_files_version=>2461375073827
+,p_files_version=>2461378043712
+,p_version_scn=>'11995715'
 ,p_print_server_type=>'NATIVE'
 ,p_file_storage=>'DB'
 ,p_is_pwa=>'Y'
@@ -267,7 +267,9 @@ wwv_flow_imp_shared.create_list_item(
 ,p_static_id=>'change-password'
 ,p_list_item_link_target=>'javascript:KBotAccount.openPasswordDialog()'
 ,p_list_item_icon=>'fa-key'
-,p_list_item_disp_cond_type=>'USER_IS_NOT_PUBLIC_USER'
+,p_list_item_disp_cond_type=>'EXPRESSION'
+,p_list_item_disp_condition=>'apex_authentication.is_authenticated AND NOT kbot_apex_oidc.is_oidc'
+,p_list_item_disp_condition2=>'PLSQL'
 ,p_parent_list_item_id=>wwv_flow_imp.id(48364415467825133)
 ,p_list_item_current_type=>'TARGET_PAGE'
 );
@@ -298,7 +300,7 @@ wwv_flow_imp_shared.create_list_item(
 ,p_list_item_display_sequence=>30
 ,p_list_item_link_text=>unistr('\6CE8\9500')
 ,p_static_id=>'logout'
-,p_list_item_link_target=>'&LOGOUT_URL.'
+,p_list_item_link_target=>'f?p=&APP_ID.:9997:&SESSION.::&DEBUG.'
 ,p_list_item_icon=>'fa-sign-out'
 ,p_list_item_disp_cond_type=>'USER_IS_NOT_PUBLIC_USER'
 ,p_parent_list_item_id=>wwv_flow_imp.id(48364415467825133)
@@ -36150,6 +36152,25 @@ wwv_flow_imp_shared.create_app_static_file(
 );
 end;
 /
+prompt --application/shared_components/files/js_p9997_sign_out_js
+begin
+wwv_flow_imp.g_varchar2_table := wwv_flow_imp.empty_varchar2_table;
+wwv_flow_imp.g_varchar2_table(1) := '2F2A204B656570207468652070726F746563746564204150455820504F535420696E746163742C20627574206C6561766520746865206469616C6F67206F6E20636F6E6669726D6564206C6F676F75742E202A2F0A2866756E6374696F6E202861706578';
+wwv_flow_imp.g_varchar2_table(2) := '2C20646F63756D656E7429207B0A202020202275736520737472696374223B0A20202020617065782E6A51756572792866756E6374696F6E202829207B0A2020202020202020617065782E6A517565727928617065782E6750616765436F6E7465787424';
+wwv_flow_imp.g_varchar2_table(3) := '292E6F6E282261706578706167657375626D69742E6B626F745369676E4F7574222C2066756E6374696F6E20286576656E742C207265717565737429207B0A2020202020202020202020206966202872657175657374203D3D3D2022434F4E4649524D5F';
+wwv_flow_imp.g_varchar2_table(4) := '4C4F474F55542229207B0A2020202020202020202020202020202076617220666F726D203D20646F63756D656E742E676574456C656D656E74427949642822777776466C6F77466F726D22293B0A2020202020202020202020202020202069662028666F';
+wwv_flow_imp.g_varchar2_table(5) := '726D29207B0A2020202020202020202020202020202020202020666F726D2E746172676574203D20225F746F70223B0A202020202020202020202020202020207D0A2020202020202020202020207D0A20202020202020207D293B0A2020202020202020';
+wwv_flow_imp.g_varchar2_table(6) := '7661722063616E63656C203D20646F63756D656E742E676574456C656D656E7442794964282263616E63656C2D6C6F676F757422293B0A20202020202020206966202863616E63656C29207B0A20202020202020202020202063616E63656C2E666F6375';
+wwv_flow_imp.g_varchar2_table(7) := '7328293B0A20202020202020207D0A202020207D293B0A7D28617065782C20646F63756D656E7429293B0A';
+wwv_flow_imp_shared.create_app_static_file(
+ p_id=>wwv_flow_imp.id(16187798504952533)
+,p_file_name=>'js/p9997-sign-out.js'
+,p_mime_type=>'application/javascript'
+,p_file_charset=>'utf-8'
+,p_file_content=>wwv_flow_imp.varchar2_to_blob(wwv_flow_imp.g_varchar2_table)
+);
+end;
+/
 prompt --application/shared_components/security/authorizations/aiopsagent管理
 begin
 wwv_flow_imp_shared.create_security_scheme(
@@ -38891,7 +38912,7 @@ wwv_flow_imp_shared.create_flow_process(
 ,p_static_id=>'kbot-portal-page-guard'
 ,p_process_sql_clob=>wwv_flow_string.join(wwv_flow_t_varchar2(
 'BEGIN',
-'    IF apex_application.g_flow_step_id NOT IN (0, 1, 9999)',
+'    IF apex_application.g_flow_step_id NOT IN (0, 1, 9996, 9997, 9998, 9999)',
 '       AND NOT kbot_apex_portal.admin_allowed THEN',
 unistr('        RAISE_APPLICATION_ERROR(-20158, ''\5F53\524D\8D26\53F7\6CA1\6709\5E73\53F0\7BA1\7406\6743\9650\FF0C\8BF7\8FD4\56DE\7EDF\4E00\5DE5\4F5C\53F0\3002'');'),
 '    END IF;',
@@ -39644,6 +39665,14 @@ wwv_flow_imp_shared.create_app_setting(
 ,p_name=>'KBOT_IDENTITY_PORTAL'
 ,p_value=>'Y'
 ,p_is_required=>'N'
+,p_version_scn=>'SH256:YYMXyMSH5kBYBZcf2npcBi4jQ4r7VveyUI7JdboC1to'
+);
+wwv_flow_imp_shared.create_app_setting(
+ p_id=>wwv_flow_imp.id(15986804259169795)
+,p_name=>'KBOT_OIDC_PUBLIC_ORIGIN'
+,p_value=>'DISABLED'
+,p_is_required=>'N'
+,p_version_scn=>'SH256:Q8ompEavRq0M4pE8e7pq4bYkY-a3B-Aig-FzLGX_3G8'
 );
 end;
 /
@@ -39736,7 +39765,7 @@ wwv_flow_imp_shared.create_theme(
 ,p_default_required_label=>1610598484065263269
 ,p_default_navbar_list_template=>2849019392706229583
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_theme_file_prefix(42),'#APEX_FILES#themes/theme_42/26.1/')
-,p_files_version=>2461375073827
+,p_files_version=>2461378043712
 ,p_icon_library=>'FONTAPEX'
 ,p_javascript_file_urls=>wwv_flow_string.join(wwv_flow_t_varchar2(
 '#APP_FILES#js/kbot-permission-manifest.js?v=20261008_recovery1',
@@ -39861,6 +39890,7 @@ wwv_flow_imp_page.create_page(
 ,p_warn_on_unsaved_changes=>null
 ,p_autocomplete_on_off=>'OFF'
 ,p_protection_level=>'D'
+,p_page_component_map=>'14'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48366506730825136)
@@ -40459,6 +40489,7 @@ wwv_flow_imp_page.create_page(
 ||'-launcher__card{transition:none}.kbot-launcher__card:hover{transform:none}}'
 ,p_step_template=>4073832297226169690
 ,p_page_template_options=>'#DEFAULT#'
+,p_page_component_map=>'13'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48368720889825140)
@@ -40554,6 +40585,7 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48350026096823002)
 ,p_protection_level=>'C'
+,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48370247243825200)
@@ -40791,6 +40823,7 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48350026096823002)
 ,p_protection_level=>'C'
+,p_page_component_map=>'02'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48372848024825202)
@@ -41250,6 +41283,7 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48350529339823003)
 ,p_protection_level=>'C'
+,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48391532656825314)
@@ -41379,6 +41413,7 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
+,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48391909379825314)
@@ -41508,6 +41543,7 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_max_width=>'780'
 ,p_dialog_chained=>'N'
 ,p_protection_level=>'C'
+,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48392900547825315)
@@ -41755,6 +41791,7 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_max_width=>'760'
 ,p_dialog_chained=>'N'
 ,p_protection_level=>'C'
+,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48393996161825364)
@@ -41864,6 +41901,7 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
+,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48394545527825364)
@@ -42079,6 +42117,7 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
+,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48395539163825365)
@@ -42189,6 +42228,239 @@ unistr('        raise_application_error(-20002, ''\5F53\524D\4E1A\52A1\5E94\7528
 );
 end;
 /
+prompt --application/pages/page_09996
+begin
+wwv_flow_imp_page.create_page(
+ p_id=>9996
+,p_name=>unistr('\4F01\4E1A\7EDF\4E00\767B\5F55')
+,p_alias=>'ENTERPRISE-LOGIN'
+,p_step_title=>unistr('\4F01\4E1A\7EDF\4E00\767B\5F55')
+,p_warn_on_unsaved_changes=>'N'
+,p_first_item=>'AUTO_FIRST_ITEM'
+,p_autocomplete_on_off=>'OFF'
+,p_step_template=>4073832297226169690
+,p_page_template_options=>'#DEFAULT#'
+,p_page_is_public_y_n=>'Y'
+,p_protection_level=>'C'
+,p_browser_cache=>'N'
+,p_page_component_map=>'25'
+);
+wwv_flow_imp_page.create_page_plug(
+ p_id=>wwv_flow_imp.id(15989128752169919)
+,p_plug_name=>unistr('\4F01\4E1A\7EDF\4E00\767B\5F55')
+,p_static_id=>'enterprise-heading'
+,p_region_template_options=>'#DEFAULT#'
+,p_plug_template=>2675494171183407654
+,p_plug_display_sequence=>5
+,p_plug_display_point=>'REGION_POSITION_08'
+,p_plug_item_display_point=>'ABOVE'
+,p_location=>null
+,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
+  'expand_shortcuts', 'N',
+  'output_as', 'HTML')).to_clob
+);
+wwv_flow_imp_page.create_page_plug(
+ p_id=>wwv_flow_imp.id(15989285948169919)
+,p_plug_name=>unistr('\4F01\4E1A\7EDF\4E00\767B\5F55')
+,p_static_id=>'enterprise-login'
+,p_region_template_options=>'#DEFAULT#'
+,p_plug_template=>4073835273271169698
+,p_plug_display_sequence=>10
+,p_plug_display_point=>'REGION_POSITION_08'
+,p_plug_item_display_point=>'ABOVE'
+,p_location=>null
+,p_function_body_language=>'PLSQL'
+,p_plug_source=>unistr('RETURN ''<nav aria-label="\5F53\524D\4F4D\7F6E">\4E3B\9875 &gt; \4F01\4E1A\767B\5F55</nav><p>\6B63\5728\8FDB\5165\4F01\4E1A\8EAB\4EFD\8BA4\8BC1\3002\5DF2\767B\5F55\540C\4E00 Keycloak \95E8\6237\7684\7528\6237\65E0\9700\518D\6B21\8F93\5165\5BC6\7801\3002</p><p><a href="'' || apex_escape.html_attribute(apex_page.get_url(p_page=>''9996'')) || ''">\91CD\65B0\4ECE\4F01\4E1A\5165\53E3\767B\5F55</a> \00B7 <a href="'' || apex_escape.html_attribute(apex_page.ge')
+||unistr('t_url(p_page=>''9999'')) || ''">\4F7F\7528\539F\8D26\53F7\5BC6\7801\767B\5F55</a> \00B7 <a href="'' || apex_escape.html_attribute(apex_page.get_url(p_page=>''1'')) || ''">\8FD4\56DE\5DE5\4F5C\53F0</a></p>'';')
+,p_lazy_loading=>false
+,p_plug_source_type=>'NATIVE_DYNAMIC_CONTENT'
+);
+wwv_flow_imp_page.create_page_process(
+ p_id=>wwv_flow_imp.id(15989325121169920)
+,p_process_sequence=>1
+,p_process_point=>'BEFORE_HEADER'
+,p_process_type=>'NATIVE_PLSQL'
+,p_process_name=>unistr('\4F01\4E1A\767B\5F55\5B89\5168\63A5\5165')
+,p_static_id=>'enterprise-login'
+,p_process_sql_clob=>unistr('begin kbot_apex_oidc.start_login; exception when apex_application.e_stop_apex_engine then raise; when others then apex_error.add_error(p_message=>''\4F01\4E1A\767B\5F55\6682\4E0D\53EF\7528\FF0C\8BF7\8054\7CFB\7BA1\7406\5458\68C0\67E5 HTTPS \540C\6E90\914D\7F6E\3002'', p_display_location=>apex_error.c_inline_in_notification); end;')
+,p_process_clob_language=>'PLSQL'
+,p_internal_uid=>15989325121169920
+);
+end;
+/
+prompt --application/pages/page_09997
+begin
+wwv_flow_imp_page.create_page(
+ p_id=>9997
+,p_name=>unistr('\9000\51FA KBot')
+,p_alias=>'SIGN-OUT'
+,p_page_mode=>'MODAL'
+,p_step_title=>unistr('\5E73\53F0\7BA1\7406-\9000\51FA KBot')
+,p_reload_on_submit=>'A'
+,p_warn_on_unsaved_changes=>'N'
+,p_autocomplete_on_off=>'OFF'
+,p_javascript_file_urls=>'#APP_FILES#js/p9997-sign-out.js?v=20261204_dialog1'
+,p_inline_css=>wwv_flow_string.join(wwv_flow_t_varchar2(
+'.kbot-signout-dialog .t-Dialog-body { padding: 24px; }',
+'.kbot-signout-dialog .kbot-signout-copy { margin: 0 0 16px; line-height: 1.7; }',
+'.kbot-signout-dialog .t-Button:focus,',
+'.kbot-signout-dialog .t-Button:focus-visible { outline: none; box-shadow: none; filter: brightness(.92); }',
+'.kbot-signout-dialog .t-Dialog-footer .t-ButtonRegion { margin: 0; background: transparent; box-shadow: none; border: 0; }',
+'@media (max-width: 480px) {',
+'    .kbot-signout-dialog .t-Dialog-body { padding: 16px; }',
+'    .kbot-signout-dialog .t-ButtonRegion-wrap { flex-wrap: wrap; gap: 8px; }',
+'}'))
+,p_step_template=>2101883943284197310
+,p_page_css_classes=>'kbot-signout-dialog'
+,p_page_template_options=>'#DEFAULT#'
+,p_dialog_height=>'auto'
+,p_dialog_width=>'520'
+,p_dialog_max_width=>'560'
+,p_dialog_chained=>'N'
+,p_protection_level=>'C'
+,p_browser_cache=>'N'
+,p_page_component_map=>'11'
+);
+wwv_flow_imp_page.create_page_plug(
+ p_id=>wwv_flow_imp.id(15989608634169920)
+,p_plug_name=>unistr('\9000\51FA\8BF4\660E')
+,p_static_id=>'enterprise-login'
+,p_region_template_options=>'#DEFAULT#'
+,p_plug_template=>4502917002193490937
+,p_plug_display_sequence=>10
+,p_plug_item_display_point=>'ABOVE'
+,p_location=>null
+,p_plug_source=>wwv_flow_string.join(wwv_flow_t_varchar2(
+unistr('<p class="kbot-signout-copy">\786E\8BA4\9000\51FA\5F53\524D KBot \767B\5F55\FF1F</p>'),
+unistr('<p class="kbot-signout-copy">\5982\679C\901A\8FC7\4F01\4E1A\95E8\6237\767B\5F55\FF0C\8FD8\5C06\7ED3\675F\672C\6B21 KBot \767B\5F55\53CA\5176\5173\8054\5E94\7528\4F1A\8BDD\FF0C\4F46\4E0D\4F1A\9000\51FA\4F01\4E1A\95E8\6237\3002</p>')))
+,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
+  'expand_shortcuts', 'N',
+  'output_as', 'HTML')).to_clob
+);
+wwv_flow_imp_page.create_page_plug(
+ p_id=>wwv_flow_imp.id(16189992700952667)
+,p_plug_name=>unistr('\9000\51FA\64CD\4F5C')
+,p_static_id=>'logout-actions'
+,p_region_template_options=>'#DEFAULT#'
+,p_plug_template=>2127905476394690047
+,p_plug_display_sequence=>20
+,p_plug_display_point=>'REGION_POSITION_03'
+,p_plug_item_display_point=>'ABOVE'
+,p_location=>null
+,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
+  'expand_shortcuts', 'N',
+  'output_as', 'HTML')).to_clob
+);
+wwv_flow_imp_page.create_page_button(
+ p_id=>wwv_flow_imp.id(16190089395952667)
+,p_button_sequence=>10
+,p_button_plug_id=>wwv_flow_imp.id(16189992700952667)
+,p_button_name=>'CANCEL_LOGOUT'
+,p_static_id=>'cancel-logout'
+,p_button_static_id=>'cancel-logout'
+,p_show_as_disabled=>false
+,p_button_action=>'REDIRECT_URL'
+,p_button_template_options=>'t-Button--iconLeft'
+,p_button_template_id=>2084305881903810008
+,p_button_image_alt=>unistr('\53D6\6D88')
+,p_button_position=>'PREVIOUS'
+,p_button_redirect_url=>'javascript:apex.navigation.dialog.cancel(true);'
+,p_warn_on_unsaved_changes=>null
+,p_icon_css_classes=>'fa-times'
+,p_grid_new_row=>'Y'
+);
+wwv_flow_imp_page.create_page_button(
+ p_id=>wwv_flow_imp.id(15989794210169920)
+,p_button_sequence=>20
+,p_button_plug_id=>wwv_flow_imp.id(16189992700952667)
+,p_button_name=>'CONFIRM_LOGOUT'
+,p_static_id=>'confirm-logout'
+,p_show_as_disabled=>false
+,p_button_action=>'SUBMIT'
+,p_button_template_options=>'t-Button--iconLeft'
+,p_button_template_id=>2084305881903810008
+,p_button_is_hot=>'Y'
+,p_button_image_alt=>unistr('\786E\8BA4\9000\51FA')
+,p_button_position=>'NEXT'
+,p_warn_on_unsaved_changes=>null
+,p_icon_css_classes=>'fa-sign-out'
+,p_grid_new_row=>'Y'
+);
+wwv_flow_imp_page.create_page_process(
+ p_id=>wwv_flow_imp.id(15989840294169920)
+,p_process_sequence=>10
+,p_process_point=>'ON_SUBMIT_BEFORE_COMPUTATION'
+,p_process_type=>'NATIVE_PLSQL'
+,p_process_name=>unistr('\786E\8BA4\9000\51FA\5F53\524D\4F1A\8BDD')
+,p_static_id=>'enterprise-logout'
+,p_process_sql_clob=>'kbot_apex_oidc.logout;'
+,p_process_clob_language=>'PLSQL'
+,p_error_display_location=>'INLINE_IN_NOTIFICATION'
+,p_process_when_button_id=>wwv_flow_imp.id(15989794210169920)
+,p_internal_uid=>15989840294169920
+);
+end;
+/
+prompt --application/pages/page_09998
+begin
+wwv_flow_imp_page.create_page(
+ p_id=>9998
+,p_name=>unistr('\4F01\4E1A\767B\5F55\7ED3\679C')
+,p_alias=>'ENTERPRISE-COMPLETE'
+,p_step_title=>unistr('\4F01\4E1A\767B\5F55\7ED3\679C')
+,p_warn_on_unsaved_changes=>'N'
+,p_first_item=>'AUTO_FIRST_ITEM'
+,p_autocomplete_on_off=>'OFF'
+,p_step_template=>4073832297226169690
+,p_page_template_options=>'#DEFAULT#'
+,p_page_is_public_y_n=>'Y'
+,p_protection_level=>'C'
+,p_browser_cache=>'N'
+,p_page_component_map=>'25'
+);
+wwv_flow_imp_page.create_page_plug(
+ p_id=>wwv_flow_imp.id(15990017573169920)
+,p_plug_name=>unistr('\4F01\4E1A\767B\5F55\7ED3\679C')
+,p_static_id=>'enterprise-heading'
+,p_region_template_options=>'#DEFAULT#'
+,p_plug_template=>2675494171183407654
+,p_plug_display_sequence=>5
+,p_plug_display_point=>'REGION_POSITION_08'
+,p_plug_item_display_point=>'ABOVE'
+,p_location=>null
+,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
+  'expand_shortcuts', 'N',
+  'output_as', 'HTML')).to_clob
+);
+wwv_flow_imp_page.create_page_plug(
+ p_id=>wwv_flow_imp.id(15990154636169920)
+,p_plug_name=>unistr('\4F01\4E1A\767B\5F55\7ED3\679C')
+,p_static_id=>'enterprise-login'
+,p_region_template_options=>'#DEFAULT#'
+,p_plug_template=>4073835273271169698
+,p_plug_display_sequence=>10
+,p_plug_display_point=>'REGION_POSITION_08'
+,p_plug_item_display_point=>'ABOVE'
+,p_location=>null
+,p_function_body_language=>'PLSQL'
+,p_plug_source=>unistr('RETURN ''<nav aria-label="\5F53\524D\4F4D\7F6E">\4E3B\9875 &gt; \4F01\4E1A\767B\5F55</nav><p>\53EA\6709\6709\6548\7684\4E00\6B21\6027\4EA4\63A5\624D\4F1A\5EFA\7ACB KBot \4F1A\8BDD\3002\672A\7ED1\5B9A\3001\5DF2\505C\7528\3001\4EA4\63A5\8FC7\671F\6216\914D\7F6E\4E0D\5B8C\6574\65F6\4E0D\4F1A\8FDB\5165\5E73\53F0\3002</p><p><a href="'' || apex_escape.html_attribute(apex_page.get_url(p_page=>''9996'')) || ''">\91CD\65B0\4ECE\4F01\4E1A\5165\53E3\767B\5F55</a> \00B7 <a href="'' || apex_escape.html_attribute(ape')
+||unistr('x_page.get_url(p_page=>''9999'')) || ''">\4F7F\7528\539F\8D26\53F7\5BC6\7801\767B\5F55</a> \00B7 <a href="'' || apex_escape.html_attribute(apex_page.get_url(p_page=>''1'')) || ''">\8FD4\56DE\5DE5\4F5C\53F0</a></p>'';')
+,p_lazy_loading=>false
+,p_plug_source_type=>'NATIVE_DYNAMIC_CONTENT'
+);
+wwv_flow_imp_page.create_page_process(
+ p_id=>wwv_flow_imp.id(15990212889169920)
+,p_process_sequence=>1
+,p_process_point=>'BEFORE_HEADER'
+,p_process_type=>'NATIVE_PLSQL'
+,p_process_name=>unistr('\4F01\4E1A\767B\5F55\5B89\5168\63A5\5165')
+,p_static_id=>'enterprise-login'
+,p_process_sql_clob=>'kbot_apex_oidc.complete_login;'
+,p_process_clob_language=>'PLSQL'
+,p_internal_uid=>15990212889169920
+);
+end;
+/
 prompt --application/pages/page_09999
 begin
 wwv_flow_imp_page.create_page(
@@ -42206,6 +42478,7 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_page_is_public_y_n=>'Y'
 ,p_protection_level=>'C'
+,p_page_component_map=>'12'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48395854680825366)
@@ -42533,6 +42806,296 @@ wwv_flow_imp_shared.create_install_script(
 ,p_install_id=>wwv_flow_imp.id(15420932691373236)
 ,p_name=>unistr('\521B\5EFA\5E73\53F0\8FDE\63A5\914D\7F6E\8868')
 ,p_sequence=>10
+,p_script_type=>'INSTALL'
+,p_script_clob=>wwv_flow_imp.varchar2_to_clob(wwv_flow_imp.g_varchar2_table)
+);
+end;
+/
+prompt --application/deployment/install/install_安装企业登录适配程序包
+begin
+wwv_flow_imp.g_varchar2_table := wwv_flow_imp.empty_varchar2_table;
+wwv_flow_imp.g_varchar2_table(1) := '-- APEX-only adapter. No backend tables, credentials or identity provisioning.'||wwv_flow.LF||
+'create or replace pac';
+wwv_flow_imp.g_varchar2_table(2) := 'kage kbot_apex_oidc authid definer as'||wwv_flow.LF||
+'    procedure start_login;'||wwv_flow.LF||
+'    procedure complete_login;'||wwv_flow.LF||
+'    f';
+wwv_flow_imp.g_varchar2_table(3) := 'unction is_oidc return boolean;'||wwv_flow.LF||
+'    procedure logout;'||wwv_flow.LF||
+'end kbot_apex_oidc;'||wwv_flow.LF||
+'/'||wwv_flow.LF||
+'create or replace packag';
+wwv_flow_imp.g_varchar2_table(4) := 'e body kbot_apex_oidc as'||wwv_flow.LF||
+'    c_cookie constant varchar2(64) := ''__Host-kbot-oidc'';'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    function pub';
+wwv_flow_imp.g_varchar2_table(5) := 'lic_origin return varchar2 is'||wwv_flow.LF||
+'        l_origin varchar2(1000) := apex_app_setting.get_value(''KBOT_OI';
+wwv_flow_imp.g_varchar2_table(6) := 'DC_PUBLIC_ORIGIN'');'||wwv_flow.LF||
+'        l_actual varchar2(4000) := rtrim(apex_util.host_url(''HOST''), ''/'');'||wwv_flow.LF||
+'     ';
+wwv_flow_imp.g_varchar2_table(7) := '   l_api varchar2(4000);'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        -- Disabled by default. Never trust a request parameter, ';
+wwv_flow_imp.g_varchar2_table(8) := 'return URL or forwarded header.'||wwv_flow.LF||
+'        if apex_application.g_flow_id <> kbot_apex_portal.portal_app';
+wwv_flow_imp.g_varchar2_table(9) := '_id'||wwv_flow.LF||
+'           or l_origin is null'||wwv_flow.LF||
+'           or not regexp_like(l_origin, ''^https://[a-z0-9]([a-z0-';
+wwv_flow_imp.g_varchar2_table(10) := '9.-]*[a-z0-9])?(:[0-9]{1,5})?$'',''c'')'||wwv_flow.LF||
+'           or l_actual <> l_origin then'||wwv_flow.LF||
+'            raise_appli';
+wwv_flow_imp.g_varchar2_table(11) := unistr('cation_error(-20180, ''\4F01\4E1A\767B\5F55\672A\914D\7F6E\FF0C\6216\5F53\524D\8BBF\95EE\5730\5740\4E0D\7B26\5408 HTTPS \540C\6E90\8981\6C42\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        select max(case when');
+wwv_flow_imp.g_varchar2_table(12) := ' protocol is not null and host is not null then'||wwv_flow.LF||
+'                   trim(protocol) || ''://'' || trim(h';
+wwv_flow_imp.g_varchar2_table(13) := 'ost) || case when port is not null then '':'' || to_char(port) end end)'||wwv_flow.LF||
+'          into l_api from kbot';
+wwv_flow_imp.g_varchar2_table(14) := '_apex_platform_config'||wwv_flow.LF||
+'         where type_1=''KBOT_SERVICE'' and type_2=''SERVICE'' and status=''ACTIVE'';';
+wwv_flow_imp.g_varchar2_table(15) := unistr(''||wwv_flow.LF||
+'        if l_api is null or l_api <> l_origin then'||wwv_flow.LF||
+'            raise_application_error(-20180, ''\4F01\4E1A\767B');
+wwv_flow_imp.g_varchar2_table(16) := unistr('\5F55\4E0E\4E3B API \5FC5\987B\4F7F\7528\540C\4E00\4E2A\5DF2\914D\7F6E\7684 HTTPS Origin\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        return l_origin;'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    procedur');
+wwv_flow_imp.g_varchar2_table(17) := 'e clear_transport is'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        apex_web_service.g_request_headers.delete;'||wwv_flow.LF||
+'        apex_web_s';
+wwv_flow_imp.g_varchar2_table(18) := 'ervice.g_request_cookies.delete;'||wwv_flow.LF||
+'        apex_web_service.g_response_cookies.delete;'||wwv_flow.LF||
+'        apex_we';
+wwv_flow_imp.g_varchar2_table(19) := 'b_service.g_headers.delete;'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    function call_api(p_origin varchar2, p_path varchar2, p_me';
+wwv_flow_imp.g_varchar2_table(20) := 'thod varchar2,'||wwv_flow.LF||
+'                      p_cookie varchar2 default null, p_token varchar2 default null) ';
+wwv_flow_imp.g_varchar2_table(21) := 'return clob is'||wwv_flow.LF||
+'        l_response clob;'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        clear_transport;'||wwv_flow.LF||
+'        apex_web_service.';
+wwv_flow_imp.g_varchar2_table(22) := 'g_request_headers(1).name := ''Content-Type'';'||wwv_flow.LF||
+'        apex_web_service.g_request_headers(1).value := ';
+wwv_flow_imp.g_varchar2_table(23) := '''application/json'';'||wwv_flow.LF||
+'        apex_web_service.g_request_headers(2).name := ''Accept'';'||wwv_flow.LF||
+'        apex_web';
+wwv_flow_imp.g_varchar2_table(24) := '_service.g_request_headers(2).value := ''application/json'';'||wwv_flow.LF||
+'        apex_web_service.g_request_header';
+wwv_flow_imp.g_varchar2_table(25) := 's(3).name := ''Origin'';'||wwv_flow.LF||
+'        apex_web_service.g_request_headers(3).value := p_origin;'||wwv_flow.LF||
+'        if p';
+wwv_flow_imp.g_varchar2_table(26) := '_cookie is not null then'||wwv_flow.LF||
+'            apex_web_service.g_request_headers(4).name := ''Cookie'';'||wwv_flow.LF||
+'       ';
+wwv_flow_imp.g_varchar2_table(27) := '     apex_web_service.g_request_headers(4).value := c_cookie || ''='' || p_cookie;'||wwv_flow.LF||
+'        elsif p_tok';
+wwv_flow_imp.g_varchar2_table(28) := 'en is not null then'||wwv_flow.LF||
+'            apex_web_service.g_request_headers(4).name := ''Authorization'';'||wwv_flow.LF||
+'     ';
+wwv_flow_imp.g_varchar2_table(29) := '       apex_web_service.g_request_headers(4).value := ''Bearer '' || p_token;'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        ';
+wwv_flow_imp.g_varchar2_table(30) := '-- Fixed, administrator-configured HTTPS origin; reuse the existing portal transport.'||wwv_flow.LF||
+'        l_resp';
+wwv_flow_imp.g_varchar2_table(31) := 'onse := kbot_apex_portal.request(p_origin || ''/api/v1/auth/'' || p_path,'||wwv_flow.LF||
+'                            ';
+wwv_flow_imp.g_varchar2_table(32) := '                  p_method, case when p_method=''POST'' then ''{}'' end);'||wwv_flow.LF||
+'        clear_transport;'||wwv_flow.LF||
+'     ';
+wwv_flow_imp.g_varchar2_table(33) := '   return l_response;'||wwv_flow.LF||
+'    exception when others then'||wwv_flow.LF||
+'        clear_transport;'||wwv_flow.LF||
+'        raise;'||wwv_flow.LF||
+'    end';
+wwv_flow_imp.g_varchar2_table(34) := ';'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    procedure start_login is'||wwv_flow.LF||
+'        l_origin varchar2(1000);'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        l_origin := publi';
+wwv_flow_imp.g_varchar2_table(35) := 'c_origin;'||wwv_flow.LF||
+'        apex_util.redirect_url(l_origin || ''/api/v1/auth/oidc/start'');'||wwv_flow.LF||
+'        apex_applic';
+wwv_flow_imp.g_varchar2_table(36) := 'ation.stop_apex_engine;'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    procedure complete_login is'||wwv_flow.LF||
+'        l_origin varchar2(1000);'||wwv_flow.LF||
+' ';
+wwv_flow_imp.g_varchar2_table(37) := '       l_cookie owa_cookie.cookie;'||wwv_flow.LF||
+'        l_payload clob;'||wwv_flow.LF||
+'        l_me clob;'||wwv_flow.LF||
+'        l_user varchar';
+wwv_flow_imp.g_varchar2_table(38) := '2(256);'||wwv_flow.LF||
+'        l_token varchar2(4000);'||wwv_flow.LF||
+'        l_kind varchar2(16);'||wwv_flow.LF||
+'        l_expiry timestamp with';
+wwv_flow_imp.g_varchar2_table(39) := ' time zone;'||wwv_flow.LF||
+'        l_staged boolean := false;'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        -- Do not let request-level debuggi';
+wwv_flow_imp.g_varchar2_table(40) := 'ng record the handoff transport.'||wwv_flow.LF||
+'        apex_debug.disable;'||wwv_flow.LF||
+'        -- No anonymous token parameter';
+wwv_flow_imp.g_varchar2_table(41) := '/API; the HttpOnly browser handoff is the only input.'||wwv_flow.LF||
+'        l_origin := public_origin;'||wwv_flow.LF||
+'        if ';
+wwv_flow_imp.g_varchar2_table(42) := unistr('apex_authentication.is_authenticated then'||wwv_flow.LF||
+'            raise_application_error(-20181, ''\8BF7\5148\9000\51FA\5F53\524D KBot \8D26');
+wwv_flow_imp.g_varchar2_table(43) := unistr('\53F7\FF0C\518D\4F7F\7528\4F01\4E1A\767B\5F55\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        l_cookie := owa_cookie.get(c_cookie);'||wwv_flow.LF||
+'        if l_cookie.num_');
+wwv_flow_imp.g_varchar2_table(44) := unistr('vals <> 1 then'||wwv_flow.LF||
+'            raise_application_error(-20182, ''\4F01\4E1A\767B\5F55\4EA4\63A5\7F3A\5931\6216\5DF2\5931\6548\FF0C\8BF7\4ECE\95E8\6237\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if');
+wwv_flow_imp.g_varchar2_table(45) := ';'||wwv_flow.LF||
+'        if l_cookie.vals(1) is null or not regexp_like(l_cookie.vals(1), ''^[A-Za-z0-9_-]{43}$'',''c''';
+wwv_flow_imp.g_varchar2_table(46) := unistr(') then'||wwv_flow.LF||
+'            raise_application_error(-20182, ''\4F01\4E1A\767B\5F55\4EA4\63A5\65E0\6548\FF0C\8BF7\4ECE\95E8\6237\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        l_');
+wwv_flow_imp.g_varchar2_table(47) := 'payload := call_api(l_origin, ''oidc/session'', ''POST'', p_cookie=>l_cookie.vals(1));'||wwv_flow.LF||
+'        -- Backen';
+wwv_flow_imp.g_varchar2_table(48) := 'd consumes the handoff once; delete the browser copy with prefix-compatible flags.'||wwv_flow.LF||
+'        owa_cooki';
+wwv_flow_imp.g_varchar2_table(49) := 'e.send(name=>c_cookie, value=>'''', expires=>sysdate-1,'||wwv_flow.LF||
+'                        path=>''/'', secure=>''Y''';
+wwv_flow_imp.g_varchar2_table(50) := ', httponly=>''Y'');'||wwv_flow.LF||
+'        if apex_web_service.g_status_code <> 200 then'||wwv_flow.LF||
+'            raise_applicatio';
+wwv_flow_imp.g_varchar2_table(51) := unistr('n_error(-20182, ''\4F01\4E1A\767B\5F55\672A\5B8C\6210\3001\5DF2\8FC7\671F\6216\8D26\53F7\4E0D\53EF\7528\FF0C\8BF7\4ECE\95E8\6237\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        l_user := json_value(l_paylo');
+wwv_flow_imp.g_varchar2_table(52) := 'ad, ''$.user_id'' returning varchar2(256) error on error);'||wwv_flow.LF||
+'        l_token := json_value(l_payload, ''$';
+wwv_flow_imp.g_varchar2_table(53) := '.access_token'' returning varchar2(4000) error on error);'||wwv_flow.LF||
+'        l_kind := json_value(l_payload, ''$.';
+wwv_flow_imp.g_varchar2_table(54) := 'entry_kind'');'||wwv_flow.LF||
+'        select to_utc_timestamp_tz(json_value(l_payload, ''$.expires_at'')) into l_expir';
+wwv_flow_imp.g_varchar2_table(55) := 'y from dual;'||wwv_flow.LF||
+'        if l_user is null or l_token is null or regexp_like(l_token,''[[:cntrl:]]'')'||wwv_flow.LF||
+'    ';
+wwv_flow_imp.g_varchar2_table(56) := '       or nvl(json_value(l_payload, ''$.token_type''),''?'') <> ''Bearer'''||wwv_flow.LF||
+'           or nvl(json_value(l_';
+wwv_flow_imp.g_varchar2_table(57) := 'payload, ''$.authentication_source''),''?'') <> ''OIDC'''||wwv_flow.LF||
+'           or nvl(l_kind,''?'') not in (''PLATFORM'',';
+wwv_flow_imp.g_varchar2_table(58) := '''WORKSPACE'')'||wwv_flow.LF||
+'           or json_value(l_payload, ''$.app_id'') is not null'||wwv_flow.LF||
+'           or json_value(l_';
+wwv_flow_imp.g_varchar2_table(59) := 'payload, ''$.domain_id'') is not null'||wwv_flow.LF||
+'           or nvl(json_value(l_payload, ''$.must_change_password''';
+wwv_flow_imp.g_varchar2_table(60) := '),''?'') <> ''false'''||wwv_flow.LF||
+'           or l_expiry is null or l_expiry <= systimestamp + interval ''5'' minute t';
+wwv_flow_imp.g_varchar2_table(61) := unistr('hen'||wwv_flow.LF||
+'            raise_application_error(-20183, ''\4F01\4E1A\767B\5F55\8FD4\56DE\7684\4F1A\8BDD\65E0\6548\FF0C\8BF7\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        l_me ');
+wwv_flow_imp.g_varchar2_table(62) := ':= call_api(l_origin, ''me'', ''GET'', p_token=>l_token);'||wwv_flow.LF||
+'        if apex_web_service.g_status_code <> 2';
+wwv_flow_imp.g_varchar2_table(63) := '00'||wwv_flow.LF||
+'           or nvl(json_value(l_me, ''$.user_id''),chr(0)) <> l_user'||wwv_flow.LF||
+'           or nvl(json_value(l_';
+wwv_flow_imp.g_varchar2_table(64) := 'me, ''$.entry_kind''),''?'') <> l_kind'||wwv_flow.LF||
+'           or nvl(json_value(l_me, ''$.status''),''?'') <> ''ACTIVE'''||wwv_flow.LF||
+' ';
+wwv_flow_imp.g_varchar2_table(65) := '          or json_value(l_me, ''$.app_id'') is not null'||wwv_flow.LF||
+'           or json_value(l_me, ''$.domain_id'') ';
+wwv_flow_imp.g_varchar2_table(66) := unistr('is not null then'||wwv_flow.LF||
+'            raise_application_error(-20183, ''\4F01\4E1A\767B\5F55\8EAB\4EFD\6821\9A8C\672A\901A\8FC7\FF0C\8BF7\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'');
+wwv_flow_imp.g_varchar2_table(67) := '        apex_collection.create_or_truncate_collection(''KBOT_PORTAL_ROOT'');'||wwv_flow.LF||
+'        apex_collection.a';
+wwv_flow_imp.g_varchar2_table(68) := 'dd_member(p_collection_name=>''KBOT_PORTAL_ROOT'', p_clob001=>l_payload);'||wwv_flow.LF||
+'        l_staged := true;'||wwv_flow.LF||
+'  ';
+wwv_flow_imp.g_varchar2_table(69) := '      apex_util.set_session_state(''FSP_AFTER_LOGIN_URL'', apex_page.get_url(p_page=>''1''));'||wwv_flow.LF||
+'        --';
+wwv_flow_imp.g_varchar2_table(70) := ' Existing post-authentication hook restores grants/domain/root collections.'||wwv_flow.LF||
+'        -- Preserve the ';
+wwv_flow_imp.g_varchar2_table(71) := 'backend''s canonical user_id for exact permission joins.'||wwv_flow.LF||
+'        apex_authentication.post_login(p_use';
+wwv_flow_imp.g_varchar2_table(72) := 'rname=>l_user, p_uppercase_username=>false);'||wwv_flow.LF||
+'    exception'||wwv_flow.LF||
+'        when apex_application.e_stop_apex';
+wwv_flow_imp.g_varchar2_table(73) := '_engine then raise;'||wwv_flow.LF||
+'        when others then'||wwv_flow.LF||
+'            clear_transport;'||wwv_flow.LF||
+'            if l_staged an';
+wwv_flow_imp.g_varchar2_table(74) := 'd not apex_authentication.is_authenticated then'||wwv_flow.LF||
+'                apex_collection.delete_collection(''K';
+wwv_flow_imp.g_varchar2_table(75) := 'BOT_PORTAL_ROOT'');'||wwv_flow.LF||
+'            end if;'||wwv_flow.LF||
+'            -- Do not disclose API payloads, cookies, credent';
+wwv_flow_imp.g_varchar2_table(76) := unistr('ials or transport errors.'||wwv_flow.LF||
+'            apex_error.add_error(p_message=>''\4F01\4E1A\767B\5F55\672A\5B8C\6210\3002\8BF7\786E\8BA4 HTTPS \540C\6E90\914D\7F6E\3001\8D26\53F7\7ED1\5B9A\548C\767B');
+wwv_flow_imp.g_varchar2_table(77) := unistr('\5F55\6709\6548\671F\FF1B\82E5\5F53\524D\5DF2\767B\5F55\FF0C\8BF7\5148\9000\51FA\518D\91CD\8BD5\3002'','||wwv_flow.LF||
+'                                 p_display_location=>apex_error.c_inline_in_n');
+wwv_flow_imp.g_varchar2_table(78) := 'otification);'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    function is_oidc return boolean is'||wwv_flow.LF||
+'        l_source varchar2(16);'||wwv_flow.LF||
+'    be';
+wwv_flow_imp.g_varchar2_table(79) := 'gin'||wwv_flow.LF||
+'        if not apex_authentication.is_authenticated then return false; end if;'||wwv_flow.LF||
+'        select js';
+wwv_flow_imp.g_varchar2_table(80) := 'on_value(clob001,''$.authentication_source'') into l_source'||wwv_flow.LF||
+'          from apex_collections where coll';
+wwv_flow_imp.g_varchar2_table(81) := 'ection_name=''KBOT_PORTAL_ROOT'' and seq_id=1;'||wwv_flow.LF||
+'        return nvl(l_source,''?'') = ''OIDC'';'||wwv_flow.LF||
+'    exceptio';
+wwv_flow_imp.g_varchar2_table(82) := 'n when no_data_found then return false;'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    procedure logout is'||wwv_flow.LF||
+'        l_payload clob;'||wwv_flow.LF||
+'  ';
+wwv_flow_imp.g_varchar2_table(83) := '      l_response clob;'||wwv_flow.LF||
+'        l_origin varchar2(1000);'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        if not apex_authentication';
+wwv_flow_imp.g_varchar2_table(84) := '.is_authenticated'||wwv_flow.LF||
+'           or nvl(owa_util.get_cgi_env(''REQUEST_METHOD''),''?'') <> ''POST'' then'||wwv_flow.LF||
+'     ';
+wwv_flow_imp.g_varchar2_table(85) := unistr('       raise_application_error(-20184, ''\8BF7\901A\8FC7\9000\51FA\786E\8BA4\6309\94AE\7ED3\675F\4F1A\8BDD\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        if is_oidc then'||wwv_flow.LF||
+'  ');
+wwv_flow_imp.g_varchar2_table(86) := '          l_origin := public_origin;'||wwv_flow.LF||
+'            select clob001 into l_payload from apex_collections';
+wwv_flow_imp.g_varchar2_table(87) := ''||wwv_flow.LF||
+'             where collection_name=''KBOT_PORTAL_ROOT'' and seq_id=1;'||wwv_flow.LF||
+'            l_response := call_';
+wwv_flow_imp.g_varchar2_table(88) := 'api(l_origin,''oidc/logout'',''POST'','||wwv_flow.LF||
+'                                  p_token=>json_value(l_payload,''';
+wwv_flow_imp.g_varchar2_table(89) := '$.access_token''));'||wwv_flow.LF||
+'            if apex_web_service.g_status_code <> 204 then'||wwv_flow.LF||
+'                raise_a';
+wwv_flow_imp.g_varchar2_table(90) := unistr('pplication_error(-20185, ''\4F01\4E1A\4F1A\8BDD\6682\672A\80FD\64A4\9500\FF0C\8BF7\7A0D\540E\91CD\8BD5\9000\51FA\3002'');'||wwv_flow.LF||
+'            end if;'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        apex_aut');
+wwv_flow_imp.g_varchar2_table(91) := 'hentication.logout(p_session_id=>apex_application.g_instance,'||wwv_flow.LF||
+'                                   p_a';
+wwv_flow_imp.g_varchar2_table(92) := 'pp_id=>apex_application.g_flow_id);'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+'end kbot_apex_oidc;'||wwv_flow.LF||
+'/'||wwv_flow.LF||
+'';
+wwv_flow_imp_shared.create_install_script(
+ p_id=>wwv_flow_imp.id(15986998434169820)
+,p_install_id=>wwv_flow_imp.id(15420932691373236)
+,p_name=>unistr('\5B89\88C5\4F01\4E1A\767B\5F55\9002\914D\7A0B\5E8F\5305')
+,p_sequence=>55
 ,p_script_type=>'INSTALL'
 ,p_script_clob=>wwv_flow_imp.varchar2_to_clob(wwv_flow_imp.g_varchar2_table)
 );
@@ -44775,20 +45338,20 @@ wwv_flow_imp.g_varchar2_table(18) := unistr('or(-20172, ''KBOT_APEX_PLATFORM_CON
 '    END IF;'||wwv_flow.LF||
 '    SELECT COUNT(*) INTO l_count ');
 wwv_flow_imp.g_varchar2_table(19) := 'FROM user_objects'||wwv_flow.LF||
-'     WHERE object_name IN (''KBOT_APEX_AUTH'',''KBOT_APEX_PORTAL'')'||wwv_flow.LF||
-'       AND object_';
-wwv_flow_imp.g_varchar2_table(20) := 'type IN (''PACKAGE'',''PACKAGE BODY'') AND status = ''VALID'';'||wwv_flow.LF||
-'    IF l_count <> 4 THEN'||wwv_flow.LF||
-'        raise_appl';
-wwv_flow_imp.g_varchar2_table(21) := unistr('ication_error(-20173, ''KBOT_APEX_AUTH/KBOT_APEX_PORTAL \7F16\8BD1\5931\8D25\FF0C\8BF7\68C0\67E5 USER_ERRORS\FF1B\4E0D\8981\7ED5\8FC7\6388\6743\3002'');'||wwv_flow.LF||
+'     WHERE object_name IN (''KBOT_APEX_AUTH'',''KBOT_APEX_PORTAL'',''KBOT_APEX_OIDC'')'||wwv_flow.LF||
+' ';
+wwv_flow_imp.g_varchar2_table(20) := '      AND object_type IN (''PACKAGE'',''PACKAGE BODY'') AND status = ''VALID'';'||wwv_flow.LF||
+'    IF l_count <> 6 THEN'||wwv_flow.LF||
+' ';
+wwv_flow_imp.g_varchar2_table(21) := unistr('       raise_application_error(-20173, ''KBOT_APEX_AUTH/KBOT_APEX_PORTAL/KBOT_APEX_OIDC \7F16\8BD1\5931\8D25\FF0C\8BF7\68C0\67E5 USER');
+wwv_flow_imp.g_varchar2_table(22) := unistr('_ERRORS\FF1B\4E0D\8981\7ED5\8FC7\6388\6743\3002'');'||wwv_flow.LF||
 '    END IF;'||wwv_flow.LF||
-' ');
-wwv_flow_imp.g_varchar2_table(22) := '   SELECT COUNT(*) INTO l_count FROM user_errors'||wwv_flow.LF||
-'     WHERE name IN (''KBOT_APEX_AUTH'',''KBOT_APEX_POR';
-wwv_flow_imp.g_varchar2_table(23) := unistr('TAL'') AND attribute = ''ERROR'';'||wwv_flow.LF||
-'    IF l_count <> 0 THEN'||wwv_flow.LF||
-'        raise_application_error(-20174, ''\5171\4EAB\7A0B');
-wwv_flow_imp.g_varchar2_table(24) := unistr('\5E8F\5305\5B58\5728\7F16\8BD1\9519\8BEF\FF0C\8BF7\68C0\67E5 USER_ERRORS\3002'');'||wwv_flow.LF||
+'    SELECT COUNT(*) INTO l_count FROM user_errors'||wwv_flow.LF||
+'     WHERE name IN ');
+wwv_flow_imp.g_varchar2_table(23) := '(''KBOT_APEX_AUTH'',''KBOT_APEX_PORTAL'',''KBOT_APEX_OIDC'') AND attribute = ''ERROR'';'||wwv_flow.LF||
+'    IF l_count <> 0 ';
+wwv_flow_imp.g_varchar2_table(24) := unistr('THEN'||wwv_flow.LF||
+'        raise_application_error(-20174, ''\5171\4EAB\7A0B\5E8F\5305\5B58\5728\7F16\8BD1\9519\8BEF\FF0C\8BF7\68C0\67E5 USER_ERRORS\3002'');'||wwv_flow.LF||
 '    END IF;'||wwv_flow.LF||
 'END;'||wwv_flow.LF||
 '/');
@@ -44887,6 +45450,296 @@ wwv_flow_imp_shared.create_install_script(
 ,p_install_id=>wwv_flow_imp.id(15420932691373236)
 ,p_name=>unistr('\521B\5EFA\5E73\53F0\8FDE\63A5\914D\7F6E\8868')
 ,p_sequence=>10
+,p_script_type=>'UPGRADE'
+,p_script_clob=>wwv_flow_imp.varchar2_to_clob(wwv_flow_imp.g_varchar2_table)
+);
+end;
+/
+prompt --application/deployment/install/upgrade_安装企业登录适配程序包
+begin
+wwv_flow_imp.g_varchar2_table := wwv_flow_imp.empty_varchar2_table;
+wwv_flow_imp.g_varchar2_table(1) := '-- APEX-only adapter. No backend tables, credentials or identity provisioning.'||wwv_flow.LF||
+'create or replace pac';
+wwv_flow_imp.g_varchar2_table(2) := 'kage kbot_apex_oidc authid definer as'||wwv_flow.LF||
+'    procedure start_login;'||wwv_flow.LF||
+'    procedure complete_login;'||wwv_flow.LF||
+'    f';
+wwv_flow_imp.g_varchar2_table(3) := 'unction is_oidc return boolean;'||wwv_flow.LF||
+'    procedure logout;'||wwv_flow.LF||
+'end kbot_apex_oidc;'||wwv_flow.LF||
+'/'||wwv_flow.LF||
+'create or replace packag';
+wwv_flow_imp.g_varchar2_table(4) := 'e body kbot_apex_oidc as'||wwv_flow.LF||
+'    c_cookie constant varchar2(64) := ''__Host-kbot-oidc'';'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    function pub';
+wwv_flow_imp.g_varchar2_table(5) := 'lic_origin return varchar2 is'||wwv_flow.LF||
+'        l_origin varchar2(1000) := apex_app_setting.get_value(''KBOT_OI';
+wwv_flow_imp.g_varchar2_table(6) := 'DC_PUBLIC_ORIGIN'');'||wwv_flow.LF||
+'        l_actual varchar2(4000) := rtrim(apex_util.host_url(''HOST''), ''/'');'||wwv_flow.LF||
+'     ';
+wwv_flow_imp.g_varchar2_table(7) := '   l_api varchar2(4000);'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        -- Disabled by default. Never trust a request parameter, ';
+wwv_flow_imp.g_varchar2_table(8) := 'return URL or forwarded header.'||wwv_flow.LF||
+'        if apex_application.g_flow_id <> kbot_apex_portal.portal_app';
+wwv_flow_imp.g_varchar2_table(9) := '_id'||wwv_flow.LF||
+'           or l_origin is null'||wwv_flow.LF||
+'           or not regexp_like(l_origin, ''^https://[a-z0-9]([a-z0-';
+wwv_flow_imp.g_varchar2_table(10) := '9.-]*[a-z0-9])?(:[0-9]{1,5})?$'',''c'')'||wwv_flow.LF||
+'           or l_actual <> l_origin then'||wwv_flow.LF||
+'            raise_appli';
+wwv_flow_imp.g_varchar2_table(11) := unistr('cation_error(-20180, ''\4F01\4E1A\767B\5F55\672A\914D\7F6E\FF0C\6216\5F53\524D\8BBF\95EE\5730\5740\4E0D\7B26\5408 HTTPS \540C\6E90\8981\6C42\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        select max(case when');
+wwv_flow_imp.g_varchar2_table(12) := ' protocol is not null and host is not null then'||wwv_flow.LF||
+'                   trim(protocol) || ''://'' || trim(h';
+wwv_flow_imp.g_varchar2_table(13) := 'ost) || case when port is not null then '':'' || to_char(port) end end)'||wwv_flow.LF||
+'          into l_api from kbot';
+wwv_flow_imp.g_varchar2_table(14) := '_apex_platform_config'||wwv_flow.LF||
+'         where type_1=''KBOT_SERVICE'' and type_2=''SERVICE'' and status=''ACTIVE'';';
+wwv_flow_imp.g_varchar2_table(15) := unistr(''||wwv_flow.LF||
+'        if l_api is null or l_api <> l_origin then'||wwv_flow.LF||
+'            raise_application_error(-20180, ''\4F01\4E1A\767B');
+wwv_flow_imp.g_varchar2_table(16) := unistr('\5F55\4E0E\4E3B API \5FC5\987B\4F7F\7528\540C\4E00\4E2A\5DF2\914D\7F6E\7684 HTTPS Origin\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        return l_origin;'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    procedur');
+wwv_flow_imp.g_varchar2_table(17) := 'e clear_transport is'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        apex_web_service.g_request_headers.delete;'||wwv_flow.LF||
+'        apex_web_s';
+wwv_flow_imp.g_varchar2_table(18) := 'ervice.g_request_cookies.delete;'||wwv_flow.LF||
+'        apex_web_service.g_response_cookies.delete;'||wwv_flow.LF||
+'        apex_we';
+wwv_flow_imp.g_varchar2_table(19) := 'b_service.g_headers.delete;'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    function call_api(p_origin varchar2, p_path varchar2, p_me';
+wwv_flow_imp.g_varchar2_table(20) := 'thod varchar2,'||wwv_flow.LF||
+'                      p_cookie varchar2 default null, p_token varchar2 default null) ';
+wwv_flow_imp.g_varchar2_table(21) := 'return clob is'||wwv_flow.LF||
+'        l_response clob;'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        clear_transport;'||wwv_flow.LF||
+'        apex_web_service.';
+wwv_flow_imp.g_varchar2_table(22) := 'g_request_headers(1).name := ''Content-Type'';'||wwv_flow.LF||
+'        apex_web_service.g_request_headers(1).value := ';
+wwv_flow_imp.g_varchar2_table(23) := '''application/json'';'||wwv_flow.LF||
+'        apex_web_service.g_request_headers(2).name := ''Accept'';'||wwv_flow.LF||
+'        apex_web';
+wwv_flow_imp.g_varchar2_table(24) := '_service.g_request_headers(2).value := ''application/json'';'||wwv_flow.LF||
+'        apex_web_service.g_request_header';
+wwv_flow_imp.g_varchar2_table(25) := 's(3).name := ''Origin'';'||wwv_flow.LF||
+'        apex_web_service.g_request_headers(3).value := p_origin;'||wwv_flow.LF||
+'        if p';
+wwv_flow_imp.g_varchar2_table(26) := '_cookie is not null then'||wwv_flow.LF||
+'            apex_web_service.g_request_headers(4).name := ''Cookie'';'||wwv_flow.LF||
+'       ';
+wwv_flow_imp.g_varchar2_table(27) := '     apex_web_service.g_request_headers(4).value := c_cookie || ''='' || p_cookie;'||wwv_flow.LF||
+'        elsif p_tok';
+wwv_flow_imp.g_varchar2_table(28) := 'en is not null then'||wwv_flow.LF||
+'            apex_web_service.g_request_headers(4).name := ''Authorization'';'||wwv_flow.LF||
+'     ';
+wwv_flow_imp.g_varchar2_table(29) := '       apex_web_service.g_request_headers(4).value := ''Bearer '' || p_token;'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        ';
+wwv_flow_imp.g_varchar2_table(30) := '-- Fixed, administrator-configured HTTPS origin; reuse the existing portal transport.'||wwv_flow.LF||
+'        l_resp';
+wwv_flow_imp.g_varchar2_table(31) := 'onse := kbot_apex_portal.request(p_origin || ''/api/v1/auth/'' || p_path,'||wwv_flow.LF||
+'                            ';
+wwv_flow_imp.g_varchar2_table(32) := '                  p_method, case when p_method=''POST'' then ''{}'' end);'||wwv_flow.LF||
+'        clear_transport;'||wwv_flow.LF||
+'     ';
+wwv_flow_imp.g_varchar2_table(33) := '   return l_response;'||wwv_flow.LF||
+'    exception when others then'||wwv_flow.LF||
+'        clear_transport;'||wwv_flow.LF||
+'        raise;'||wwv_flow.LF||
+'    end';
+wwv_flow_imp.g_varchar2_table(34) := ';'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    procedure start_login is'||wwv_flow.LF||
+'        l_origin varchar2(1000);'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        l_origin := publi';
+wwv_flow_imp.g_varchar2_table(35) := 'c_origin;'||wwv_flow.LF||
+'        apex_util.redirect_url(l_origin || ''/api/v1/auth/oidc/start'');'||wwv_flow.LF||
+'        apex_applic';
+wwv_flow_imp.g_varchar2_table(36) := 'ation.stop_apex_engine;'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    procedure complete_login is'||wwv_flow.LF||
+'        l_origin varchar2(1000);'||wwv_flow.LF||
+' ';
+wwv_flow_imp.g_varchar2_table(37) := '       l_cookie owa_cookie.cookie;'||wwv_flow.LF||
+'        l_payload clob;'||wwv_flow.LF||
+'        l_me clob;'||wwv_flow.LF||
+'        l_user varchar';
+wwv_flow_imp.g_varchar2_table(38) := '2(256);'||wwv_flow.LF||
+'        l_token varchar2(4000);'||wwv_flow.LF||
+'        l_kind varchar2(16);'||wwv_flow.LF||
+'        l_expiry timestamp with';
+wwv_flow_imp.g_varchar2_table(39) := ' time zone;'||wwv_flow.LF||
+'        l_staged boolean := false;'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        -- Do not let request-level debuggi';
+wwv_flow_imp.g_varchar2_table(40) := 'ng record the handoff transport.'||wwv_flow.LF||
+'        apex_debug.disable;'||wwv_flow.LF||
+'        -- No anonymous token parameter';
+wwv_flow_imp.g_varchar2_table(41) := '/API; the HttpOnly browser handoff is the only input.'||wwv_flow.LF||
+'        l_origin := public_origin;'||wwv_flow.LF||
+'        if ';
+wwv_flow_imp.g_varchar2_table(42) := unistr('apex_authentication.is_authenticated then'||wwv_flow.LF||
+'            raise_application_error(-20181, ''\8BF7\5148\9000\51FA\5F53\524D KBot \8D26');
+wwv_flow_imp.g_varchar2_table(43) := unistr('\53F7\FF0C\518D\4F7F\7528\4F01\4E1A\767B\5F55\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        l_cookie := owa_cookie.get(c_cookie);'||wwv_flow.LF||
+'        if l_cookie.num_');
+wwv_flow_imp.g_varchar2_table(44) := unistr('vals <> 1 then'||wwv_flow.LF||
+'            raise_application_error(-20182, ''\4F01\4E1A\767B\5F55\4EA4\63A5\7F3A\5931\6216\5DF2\5931\6548\FF0C\8BF7\4ECE\95E8\6237\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if');
+wwv_flow_imp.g_varchar2_table(45) := ';'||wwv_flow.LF||
+'        if l_cookie.vals(1) is null or not regexp_like(l_cookie.vals(1), ''^[A-Za-z0-9_-]{43}$'',''c''';
+wwv_flow_imp.g_varchar2_table(46) := unistr(') then'||wwv_flow.LF||
+'            raise_application_error(-20182, ''\4F01\4E1A\767B\5F55\4EA4\63A5\65E0\6548\FF0C\8BF7\4ECE\95E8\6237\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        l_');
+wwv_flow_imp.g_varchar2_table(47) := 'payload := call_api(l_origin, ''oidc/session'', ''POST'', p_cookie=>l_cookie.vals(1));'||wwv_flow.LF||
+'        -- Backen';
+wwv_flow_imp.g_varchar2_table(48) := 'd consumes the handoff once; delete the browser copy with prefix-compatible flags.'||wwv_flow.LF||
+'        owa_cooki';
+wwv_flow_imp.g_varchar2_table(49) := 'e.send(name=>c_cookie, value=>'''', expires=>sysdate-1,'||wwv_flow.LF||
+'                        path=>''/'', secure=>''Y''';
+wwv_flow_imp.g_varchar2_table(50) := ', httponly=>''Y'');'||wwv_flow.LF||
+'        if apex_web_service.g_status_code <> 200 then'||wwv_flow.LF||
+'            raise_applicatio';
+wwv_flow_imp.g_varchar2_table(51) := unistr('n_error(-20182, ''\4F01\4E1A\767B\5F55\672A\5B8C\6210\3001\5DF2\8FC7\671F\6216\8D26\53F7\4E0D\53EF\7528\FF0C\8BF7\4ECE\95E8\6237\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        l_user := json_value(l_paylo');
+wwv_flow_imp.g_varchar2_table(52) := 'ad, ''$.user_id'' returning varchar2(256) error on error);'||wwv_flow.LF||
+'        l_token := json_value(l_payload, ''$';
+wwv_flow_imp.g_varchar2_table(53) := '.access_token'' returning varchar2(4000) error on error);'||wwv_flow.LF||
+'        l_kind := json_value(l_payload, ''$.';
+wwv_flow_imp.g_varchar2_table(54) := 'entry_kind'');'||wwv_flow.LF||
+'        select to_utc_timestamp_tz(json_value(l_payload, ''$.expires_at'')) into l_expir';
+wwv_flow_imp.g_varchar2_table(55) := 'y from dual;'||wwv_flow.LF||
+'        if l_user is null or l_token is null or regexp_like(l_token,''[[:cntrl:]]'')'||wwv_flow.LF||
+'    ';
+wwv_flow_imp.g_varchar2_table(56) := '       or nvl(json_value(l_payload, ''$.token_type''),''?'') <> ''Bearer'''||wwv_flow.LF||
+'           or nvl(json_value(l_';
+wwv_flow_imp.g_varchar2_table(57) := 'payload, ''$.authentication_source''),''?'') <> ''OIDC'''||wwv_flow.LF||
+'           or nvl(l_kind,''?'') not in (''PLATFORM'',';
+wwv_flow_imp.g_varchar2_table(58) := '''WORKSPACE'')'||wwv_flow.LF||
+'           or json_value(l_payload, ''$.app_id'') is not null'||wwv_flow.LF||
+'           or json_value(l_';
+wwv_flow_imp.g_varchar2_table(59) := 'payload, ''$.domain_id'') is not null'||wwv_flow.LF||
+'           or nvl(json_value(l_payload, ''$.must_change_password''';
+wwv_flow_imp.g_varchar2_table(60) := '),''?'') <> ''false'''||wwv_flow.LF||
+'           or l_expiry is null or l_expiry <= systimestamp + interval ''5'' minute t';
+wwv_flow_imp.g_varchar2_table(61) := unistr('hen'||wwv_flow.LF||
+'            raise_application_error(-20183, ''\4F01\4E1A\767B\5F55\8FD4\56DE\7684\4F1A\8BDD\65E0\6548\FF0C\8BF7\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        l_me ');
+wwv_flow_imp.g_varchar2_table(62) := ':= call_api(l_origin, ''me'', ''GET'', p_token=>l_token);'||wwv_flow.LF||
+'        if apex_web_service.g_status_code <> 2';
+wwv_flow_imp.g_varchar2_table(63) := '00'||wwv_flow.LF||
+'           or nvl(json_value(l_me, ''$.user_id''),chr(0)) <> l_user'||wwv_flow.LF||
+'           or nvl(json_value(l_';
+wwv_flow_imp.g_varchar2_table(64) := 'me, ''$.entry_kind''),''?'') <> l_kind'||wwv_flow.LF||
+'           or nvl(json_value(l_me, ''$.status''),''?'') <> ''ACTIVE'''||wwv_flow.LF||
+' ';
+wwv_flow_imp.g_varchar2_table(65) := '          or json_value(l_me, ''$.app_id'') is not null'||wwv_flow.LF||
+'           or json_value(l_me, ''$.domain_id'') ';
+wwv_flow_imp.g_varchar2_table(66) := unistr('is not null then'||wwv_flow.LF||
+'            raise_application_error(-20183, ''\4F01\4E1A\767B\5F55\8EAB\4EFD\6821\9A8C\672A\901A\8FC7\FF0C\8BF7\91CD\65B0\8FDB\5165\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'');
+wwv_flow_imp.g_varchar2_table(67) := '        apex_collection.create_or_truncate_collection(''KBOT_PORTAL_ROOT'');'||wwv_flow.LF||
+'        apex_collection.a';
+wwv_flow_imp.g_varchar2_table(68) := 'dd_member(p_collection_name=>''KBOT_PORTAL_ROOT'', p_clob001=>l_payload);'||wwv_flow.LF||
+'        l_staged := true;'||wwv_flow.LF||
+'  ';
+wwv_flow_imp.g_varchar2_table(69) := '      apex_util.set_session_state(''FSP_AFTER_LOGIN_URL'', apex_page.get_url(p_page=>''1''));'||wwv_flow.LF||
+'        --';
+wwv_flow_imp.g_varchar2_table(70) := ' Existing post-authentication hook restores grants/domain/root collections.'||wwv_flow.LF||
+'        -- Preserve the ';
+wwv_flow_imp.g_varchar2_table(71) := 'backend''s canonical user_id for exact permission joins.'||wwv_flow.LF||
+'        apex_authentication.post_login(p_use';
+wwv_flow_imp.g_varchar2_table(72) := 'rname=>l_user, p_uppercase_username=>false);'||wwv_flow.LF||
+'    exception'||wwv_flow.LF||
+'        when apex_application.e_stop_apex';
+wwv_flow_imp.g_varchar2_table(73) := '_engine then raise;'||wwv_flow.LF||
+'        when others then'||wwv_flow.LF||
+'            clear_transport;'||wwv_flow.LF||
+'            if l_staged an';
+wwv_flow_imp.g_varchar2_table(74) := 'd not apex_authentication.is_authenticated then'||wwv_flow.LF||
+'                apex_collection.delete_collection(''K';
+wwv_flow_imp.g_varchar2_table(75) := 'BOT_PORTAL_ROOT'');'||wwv_flow.LF||
+'            end if;'||wwv_flow.LF||
+'            -- Do not disclose API payloads, cookies, credent';
+wwv_flow_imp.g_varchar2_table(76) := unistr('ials or transport errors.'||wwv_flow.LF||
+'            apex_error.add_error(p_message=>''\4F01\4E1A\767B\5F55\672A\5B8C\6210\3002\8BF7\786E\8BA4 HTTPS \540C\6E90\914D\7F6E\3001\8D26\53F7\7ED1\5B9A\548C\767B');
+wwv_flow_imp.g_varchar2_table(77) := unistr('\5F55\6709\6548\671F\FF1B\82E5\5F53\524D\5DF2\767B\5F55\FF0C\8BF7\5148\9000\51FA\518D\91CD\8BD5\3002'','||wwv_flow.LF||
+'                                 p_display_location=>apex_error.c_inline_in_n');
+wwv_flow_imp.g_varchar2_table(78) := 'otification);'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    function is_oidc return boolean is'||wwv_flow.LF||
+'        l_source varchar2(16);'||wwv_flow.LF||
+'    be';
+wwv_flow_imp.g_varchar2_table(79) := 'gin'||wwv_flow.LF||
+'        if not apex_authentication.is_authenticated then return false; end if;'||wwv_flow.LF||
+'        select js';
+wwv_flow_imp.g_varchar2_table(80) := 'on_value(clob001,''$.authentication_source'') into l_source'||wwv_flow.LF||
+'          from apex_collections where coll';
+wwv_flow_imp.g_varchar2_table(81) := 'ection_name=''KBOT_PORTAL_ROOT'' and seq_id=1;'||wwv_flow.LF||
+'        return nvl(l_source,''?'') = ''OIDC'';'||wwv_flow.LF||
+'    exceptio';
+wwv_flow_imp.g_varchar2_table(82) := 'n when no_data_found then return false;'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+''||wwv_flow.LF||
+'    procedure logout is'||wwv_flow.LF||
+'        l_payload clob;'||wwv_flow.LF||
+'  ';
+wwv_flow_imp.g_varchar2_table(83) := '      l_response clob;'||wwv_flow.LF||
+'        l_origin varchar2(1000);'||wwv_flow.LF||
+'    begin'||wwv_flow.LF||
+'        if not apex_authentication';
+wwv_flow_imp.g_varchar2_table(84) := '.is_authenticated'||wwv_flow.LF||
+'           or nvl(owa_util.get_cgi_env(''REQUEST_METHOD''),''?'') <> ''POST'' then'||wwv_flow.LF||
+'     ';
+wwv_flow_imp.g_varchar2_table(85) := unistr('       raise_application_error(-20184, ''\8BF7\901A\8FC7\9000\51FA\786E\8BA4\6309\94AE\7ED3\675F\4F1A\8BDD\3002'');'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        if is_oidc then'||wwv_flow.LF||
+'  ');
+wwv_flow_imp.g_varchar2_table(86) := '          l_origin := public_origin;'||wwv_flow.LF||
+'            select clob001 into l_payload from apex_collections';
+wwv_flow_imp.g_varchar2_table(87) := ''||wwv_flow.LF||
+'             where collection_name=''KBOT_PORTAL_ROOT'' and seq_id=1;'||wwv_flow.LF||
+'            l_response := call_';
+wwv_flow_imp.g_varchar2_table(88) := 'api(l_origin,''oidc/logout'',''POST'','||wwv_flow.LF||
+'                                  p_token=>json_value(l_payload,''';
+wwv_flow_imp.g_varchar2_table(89) := '$.access_token''));'||wwv_flow.LF||
+'            if apex_web_service.g_status_code <> 204 then'||wwv_flow.LF||
+'                raise_a';
+wwv_flow_imp.g_varchar2_table(90) := unistr('pplication_error(-20185, ''\4F01\4E1A\4F1A\8BDD\6682\672A\80FD\64A4\9500\FF0C\8BF7\7A0D\540E\91CD\8BD5\9000\51FA\3002'');'||wwv_flow.LF||
+'            end if;'||wwv_flow.LF||
+'        end if;'||wwv_flow.LF||
+'        apex_aut');
+wwv_flow_imp.g_varchar2_table(91) := 'hentication.logout(p_session_id=>apex_application.g_instance,'||wwv_flow.LF||
+'                                   p_a';
+wwv_flow_imp.g_varchar2_table(92) := 'pp_id=>apex_application.g_flow_id);'||wwv_flow.LF||
+'    end;'||wwv_flow.LF||
+'end kbot_apex_oidc;'||wwv_flow.LF||
+'/'||wwv_flow.LF||
+'';
+wwv_flow_imp_shared.create_install_script(
+ p_id=>wwv_flow_imp.id(15987055840169850)
+,p_install_id=>wwv_flow_imp.id(15420932691373236)
+,p_name=>unistr('\5B89\88C5\4F01\4E1A\767B\5F55\9002\914D\7A0B\5E8F\5305')
+,p_sequence=>55
 ,p_script_type=>'UPGRADE'
 ,p_script_clob=>wwv_flow_imp.varchar2_to_clob(wwv_flow_imp.g_varchar2_table)
 );
@@ -47129,20 +47982,20 @@ wwv_flow_imp.g_varchar2_table(18) := unistr('or(-20172, ''KBOT_APEX_PLATFORM_CON
 '    END IF;'||wwv_flow.LF||
 '    SELECT COUNT(*) INTO l_count ');
 wwv_flow_imp.g_varchar2_table(19) := 'FROM user_objects'||wwv_flow.LF||
-'     WHERE object_name IN (''KBOT_APEX_AUTH'',''KBOT_APEX_PORTAL'')'||wwv_flow.LF||
-'       AND object_';
-wwv_flow_imp.g_varchar2_table(20) := 'type IN (''PACKAGE'',''PACKAGE BODY'') AND status = ''VALID'';'||wwv_flow.LF||
-'    IF l_count <> 4 THEN'||wwv_flow.LF||
-'        raise_appl';
-wwv_flow_imp.g_varchar2_table(21) := unistr('ication_error(-20173, ''KBOT_APEX_AUTH/KBOT_APEX_PORTAL \7F16\8BD1\5931\8D25\FF0C\8BF7\68C0\67E5 USER_ERRORS\FF1B\4E0D\8981\7ED5\8FC7\6388\6743\3002'');'||wwv_flow.LF||
+'     WHERE object_name IN (''KBOT_APEX_AUTH'',''KBOT_APEX_PORTAL'',''KBOT_APEX_OIDC'')'||wwv_flow.LF||
+' ';
+wwv_flow_imp.g_varchar2_table(20) := '      AND object_type IN (''PACKAGE'',''PACKAGE BODY'') AND status = ''VALID'';'||wwv_flow.LF||
+'    IF l_count <> 6 THEN'||wwv_flow.LF||
+' ';
+wwv_flow_imp.g_varchar2_table(21) := unistr('       raise_application_error(-20173, ''KBOT_APEX_AUTH/KBOT_APEX_PORTAL/KBOT_APEX_OIDC \7F16\8BD1\5931\8D25\FF0C\8BF7\68C0\67E5 USER');
+wwv_flow_imp.g_varchar2_table(22) := unistr('_ERRORS\FF1B\4E0D\8981\7ED5\8FC7\6388\6743\3002'');'||wwv_flow.LF||
 '    END IF;'||wwv_flow.LF||
-' ');
-wwv_flow_imp.g_varchar2_table(22) := '   SELECT COUNT(*) INTO l_count FROM user_errors'||wwv_flow.LF||
-'     WHERE name IN (''KBOT_APEX_AUTH'',''KBOT_APEX_POR';
-wwv_flow_imp.g_varchar2_table(23) := unistr('TAL'') AND attribute = ''ERROR'';'||wwv_flow.LF||
-'    IF l_count <> 0 THEN'||wwv_flow.LF||
-'        raise_application_error(-20174, ''\5171\4EAB\7A0B');
-wwv_flow_imp.g_varchar2_table(24) := unistr('\5E8F\5305\5B58\5728\7F16\8BD1\9519\8BEF\FF0C\8BF7\68C0\67E5 USER_ERRORS\3002'');'||wwv_flow.LF||
+'    SELECT COUNT(*) INTO l_count FROM user_errors'||wwv_flow.LF||
+'     WHERE name IN ');
+wwv_flow_imp.g_varchar2_table(23) := '(''KBOT_APEX_AUTH'',''KBOT_APEX_PORTAL'',''KBOT_APEX_OIDC'') AND attribute = ''ERROR'';'||wwv_flow.LF||
+'    IF l_count <> 0 ';
+wwv_flow_imp.g_varchar2_table(24) := unistr('THEN'||wwv_flow.LF||
+'        raise_application_error(-20174, ''\5171\4EAB\7A0B\5E8F\5305\5B58\5728\7F16\8BD1\9519\8BEF\FF0C\8BF7\68C0\67E5 USER_ERRORS\3002'');'||wwv_flow.LF||
 '    END IF;'||wwv_flow.LF||
 'END;'||wwv_flow.LF||
 '/');

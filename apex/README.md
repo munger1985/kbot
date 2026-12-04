@@ -19,7 +19,11 @@
 安装前先准备好 APEX、ORDS、KBot 后端服务及业务数据库。所有应用安装到同一 Workspace 和解析 Schema，保留原 App ID。
 
 1. **安装 1000**：在 APEX 导入 `f1000.sql`，仅安装应用，不含支持对象。
-2. **安装 1002**：导入 `f1002.sql`，务必同时安装支持对象（`KBOT_APEX_PLATFORM_CONFIG`、`KBOT_APEX_AUTH`、`KBOT_APEX_PORTAL`）。完成后使用 APEX 账号登录 1000，配置并验证 Main API 连接，再使用 KBot 平台管理员账号登录 1002。
+2. **安装 1002**：导入 `f1002.sql`，务必同时安装支持对象（`KBOT_APEX_PLATFORM_CONFIG`、`KBOT_APEX_AUTH`、`KBOT_APEX_PORTAL`、`KBOT_APEX_OIDC`）。完成后使用 APEX 账号登录 1000，配置并验证 Main API 连接，再使用 KBot 平台管理员账号登录 1002。
 3. **安装业务应用**：按需导入 `f1003.sql`、`f1004.sql`、`f1005.sql`，在 1002 中启用相应应用并配置用户与业务域授权。
 
 > 支持对象统一由 1002 提供，不替代 KBot 后端业务数据库初始化。
+
+## 1002 环境配置
+
+`f1002.sql` 不携带应用级代理；DEV 的 1002 同样不使用代理，导入后应确认代理服务器和无代理域均为空。企业免密入口默认关闭（`KBOT_OIDC_PUBLIC_ORIGIN=DISABLED`）；已启用免密的环境在覆盖导入后，应恢复该环境原有的 HTTPS Origin 配置，不能用发布包默认值覆盖运行配置。原账号密码登录入口保留。
