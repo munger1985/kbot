@@ -110,8 +110,8 @@ wwv_imp_workspace.create_flow(
 ,p_substitution_string_01=>'APP_NAME'
 ,p_substitution_value_01=>unistr('KBOT\667A\80FD\4F53\7BA1\7406\5E73\53F0')
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_app_file_prefix,'')
-,p_files_version=>2461378043712
-,p_version_scn=>'11995715'
+,p_files_version=>2461378081236
+,p_version_scn=>'12094131'
 ,p_print_server_type=>'NATIVE'
 ,p_file_storage=>'DB'
 ,p_is_pwa=>'Y'
@@ -39765,7 +39765,7 @@ wwv_flow_imp_shared.create_theme(
 ,p_default_required_label=>1610598484065263269
 ,p_default_navbar_list_template=>2849019392706229583
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_theme_file_prefix(42),'#APEX_FILES#themes/theme_42/26.1/')
-,p_files_version=>2461378043712
+,p_files_version=>2461378081236
 ,p_icon_library=>'FONTAPEX'
 ,p_javascript_file_urls=>wwv_flow_string.join(wwv_flow_t_varchar2(
 '#APP_FILES#js/kbot-permission-manifest.js?v=20261008_recovery1',
@@ -39855,6 +39855,7 @@ wwv_flow_imp_shared.create_authentication(
 '    kbot_apex_portal.restore_root;',
 'END;'))
 ,p_invalid_session_type=>'LOGIN'
+,p_logout_url=>'/ords/f?p=&APP_ID.:9999:0'
 ,p_post_auth_process=>'kbot_platform_after_login'
 ,p_cookie_name=>'KBOT_PORTAL_AUTH'
 ,p_cookie_path=>'/ords/'
@@ -39890,7 +39891,6 @@ wwv_flow_imp_page.create_page(
 ,p_warn_on_unsaved_changes=>null
 ,p_autocomplete_on_off=>'OFF'
 ,p_protection_level=>'D'
-,p_page_component_map=>'14'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48366506730825136)
@@ -40489,7 +40489,6 @@ wwv_flow_imp_page.create_page(
 ||'-launcher__card{transition:none}.kbot-launcher__card:hover{transform:none}}'
 ,p_step_template=>4073832297226169690
 ,p_page_template_options=>'#DEFAULT#'
-,p_page_component_map=>'13'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48368720889825140)
@@ -40585,7 +40584,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48350026096823002)
 ,p_protection_level=>'C'
-,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48370247243825200)
@@ -40823,7 +40821,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48350026096823002)
 ,p_protection_level=>'C'
-,p_page_component_map=>'02'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48372848024825202)
@@ -41283,7 +41280,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_required_role=>wwv_flow_imp.id(48350529339823003)
 ,p_protection_level=>'C'
-,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48391532656825314)
@@ -41413,7 +41409,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
-,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48391909379825314)
@@ -41543,7 +41538,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_max_width=>'780'
 ,p_dialog_chained=>'N'
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48392900547825315)
@@ -41791,7 +41785,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_max_width=>'760'
 ,p_dialog_chained=>'N'
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48393996161825364)
@@ -41901,7 +41894,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
-,p_page_component_map=>'17'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48394545527825364)
@@ -42117,7 +42109,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_dialog_resizable=>'Y'
 ,p_protection_level=>'C'
-,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48395539163825365)
@@ -42243,7 +42234,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_is_public_y_n=>'Y'
 ,p_protection_level=>'C'
 ,p_browser_cache=>'N'
-,p_page_component_map=>'25'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(15989128752169919)
@@ -42299,6 +42289,7 @@ wwv_flow_imp_page.create_page(
 ,p_reload_on_submit=>'A'
 ,p_warn_on_unsaved_changes=>'N'
 ,p_autocomplete_on_off=>'OFF'
+,p_html_page_header=>'<meta name="referrer" content="same-origin">'
 ,p_javascript_file_urls=>'#APP_FILES#js/p9997-sign-out.js?v=20261204_dialog1'
 ,p_inline_css=>wwv_flow_string.join(wwv_flow_t_varchar2(
 '.kbot-signout-dialog .t-Dialog-body { padding: 24px; }',
@@ -42319,7 +42310,6 @@ wwv_flow_imp_page.create_page(
 ,p_dialog_chained=>'N'
 ,p_protection_level=>'C'
 ,p_browser_cache=>'N'
-,p_page_component_map=>'11'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(15989608634169920)
@@ -42382,6 +42372,7 @@ wwv_flow_imp_page.create_page_button(
 ,p_button_is_hot=>'Y'
 ,p_button_image_alt=>unistr('\786E\8BA4\9000\51FA')
 ,p_button_position=>'NEXT'
+,p_button_execute_validations=>'N'
 ,p_warn_on_unsaved_changes=>null
 ,p_icon_css_classes=>'fa-sign-out'
 ,p_grid_new_row=>'Y'
@@ -42389,11 +42380,13 @@ wwv_flow_imp_page.create_page_button(
 wwv_flow_imp_page.create_page_process(
  p_id=>wwv_flow_imp.id(15989840294169920)
 ,p_process_sequence=>10
-,p_process_point=>'ON_SUBMIT_BEFORE_COMPUTATION'
+,p_process_point=>'AFTER_SUBMIT'
 ,p_process_type=>'NATIVE_PLSQL'
 ,p_process_name=>unistr('\786E\8BA4\9000\51FA\5F53\524D\4F1A\8BDD')
 ,p_static_id=>'enterprise-logout'
-,p_process_sql_clob=>'kbot_apex_oidc.logout;'
+,p_process_sql_clob=>wwv_flow_string.join(wwv_flow_t_varchar2(
+'kbot_apex_oidc.logout;',
+'apex_application.stop_apex_engine;'))
 ,p_process_clob_language=>'PLSQL'
 ,p_error_display_location=>'INLINE_IN_NOTIFICATION'
 ,p_process_when_button_id=>wwv_flow_imp.id(15989794210169920)
@@ -42416,7 +42409,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_is_public_y_n=>'Y'
 ,p_protection_level=>'C'
 ,p_browser_cache=>'N'
-,p_page_component_map=>'25'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(15990017573169920)
@@ -42478,7 +42470,6 @@ wwv_flow_imp_page.create_page(
 ,p_page_template_options=>'#DEFAULT#'
 ,p_page_is_public_y_n=>'Y'
 ,p_protection_level=>'C'
-,p_page_component_map=>'12'
 );
 wwv_flow_imp_page.create_page_plug(
  p_id=>wwv_flow_imp.id(48395854680825366)
