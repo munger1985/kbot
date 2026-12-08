@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from traceback import extract_tb
 from typing import Any, Awaitable, Callable
 from uuid import UUID
 
@@ -170,7 +171,13 @@ class KnowledgeQuestionAdapter:
                         max_results=policy.maximum_references, max_security_level=policy.max_security_level))
                 return CapabilityResult(capability, True, markdown, coverage_gap_code(coverage),
                     evidence=evidence, knowledge_coverage=(coverage,))
-            except Exception:
+            except Exception as exc:
+                failure = extract_tb(exc.__traceback__)[-1]
+                logger.warning(
+                    "运维知识子执行失败：turn_id={} agent_id={} error_type={} error_site={}:{}:{}",
+                    runtime.get("turn_id"), runtime.get("agent_id"), type(exc).__name__,
+                    failure.filename.rsplit("/", 1)[-1], failure.name, failure.lineno,
+                )
                 return CapabilityResult(capability, False, "知识子执行暂时不可用，未生成无来源回答。",
                     "OPERATIONS_KNOWLEDGE_UNAVAILABLE")
         try:
