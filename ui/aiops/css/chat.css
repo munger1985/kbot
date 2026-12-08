@@ -30,7 +30,8 @@ body[data-page="chat"] .ops-topbar { left: 276px; height: 64px; }
 .ops-chat-main button:disabled { border-color: var(--line); color: var(--faint); background: var(--surface-subtle); box-shadow: none; cursor: not-allowed; opacity: .52; }
 .ops-chat-main button:focus-visible { outline: 3px solid var(--accent-focus); outline-offset: 2px; }
 .ops-chat-main .icon-button { display: inline-grid; place-items: center; width: 40px; min-width: 40px; height: 40px; padding: 0; border: 0; border-radius: 8px; color: var(--muted); background: transparent; }
-.ops-chat-main svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* 只给装饰图标描边，计划图和趋势图使用各自的绘图样式。 */
+.ops-chat-main svg:where([aria-hidden="true"], [aria-hidden="true"] > svg) { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ops-chat-main .eyebrow { margin: 0 0 7px; color: var(--accent-strong); font-size: 12px; letter-spacing: .08em; }
 .ops-chat-main > .ops-head { width: calc(100% - var(--page-inline-gutter)); min-height: 0; margin: 0 0 14px var(--page-inline-gutter); padding: 6px 4px 10px; gap: 16px; flex: 0 0 auto; }
 .ops-chat-main > .ops-head .eyebrow { margin: 0 0 2px; }
