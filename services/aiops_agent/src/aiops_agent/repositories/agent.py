@@ -101,7 +101,6 @@ class AIOpsAgentRepository:
 
     async def version_knowledge_policy(self, *, agent_version_id: UUID) -> dict[str, Any]:
         """返回当前版本的知识开关及规范化知识库绑定。"""
-        self._check_active()
         version = await self._session.get(AIOpsAgentVersionEntity, agent_version_id)
         if version is None:
             return {}
