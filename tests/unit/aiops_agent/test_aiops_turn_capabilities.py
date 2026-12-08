@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from loguru import logger
+
 from aiops_agent.application.turn_capabilities import (
     KnowledgeQuestionAdapter,
     MonitoringQueryAdapter,
@@ -82,14 +84,25 @@ class TurnCapabilityTest(unittest.IsolatedAsyncioTestCase):
     async def test_knowledge_child_failure_does_not_fall_back_to_local_generation(self):
         knowledge = SimpleNamespace(search=AsyncMock())
         model = SimpleNamespace(generate_structured=AsyncMock())
-        child = SimpleNamespace(answer=AsyncMock(side_effect=RuntimeError("离线模拟不可用")))
-        result = await KnowledgeQuestionAdapter(knowledge_service=knowledge, structured_model=model,
-            prompt_registry=SimpleNamespace(resolve=AsyncMock()), model_resolver=AsyncMock(),
-            caller_service="aiops-worker", runtime_child=child).execute(
-                capability=AIOpsCapability.KNOWLEDGE_QA, plan=SimpleNamespace(),
-                scope=SimpleNamespace(), internal_scope=_internal(uuid7()))
+        child = SimpleNamespace(answer=AsyncMock(side_effect=RuntimeError("不应记录的异常详情")))
+        internal = _internal(uuid7())
+        messages = []
+        sink = logger.add(messages.append, level="WARNING", format="{message}")
+        try:
+            result = await KnowledgeQuestionAdapter(knowledge_service=knowledge, structured_model=model,
+                prompt_registry=SimpleNamespace(resolve=AsyncMock()), model_resolver=AsyncMock(),
+                caller_service="aiops-worker", runtime_child=child).execute(
+                    capability=AIOpsCapability.KNOWLEDGE_QA, plan=SimpleNamespace(),
+                    scope=SimpleNamespace(), internal_scope=internal)
+        finally:
+            logger.remove(sink)
         self.assertFalse(result.supported)
         self.assertEqual("OPERATIONS_KNOWLEDGE_UNAVAILABLE", result.gap_code)
+        logged = "".join(messages)
+        self.assertIn(internal["runtime_context"]["turn_id"], logged)
+        self.assertIn("error_type=RuntimeError", logged)
+        self.assertIn("error_site=", logged)
+        self.assertNotIn("不应记录的异常详情", logged)
         knowledge.search.assert_not_awaited()
         model.generate_structured.assert_not_awaited()
 
