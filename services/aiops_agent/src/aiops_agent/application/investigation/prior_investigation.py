@@ -16,14 +16,15 @@ async def load_parent_investigation(*, uow, turn, run, target, capabilities, sou
     )
     if previous is None or str(previous.status) not in {"COMPLETED", "PARTIAL"}:
         return None
+    # KBot 以 Domain 划分数据权限，不使用租户字段。
     if any(str(getattr(previous, key)) != str(getattr(turn, key))
-           for key in ("tenant_id", "domain_id", "conversation_id", "created_by")):
+           for key in ("domain_id", "conversation_id", "created_by")):
         return None
     link = await uow.turns.get_run_link(turn_id=previous.turn_id, purpose="PRIMARY")
     prior_run = await uow.runs.get_run(ops_run_id=link.ops_run_id) if link else None
     if prior_run is None or any(
         str(getattr(prior_run, key)) != str(getattr(run, key))
-        for key in ("tenant_id", "domain_id", "target_id", "agent_id", "agent_version_id", "actor_id")
+        for key in ("domain_id", "target_id", "agent_id", "agent_version_id", "actor_id")
     ):
         return None
     if not await uow.agents.version_has_target(
@@ -86,7 +87,7 @@ async def load_parent_investigation(*, uow, turn, run, target, capabilities, sou
                 historical_artifact = await uow.runs.get_artifact(artifact_id=type(artifact.artifact_id)(entry.artifact_id))
                 if historical_run is None or historical_artifact is None or any(
                     str(getattr(historical_run, field)) != str(getattr(run, field))
-                    for field in ("tenant_id", "domain_id", "target_id", "agent_id", "agent_version_id", "actor_id")
+                    for field in ("domain_id", "target_id", "agent_id", "agent_version_id", "actor_id")
                 ):
                     return None
                 old_snapshot = dict(historical_run.plan_snapshot_json or {})
