@@ -2252,6 +2252,92 @@ class ConversationTurnApplicationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("FAILED", result["status"])
         self.assertEqual([], uow.runs.rows)
 
+    async def test_knowledge_dispatch_releases_planning_uow_and_guards_result(self) -> None:
+        class TrackedUow(_Uow):
+            opened = False
+
+            async def __aenter__(self):
+                if self.opened:
+                    raise AssertionError("知识子执行不能复用尚未退出的规划事务")
+                self.opened = True
+                return await super().__aenter__()
+
+            async def __aexit__(self, *exc):
+                self.opened = False
+                return await super().__aexit__(*exc)
+
+        for route, change, expected in (
+            ("begin", None, "COMPLETED"),
+            ("resume", None, "COMPLETED"),
+            ("begin", "cancel", "CANCELLED"),
+            ("begin", "supersede", "ACCEPTED"),
+        ):
+            with self.subTest(route=route, change=change):
+                uow = TrackedUow()
+                await self._start(uow)
+                await TurnQueueService(uow_factory=lambda: uow).accept_created(
+                    dict(uow.outbox.rows[0].payload_json)
+                )
+                payload = dict(uow.outbox.rows[1].payload_json)
+                turn = uow.turns.turns[0]
+                planner = _turn_planner(uow, AIOpsCapability.KNOWLEDGE_QA)
+                if route == "resume":
+                    context = await planner._load_context(payload)
+                    plan, _ = await planner._plan(context)
+                    scope, selected, _ = planner._resolve_scope(context, plan)
+                    turn.capability_plan_json = plan.model_dump(mode="json")
+                    turn.orchestration_internal_json = {
+                        "clarification_candidates": {
+                            "selected": {
+                                "scope": scope.model_dump(mode="json"),
+                                "internal_scope": selected,
+                            }
+                        }
+                    }
+                    payload["response"] = {"candidate_id": "selected"}
+
+                before_dispatch = uow.commit_count
+                citation = {"label": "K1", "source_kind": "KNOWLEDGE"}
+
+                async def answer(**kwargs):
+                    self.assertFalse(uow.opened)
+                    self.assertEqual(before_dispatch + 1, uow.commit_count)
+                    self.assertEqual("ACCEPTED", turn.status)
+                    self.assertTrue(turn.orchestration_internal_json["knowledge_dispatch_id"])
+                    self.assertEqual(str(kwargs["plan"].turn_id), str(turn.turn_id))
+                    async with uow:
+                        parent = await uow.turns.get_turn(
+                            domain_id=int(turn.domain_id), turn_id=turn.turn_id, lock=True
+                        )
+                        if change == "cancel":
+                            parent.status = "CANCELLED"
+                        elif change == "supersede":
+                            parent.orchestration_internal_json = {
+                                **parent.orchestration_internal_json,
+                                "knowledge_dispatch_id": str(uuid7()),
+                            }
+                        await uow.commit()
+                    return CapabilityResult(
+                        AIOpsCapability.KNOWLEDGE_QA, True, "测试回答 [K1]",
+                        evidence=(citation,),
+                    )
+
+                adapter = AsyncMock(side_effect=answer)
+                planner._capability_adapters[AIOpsCapability.KNOWLEDGE_QA] = (
+                    SimpleNamespace(execute=adapter)
+                )
+                result = await getattr(planner, route)(payload)
+
+                adapter.assert_awaited_once()
+                self.assertEqual(expected, result["status"])
+                self.assertEqual(expected, turn.status)
+                if expected == "COMPLETED":
+                    self.assertEqual(1, len(uow.turns.answer_blocks))
+                    block = uow.turns.answer_blocks[0].payload_json
+                    self.assertEqual(citation["label"], block["citations"][0]["label"])
+                else:
+                    self.assertEqual([], uow.turns.answer_blocks)
+
     async def test_waiting_user_ends_current_turn_event_stream(self) -> None:
         uow = _Uow()
         service, receipt = await self._start(uow)
