@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
@@ -14,9 +15,11 @@ from aiops_agent.application.diagnosis.investigation_record import (
 )
 from aiops_agent.application.operations_knowledge import OperationsKnowledgeService
 from aiops_agent.application.reporting import normalize_report_source
-from aiops_agent.contracts.investigation import DiagnosisAnswerDraft, InvestigationRecord
+from aiops_agent.contracts.investigation import DiagnosisAnswerDraft, InvestigationParent, InvestigationRecord
 from aiops_agent.contracts.diagnosis_state import ClaimRevision, InvestigationGoal
 from aiops_agent.contracts.turn_answer import AIOpsTurnResult, TurnAnswerBlock, TurnEvidenceFact
+from aiops_agent.entities.conversation import OpsConversationTurnEntity
+from aiops_agent.entities.runtime import OpsRunEntity
 from platform_core.contracts.aiops import AnswerBlockType, SufficiencyStatus
 from platform_core.identity import uuid7
 
@@ -278,38 +281,104 @@ def test_report_current_view_retires_refuted_claim_and_action_but_keeps_lineage(
         merge_investigation_sources(rows)
 
 
-@pytest.mark.parametrize("failure", [None, "actor", "target_version", "source", "artifact_hash", "source_changed", "unbound", "record_target"])
-def test_parent_loading_rechecks_authorization_and_immutable_provenance(failure):
+@pytest.mark.parametrize(("with_history", "failure"), [
+    (False, None),
+    (False, "turn_domain"),
+    (False, "actor"),
+    (False, "run_domain"),
+    (False, "agent_version"),
+    (False, "target"),
+    (False, "target_version"),
+    (False, "source"),
+    (False, "artifact_hash"),
+    (False, "source_changed"),
+    (False, "unbound"),
+    (False, "record_target"),
+    (True, None),
+    (True, "historical_domain"),
+])
+def test_parent_loading_rechecks_authorization_and_immutable_provenance(with_history, failure):
     from aiops_agent.application.investigation.prior_investigation import load_parent_investigation
     from aiops_agent.playbooks import canonical_hash
+
+    def frozen_artifact(record, fact):
+        payload = {"investigation_record": record.model_dump(mode="json"), "evidence": [fact.model_dump(mode="json")]}
+        return SimpleNamespace(
+            artifact_id=uuid7(), ops_run_id=UUID(record.run_id), payload_json=payload,
+            content_hash=canonical_hash(payload), schema_version="AIOPS_TURN_RESULT.v1",
+        )
+
     async def run_test():
         fact = evidence()
         ctx = context()
         old = freeze_investigation(draft=draft(), evidence=(fact,), context=ctx)
-        tenant, domain, agent, version, actor, conversation = (uuid7() for _ in range(6))
-        previous = SimpleNamespace(tenant_id=tenant, domain_id=domain, conversation_id=conversation, created_by=actor, status="COMPLETED", turn_id=uuid7())
-        turn = SimpleNamespace(**{key: getattr(previous, key) for key in ("tenant_id", "domain_id", "conversation_id", "created_by")}, turn_no=2)
-        shared = dict(tenant_id=tenant, domain_id=domain, agent_id=agent, agent_version_id=version, target_id=ctx.target_id, actor_id=actor)
-        target = SimpleNamespace(row_version=2, db_type="POSTGRESQL")
-        snapshot = {"target": {"row_version": 2, "db_type": "POSTGRESQL"}, "capability_snapshot": {"source_snapshots": []}}
-        prior_run = SimpleNamespace(**shared, ops_run_id=old.run_id, plan_snapshot_json=snapshot, final_artifact_id=uuid7(), completed_at=datetime.now(timezone.utc))
-        run = SimpleNamespace(**shared)
+        agent, version, conversation = (uuid7() for _ in range(3))
+        turn_scope = dict(domain_id=7, conversation_id=conversation, created_by="diagnosis-user")
+        turn_no = 3 if with_history else 2
+        previous = OpsConversationTurnEntity(
+            **turn_scope, turn_no=turn_no - 1, status="COMPLETED", turn_id=uuid7(),
+        )
+        turn = OpsConversationTurnEntity(**turn_scope, turn_no=turn_no, turn_id=uuid7())
+        shared = dict(domain_id=7, agent_id=agent, agent_version_id=version, target_id=ctx.target_id, actor_id=turn.created_by)
+        target = SimpleNamespace(row_version=2, db_type="ORACLE")
+        snapshot = {"target": {"row_version": 2, "db_type": "ORACLE"}, "capability_snapshot": {"source_snapshots": []}}
+        runs, artifacts = {}, {}
+
+        def remember(artifact):
+            run = OpsRunEntity(
+                **shared, ops_run_id=artifact.ops_run_id, plan_snapshot_json=snapshot,
+                final_artifact_id=artifact.artifact_id, completed_at=datetime.now(timezone.utc),
+            )
+            runs[run.ops_run_id] = run
+            artifacts[artifact.artifact_id] = artifact
+            return run
+
+        if with_history:
+            historical = frozen_artifact(old, fact)
+            historical_run = remember(historical)
+            if failure == "historical_domain":
+                historical_run.domain_id = 8
+            parent = InvestigationParent(
+                record_id=old.record_id, revision=old.revision, target_id=old.target_id,
+                run_id=old.run_id, artifact_id=str(historical.artifact_id),
+                content_hash=historical.content_hash, claims=old.claims,
+            )
+            ctx.run_id = uuid7()
+            ctx.plan_snapshot["answer_context"]["parent_investigation"] = parent.model_dump(mode="json")
+            old = freeze_investigation(
+                draft=draft().model_copy(update={"continues_investigation": True}),
+                evidence=(fact,), context=ctx,
+            )
+        if failure == "record_target":
+            old = old.model_copy(update={"target_id": "another"})
+        artifact = frozen_artifact(old, fact)
+        prior_run = remember(artifact)
+        run = OpsRunEntity(**shared, ops_run_id=uuid7())
         if failure == "actor":
-            turn.created_by = uuid7()
+            previous.created_by = "different-user"
+        elif failure == "turn_domain":
+            previous.domain_id = 8
+        elif failure == "run_domain":
+            prior_run.domain_id = 8
+        elif failure == "agent_version":
+            prior_run.agent_version_id = uuid7()
+        elif failure == "target":
+            prior_run.target_id = uuid7()
         elif failure == "target_version":
             target.row_version = 3
         elif failure == "source":
             snapshot["capability_snapshot"]["source_snapshots"] = [{"source_id": "revoked"}]
-        elif failure == "record_target":
-            old = old.model_copy(update={"target_id": "another"})
-        payload = {"investigation_record": old.model_dump(mode="json"), "evidence": [fact.model_dump(mode="json")]}
-        artifact = SimpleNamespace(artifact_id=prior_run.final_artifact_id, ops_run_id=prior_run.ops_run_id,
-            payload_json=payload, content_hash=canonical_hash(payload), schema_version="AIOPS_TURN_RESULT.v1")
-        if failure == "artifact_hash":
+        elif failure == "artifact_hash":
             artifact.content_hash = "wrong"
         uow = SimpleNamespace(
-            turns=SimpleNamespace(get_previous_turn=AsyncMock(return_value=previous), get_run_link=AsyncMock(return_value=SimpleNamespace(ops_run_id=old.run_id))),
-            runs=SimpleNamespace(get_run=AsyncMock(return_value=prior_run), get_artifact=AsyncMock(return_value=artifact)),
+            turns=SimpleNamespace(
+                get_previous_turn=AsyncMock(return_value=previous),
+                get_run_link=AsyncMock(return_value=SimpleNamespace(ops_run_id=prior_run.ops_run_id)),
+            ),
+            runs=SimpleNamespace(
+                get_run=AsyncMock(side_effect=lambda *, ops_run_id: runs.get(ops_run_id)),
+                get_artifact=AsyncMock(side_effect=lambda *, artifact_id: artifacts.get(artifact_id)),
+            ),
             agents=SimpleNamespace(version_has_target=AsyncMock(return_value=failure != "unbound")),
         )
         result = await load_parent_investigation(
@@ -318,6 +387,9 @@ def test_parent_loading_rechecks_authorization_and_immutable_provenance(failure)
             sources=[SimpleNamespace(updated_at=datetime.now(timezone.utc))] if failure == "source_changed" else [],
         )
         assert (result is not None) == (failure is None)
+        if result is not None:
+            assert result["run_id"] == old.run_id
+            assert len(result["historical_claims"]) == int(with_history)
     asyncio.run(run_test())
 
 @pytest.mark.parametrize("database_type,executor", [("ORACLE", "SQLPLUS"), ("POSTGRESQL", "PSQL"), ("MYSQL", "MYSQL")])
