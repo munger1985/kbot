@@ -367,6 +367,16 @@ class UnsupportedCapabilityAdapter:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _PendingKnowledgeRoute:
+    domain_id: int
+    turn_id: UUID
+    dispatch_id: str
+    plan: TurnPlanV1
+    scope: ScopeResolutionV1
+    internal_scope: dict[str, Any]
+
+
 class TurnPlannerService:
     """先规划并解析范围，再按能力委派；begin 本身绝不创建 Run。"""
 
@@ -453,7 +463,7 @@ class TurnPlannerService:
             }
             result = await self._route_resolved(uow, turn, plan, scope, selected)
             await uow.commit()
-            return result
+        return await self._finish_knowledge_route(result)
 
     async def start_active_diagnosis(self, payload: dict) -> dict:
         """单资源沿用 Primary Run，多资源启动有界的独立诊断子 Run。"""
@@ -1845,7 +1855,7 @@ class TurnPlannerService:
                 uow, turn, plan, scope, internal_scope
             )
             await uow.commit()
-            return result
+        return await self._finish_knowledge_route(result)
 
     async def _route_resolved(
         self,
@@ -1854,7 +1864,7 @@ class TurnPlannerService:
         plan: TurnPlanV1,
         scope: ScopeResolutionV1,
         internal_scope: dict[str, Any],
-    ) -> dict:
+    ) -> dict | _PendingKnowledgeRoute:
         if scope.status == ScopeResolutionStatus.DENIED:
             service_denied = 'NO_AUTHORIZED_ORACLE_SERVICE_RESOURCE' in scope.resolution_basis
             exadata_denied = "NO_AUTHORIZED_EXADATA_RESOURCE" in scope.resolution_basis
@@ -1920,8 +1930,44 @@ class TurnPlannerService:
                 uow, turn, "当前范围内没有可执行的诊断资源。", "PARTIAL",
                 ("NO_DIAGNOSIS_READY_RESOURCE",),
             )
-        results = []
-        for capability in capabilities:
+        if AIOpsCapability.KNOWLEDGE_QA in capabilities:
+            # 知识子执行需要重新锁定父轮次冻结证据，不能持有当前行锁等待它。
+            dispatch_id = str(uuid7())
+            turn.orchestration_internal_json = {
+                **(turn.orchestration_internal_json or {}),
+                "knowledge_dispatch_id": dispatch_id,
+            }
+            return _PendingKnowledgeRoute(
+                int(turn.domain_id), turn.turn_id, dispatch_id, plan, scope, internal_scope,
+            )
+        results = await self._execute_specialists(plan, scope, internal_scope)
+        return await self._write_specialist_results(uow, turn, results)
+
+    async def _finish_knowledge_route(self, result: dict | _PendingKnowledgeRoute) -> dict:
+        if isinstance(result, dict):
+            return result
+        results = await self._execute_specialists(result.plan, result.scope, result.internal_scope)
+        async with self._uow_factory() as uow:
+            turn = await uow.turns.get_turn(
+                domain_id=result.domain_id, turn_id=result.turn_id, lock=True
+            )
+            if turn is None:
+                raise resource_not_found("Conversation Turn")
+            current_dispatch = (turn.orchestration_internal_json or {}).get(
+                "knowledge_dispatch_id"
+            )
+            if turn.status != "ACCEPTED" or current_dispatch != result.dispatch_id:
+                return self._result(turn.turn_id, turn.status)
+            completed = await self._write_specialist_results(uow, turn, results)
+            await uow.commit()
+            return completed
+
+    async def _execute_specialists(
+        self, plan: TurnPlanV1, scope: ScopeResolutionV1, internal_scope: dict[str, Any]
+    ) -> list[CapabilityResult]:
+        results: list[CapabilityResult] = []
+        for requested in plan.requested_capabilities:
+            capability = AIOpsCapability(requested)
             adapter = self._capability_adapters.get(
                 capability, self._unsupported_adapter
             )
@@ -1933,6 +1979,11 @@ class TurnPlannerService:
                     internal_scope=internal_scope,
                 )
             )
+        return results
+
+    async def _write_specialist_results(
+        self, uow, turn, results: list[CapabilityResult]
+    ) -> dict:
         unsupported = [item for item in results if item.gap_code]
         evidence = tuple(
             item
