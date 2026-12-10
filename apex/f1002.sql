@@ -98,7 +98,7 @@ wwv_imp_workspace.create_flow(
 ,p_logo_text=>unistr('KBot \4F01\4E1A\667A\80FD\4F53\8FD0\8425\5E73\53F0')
 ,p_proxy_server=>null
 ,p_no_proxy_domains=>null
-,p_flow_version=>'Release 1.0'
+,p_flow_version=>'Release 4.1.1'
 ,p_flow_status=>'AVAILABLE_W_EDIT_LINK'
 ,p_browser_cache=>'N'
 ,p_browser_frame=>'D'
@@ -110,8 +110,8 @@ wwv_imp_workspace.create_flow(
 ,p_substitution_string_01=>'APP_NAME'
 ,p_substitution_value_01=>unistr('KBOT\667A\80FD\4F53\7BA1\7406\5E73\53F0')
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_app_file_prefix,'')
-,p_files_version=>2461382030928
-,p_version_scn=>'124091522'
+,p_files_version=>2461385095346
+,p_version_scn=>'126194810'
 ,p_print_server_type=>'NATIVE'
 ,p_file_storage=>'DB'
 ,p_is_pwa=>'Y'
@@ -39672,7 +39672,6 @@ wwv_flow_imp_shared.create_app_setting(
 ,p_name=>'KBOT_IDENTITY_PORTAL'
 ,p_value=>'Y'
 ,p_is_required=>'N'
-,p_version_scn=>'SH256:YYMXyMSH5kBYBZcf2npcBi4jQ4r7VveyUI7JdboC1to'
 );
 wwv_flow_imp_shared.create_app_setting(
  p_id=>wwv_flow_imp.id(6352941443668572)
@@ -39772,7 +39771,7 @@ wwv_flow_imp_shared.create_theme(
 ,p_default_required_label=>1610598484065263269
 ,p_default_navbar_list_template=>2849019392706229583
 ,p_file_prefix=>nvl(wwv_flow_application_install.get_static_theme_file_prefix(42),'#APEX_FILES#themes/theme_42/26.1/')
-,p_files_version=>2461382030928
+,p_files_version=>2461385095346
 ,p_icon_library=>'FONTAPEX'
 ,p_javascript_file_urls=>wwv_flow_string.join(wwv_flow_t_varchar2(
 '#APP_FILES#js/kbot-permission-manifest.js?v=20261008_recovery1',
