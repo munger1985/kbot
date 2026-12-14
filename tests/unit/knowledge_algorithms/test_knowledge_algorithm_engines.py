@@ -253,6 +253,54 @@ class RetrievalEngineTests(unittest.IsolatedAsyncioTestCase):
         result = await self.retrieve()
         self.assertEqual((result.status, result.reason), ("FAILED", "CHANNEL_FAILED"))
 
+    def text_to_image_fixture(self):
+        logo, photo, text_only = (self.backend.add(name, ContentKind.FIGURE)
+                                  for name in ("header-logo", "requested-photo", "text-only-figure"))
+        self.backend.rows = {
+            "lexical": ((logo, 3), (text_only, 1)),
+            "dense": ((logo, 1), (photo, 0.3)),
+            "visual": ((photo, 9.0), (logo, 2.0)),
+        }
+        channels = retrieval_profile().channels + (
+            ChannelSpec("dense", "text-dense", "DENSE", "TEXT_TO_TEXT", 1, 10, 1, False, spec()),
+            ChannelSpec("visual", "visual", "MULTIVECTOR", "TEXT_TO_IMAGE", 1, 10, 1, False,
+                        spec(kind="MULTIVECTOR", input_kind="IMAGE", direction="TEXT_TO_IMAGE")),
+        )
+        return retrieval_profile(channels=channels), logo, photo, text_only
+
+    async def test_text_to_image_prioritizes_pixels_before_candidate_budget(self):
+        profile, logo, photo, text_only = self.text_to_image_fixture()
+        query = QueryInput(QueryMode.RELEVANCE, 1, ("FIGURE", "PHOTO", "PAGE", "REGION"), text="找一张航拍")
+        result = await self.retrieve(replace(profile, candidate_budget=1, max_primary_count=1), query, FakeModel())
+        self.assertEqual(tuple(hit.evidence_key for hit in result.primary_hits), (photo,))
+        stages = {row.stage: row for row in result.trace}
+        self.assertEqual(stages["fusion"].output_keys[0], logo)
+        self.assertEqual(stages["visual_priority"].output_keys, (photo, logo, text_only))
+        self.assertEqual(stages["candidate_budget"].input_keys, (photo, logo, text_only))
+
+    async def test_text_to_image_preserves_text_only_candidates_and_fallback_order(self):
+        profile, logo, photo, text_only = self.text_to_image_fixture()
+        query = QueryInput(QueryMode.RELEVANCE, 3, ("FIGURE",), text="找三张图")
+        result = await self.retrieve(profile, query, FakeModel())
+        self.assertEqual(tuple(hit.evidence_key for hit in result.primary_hits), (photo, logo, text_only))
+        for unavailable in ((), RuntimeError("不可用")):
+            with self.subTest(unavailable=unavailable):
+                self.backend.rows["visual"] = unavailable
+                result = await self.retrieve(profile, query, FakeModel())
+                original_order = next(row.output_keys for row in result.trace if row.stage == "fusion")
+                self.assertEqual(tuple(hit.evidence_key for hit in result.primary_hits), original_order)
+                self.assertEqual(result.primary_hits[0].evidence_key, logo)
+                self.assertNotIn("visual_priority", {row.stage for row in result.trace})
+
+    async def test_mixed_output_does_not_change_fused_order(self):
+        profile, logo, _, _ = self.text_to_image_fixture()
+        for output in (("MIXED",), ("TEXT", "FIGURE")):
+            with self.subTest(output=output):
+                query = QueryInput(QueryMode.RELEVANCE, 1, output, text="说明并给图")
+                result = await self.retrieve(profile, query, FakeModel())
+                self.assertEqual(result.primary_hits[0].evidence_key, logo)
+                self.assertNotIn("visual_priority", {row.stage for row in result.trace})
+
     async def test_text_brings_figure_and_original_image(self):
         p = self.backend.add("p")
         f = self.backend.add("f", ContentKind.FIGURE, projected=False)

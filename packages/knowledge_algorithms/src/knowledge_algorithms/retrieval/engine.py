@@ -21,6 +21,7 @@ from .selection import (CandidateTargetMatch, CoverageTarget, EvidenceGroup, Mat
 
 _TEXT = {ContentKind.PARAGRAPH, ContentKind.SECTION, ContentKind.CAPTION, ContentKind.LIST_ITEM,
          ContentKind.TABLE_ROW, ContentKind.CODE, ContentKind.FORMULA, ContentKind.FOOTNOTE}
+_IMAGE_OUTPUT_TYPES = frozenset({"FIGURE", "PHOTO", "PAGE", "REGION"})
 
 
 class RetrievalEngine:
@@ -91,8 +92,14 @@ class RetrievalEngine:
                     statuses.append(ChannelStatus(channel.channel_key, channel.required,
                                                    "PARTIAL" if ranked.status_reason else "COMPLETE", ranked.status_reason,
                                                    ranked.approximate, ranked.exhausted))
-            fused = reciprocal_rank_fusion(tuple(channels), weights={c.channel_key: c.weight for c in profile.channels
-                if any(r.channel_key == c.channel_key for r in channels)}, constant=profile.rrf_constant)
+            weights = {c.channel_key: c.weight for c in profile.channels}
+
+            def fuse(selected):
+                return reciprocal_rank_fusion(tuple(selected),
+                    weights={c.channel_key: weights[c.channel_key] for c in selected},
+                    constant=profile.rrf_constant)
+
+            fused = fuse(channels)
             initial = tuple(dict.fromkeys(hit.key for channel in channels for hit in channel.hits))
             ranked_keys = tuple(hit.key for hit in fused)
             if prefer_exact_image:
@@ -101,8 +108,20 @@ class RetrievalEngine:
                                   if channel.kind == "NEAR_DUPLICATE" and channel.direction == "IMAGE_TO_IMAGE"}
                 exact = {hit.key for channel in channels if channel.channel_key in exact_channels for hit in channel.hits}
                 ranked_keys = tuple(sorted(ranked_keys, key=lambda key: key not in exact))
-            require(set(initial) == set(ranked_keys), "融合丢失或伪造身份", stage="fusion")
             trace.append(StageRecord("fusion", initial, ranked_keys, ()))
+            if query.text and not query.image_handles and set(query.output_types) <= _IMAGE_OUTPUT_TYPES:
+                # 找图时按实际图像内容优先排序。页眉等图片的文字上下文不能覆盖视觉通道的顺序。
+                # 多个视觉空间只融合通道内名次；未获视觉命中的对象保留原融合顺序作为补充。
+                visual_keys = {c.channel_key for c in planned_channels if c.direction == "TEXT_TO_IMAGE"}
+                visual = fuse([c for c in channels if c.channel_key in visual_keys])
+                if visual:
+                    visual_order = tuple(hit.key for hit in visual)
+                    visual_set = set(visual_order)
+                    ordered = visual_order + tuple(key for key in ranked_keys if key not in visual_set)
+                    trace.append(StageRecord("visual_priority", ranked_keys, ordered, ()))
+                    ranked_keys = ordered
+                    fused = visual + tuple(hit for hit in fused if hit.key not in visual_set)
+            require(set(initial) == set(ranked_keys), "融合丢失或伪造身份", stage="fusion")
             scores = {hit.key: hit.score for hit in fused}
             scope_exhausted = all(s.exhausted for s in statuses) and all(s.status == "COMPLETE" for s in statuses)
         for key in ranked_keys:
