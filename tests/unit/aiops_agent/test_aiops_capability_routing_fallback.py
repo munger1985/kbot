@@ -178,6 +178,8 @@ class _MonitoringFallbackModel(_Model):
                 turn_id=payload["turn_id"], revision_no=payload["revision_no"],
                 requested_capabilities=(AIOpsCapability.MONITORING_QUERY,),
                 steps=steps, time_range=self.time_range, output_mode="TABLE",
+                budget={"max_diagnosis_runs": 0, "max_delegations": len(steps),
+                        "max_parallel_delegations": 1, "max_live_queries": 1, "timeout_seconds": 60},
                 requested_facts=(payload["question"],),
                 policy_snapshot_hash=payload["policy_snapshot_hash"],
             ),
@@ -205,6 +207,10 @@ def test_monitoring_fallback_routes_structured_top_sql_to_database_starter():
     assert plan.requires_active_diagnosis
     assert plan.steps[0].requested_evidence_kinds == ("top_sql",)
     assert plan.output_mode == "TABLE"
+    assert plan.budget.model_dump() == {
+        "max_diagnosis_runs": 1, "max_delegations": 1, "max_parallel_delegations": 1,
+        "max_live_queries": 1, "timeout_seconds": 60,
+    }
     assert context["conversation_starter"]["starter_id"] == "database.sql.top-current"
     assert context["conversation_starter"]["parameters"] == {
         "window": "15m", "limit": 10, "rank_metric": "TOTAL_DURATION", "sort_direction": "DESC",
