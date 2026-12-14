@@ -2933,6 +2933,23 @@
           ]
         },
         "required": false
+      },
+      {
+        "name": "output_types",
+        "type": {
+          "container": "UnionType",
+          "args": [
+            {
+              "container": "tuple",
+              "args": [
+                "str",
+                "..."
+              ]
+            },
+            "NoneType"
+          ]
+        },
+        "required": false
       }
     ],
     "KnowledgeCompositionArtifact": [
@@ -3000,6 +3017,17 @@
           "contract": "SelectionResult"
         },
         "required": true
+      },
+      {
+        "name": "image_results_only",
+        "type": {
+          "container": "UnionType",
+          "args": [
+            "bool",
+            "NoneType"
+          ]
+        },
+        "required": false
       }
     ],
     "ParseArtifact": [

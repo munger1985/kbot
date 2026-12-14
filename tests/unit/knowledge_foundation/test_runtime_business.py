@@ -121,18 +121,30 @@ class RuntimeBusinessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.infer.await_count, 1)
         self.assertEqual(client.infer.await_args.kwargs["payload"]["expected_revision"], revision)
 
-    async def test_text_only_query_plan_never_requests_visual_outputs(self):
-        question = "荧光光谱法是什么"
-        plan = self.query_plan(output_types=["FIGURE", "MIXED"], text=None, combination="ALL")
-        client = SimpleNamespace(json=AsyncMock(return_value={"choices": [{"message": {
-            "content": plan.model_dump_json()}}]}))
-        query = await plan_knowledge_query(text=question, image_handles=(),
-            model={"model_id": str(ID), "max_tokens": 1234}, prompt="合成查询编译",
-            client=client, auth_context=None, text_only=True)
-        self.assertEqual(query.output_types, ("TEXT", "TABLE"))
-        self.assertEqual(query.text, question)
-        self.assertFalse(query.image_handles)
-        self.assertIsNone(query.combination)
+    async def test_text_input_preserves_structured_result_modality_and_count(self):
+        examples = (
+            ("找一张蓝天白云下的厂区航拍", ["PHOTO", "FIGURE"], 1),
+            ("解释一下图 1 表达的流程", ["TEXT", "TABLE"], 10),
+            ("找两张厂区图并附上出处说明", ["FIGURE", "TEXT"], 2),
+        )
+        for question, outputs, count in examples:
+            with self.subTest(question=question):
+                plan = self.query_plan(output_types=outputs, requested_count=count, text=None)
+                client = SimpleNamespace(json=AsyncMock(return_value={"choices": [{"message": {
+                    "content": plan.model_dump_json()}}]}))
+                rewritten = "厂区照片相关资料" if count == 1 else question
+                query = await plan_knowledge_query(text=rewritten, image_handles=(), original_question=question,
+                    model={"model_id": str(ID), "max_tokens": 1234}, prompt="合成查询编译",
+                    client=client, auth_context=None, independent_modalities=True)
+                messages = client.json.await_args.kwargs["payload"]["messages"]
+                self.assertIn("用户明确要查找或展示库内图片", messages[0]["content"])
+                if count == 1:
+                    self.assertEqual(json.loads(messages[1]["content"])["original_question"], question)
+                self.assertEqual(query.output_types, tuple(outputs))
+                self.assertEqual(query.requested_count, count)
+                self.assertEqual(query.text, rewritten)
+                self.assertFalse(query.image_handles)
+                self.assertIsNone(query.combination)
 
     async def test_runtime_planning_and_composition_use_model_service_credentials(self):
         question = "解释一下审计工作管理"

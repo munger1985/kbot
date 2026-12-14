@@ -70,6 +70,7 @@ class AppKnowledgeRetrievalSkill:
                     len(evidence.primary_hits), len(evidence.evidence))
         return SkillResult(artifact=SkillArtifact(artifact_type="RETRIEVAL_EVIDENCE",
             schema_version="knowledge.app_retrieval.v1",
-            payload=encode(AppRetrievalArtifact(raw["retrieval_ref"], artifact, transcription_requested)),
+            payload=encode(AppRetrievalArtifact(raw["retrieval_ref"], artifact, transcription_requested,
+                output_types=query.output_types if owner == "knowledge_retrieval" else None)),
             provenance={"owner_binding_ref": owner, "scope_hash": scope.scope_hash,
                         "spec_hash": configuration["spec_hash"], "pin_ids": pins}))
