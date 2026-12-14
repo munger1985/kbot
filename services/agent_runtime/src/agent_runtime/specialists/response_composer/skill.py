@@ -162,6 +162,7 @@ class ResponseComposerSkill:
             raise ValueError("App 知识 Composer 未正式装配")
         from knowledge_algorithms.contracts.runtime import KnowledgeCompositionArtifact
         from knowledge_algorithms.contracts.wire import decode, encode
+        from agent_runtime.application.knowledge_delivery import IMAGE_EVIDENCE_MIME_TYPES
         try:
             preview = {"on_preview": on_preview} if on_preview is not None else {}
             result = await self._app_knowledge.execute(context, **preview)
@@ -189,8 +190,19 @@ class ResponseComposerSkill:
         if grounded:
             text, status, labels = grounded.body, grounded.coverage_status, grounded.used_labels
         else:
-            if composition.delivery.question_image_count:
+            if composition.image_results_only:
+                primary = {hit.evidence_key for hit in composition.evidence.primary_hits}
+                if any(item.key in primary and item.mime_type in IMAGE_EVIDENCE_MIME_TYPES
+                       for item in composition.evidence.evidence):
+                    text = "已找到图片候选，但本轮未能确认是否符合描述。可打开「查看检索结果」预览。"
+                elif composition.evidence.status in {"FAILED", "PARTIAL"}:
+                    text = "本轮图片检索未能返回可预览结果，请稍后重试或到「资料检索」查看。"
+                else:
+                    text = "这次未找到可预览的图片。可以换个描述，或到「资料检索」选「只找图片」。"
+            elif composition.delivery.question_image_count:
                 text = "本轮视觉模型未成功返回回答，无法确认图中内容。请稍后重试。"
+            elif composition.delivery.status == "SENT":
+                text = "本轮未能生成有可核验引用的回答，已保留检索结果。"
             else:
                 text = ("未命中可访问资料。" if not composition.evidence.primary_hits else
                         "已保留检索结果；本轮没有成功交付足够的合法模型载荷，未补写无来源回答。")

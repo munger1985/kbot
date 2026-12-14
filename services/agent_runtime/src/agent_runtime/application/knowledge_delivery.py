@@ -15,6 +15,7 @@ from knowledge_algorithms.retrieval.selection import EvidenceGroup, PayloadCost,
 
 
 EVIDENCE_READ_CONCURRENCY = 4
+IMAGE_EVIDENCE_MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +62,7 @@ class CompositionResult:
 class KnowledgeEvidenceComposer:
     def __init__(self, *, tokenizer, image_cost, model_gateway, artifact_recorder,
                  max_payload_bytes, max_materialized_items, max_cover_states,
-                 image_mime_types=frozenset({"image/png", "image/jpeg", "image/webp"}), estimate_tokens=None):
+                 image_mime_types=IMAGE_EVIDENCE_MIME_TYPES, estimate_tokens=None):
         require(all(type(n) is int and n > 0 for n in
                     (max_payload_bytes, max_materialized_items, max_cover_states)), "模型交付预算无效")
         self.tokenizer, self.image_cost, self.gateway, self.recorder = tokenizer, image_cost, model_gateway, artifact_recorder
@@ -93,7 +94,8 @@ class KnowledgeEvidenceComposer:
 
     async def compose(self, *, run_ref, turn_ref, model_snapshot_ref, evidence_set, content_port,
                       question, budget, search_only=False, question_images=(),
-                      ocr_model_snapshot_ref=None, transcription_requested=False, on_preview=None):
+                      ocr_model_snapshot_ref=None, transcription_requested=False, on_preview=None,
+                      image_results_only=False):
         require(evidence_set.owner_binding_ref == content_port.owner, "内容端口与检索 owner 不一致")
         if search_only:
             delivery = ModelEvidenceDelivery(run_ref, model_snapshot_ref, "NOT_APPLICABLE", (), None)
@@ -140,18 +142,21 @@ class KnowledgeEvidenceComposer:
         materialization_limit = self.max_payload_bytes - image_bytes
         items = {item.key: item for item in evidence_set.evidence}
         primary = {hit.evidence_key for hit in evidence_set.primary_hits}
+        primary_images = {key for key in primary if items[key].mime_type in self.image_mime_types}
         # 先用冻结元数据选组；从不为未选中的候选请求正文。
         costs = {key: PayloadCost(self.estimate_tokens(item), int(item.mime_type in self.image_mime_types),
                                   item.byte_count)
                  for key, item in items.items() if 0 < item.byte_count <= materialization_limit
-                 and (item.mime_type == "text/plain" or item.mime_type in self.image_mime_types)}
+                 and (item.mime_type == "text/plain" or item.mime_type in self.image_mime_types
+                      and (not image_results_only or key in primary_images))}
         materialized, excluded = {}, []
         reserved_bytes = read_count = 0
 
         def choose(available):
             groups = []
             for manifest in evidence_set.groups:
-                if manifest.anchor_key not in available:
+                if manifest.anchor_key not in available or (
+                        image_results_only and manifest.anchor_key not in primary_images):
                     continue
                 keys = tuple(dict.fromkeys((manifest.anchor_key,) + manifest.linked_keys))
                 members = tuple(PayloadUnit(key, available[key]) for key in keys if key in available)
@@ -200,7 +205,7 @@ class KnowledgeEvidenceComposer:
         for attempt in range(3):
             selection = await materialize_selection()
             selected = selection.selected_evidence_keys
-            if not selected:
+            if not selected or (image_results_only and primary_images.isdisjoint(selected)):
                 if question_images:
                     break
                 delivery = ModelEvidenceDelivery(run_ref, model_snapshot_ref, "FAILED", (), None)
@@ -227,8 +232,9 @@ class KnowledgeEvidenceComposer:
             for index, key in enumerate(selected, 1)))
         prepared = tuple(DeliveredEvidence(key, label.label, items[key].content_hash,
             materialized[key].input_kind, materialized[key].cost) for key, label in zip(selected, labels.entries))
-        logger.info("问答证据准备完成 | event=agent.knowledge.prepared | run_id={} | candidates={} | reads={} | delivered={} | duration_ms={:.1f}",
-                    run_ref, len(items), read_count, len(selected), (time.monotonic() - started) * 1000)
+        logger.info("问答证据准备完成 | event=agent.knowledge.prepared | run_id={} | candidates={} | reads={} | delivered={} | delivered_images={} | duration_ms={:.1f}",
+                    run_ref, len(items), read_count, len(selected),
+                    sum(item.input_kind == "IMAGE" for item in prepared), (time.monotonic() - started) * 1000)
         delivery = ModelEvidenceDelivery(run_ref, model_snapshot_ref, "PREPARED", prepared, None,
                                          question_image_count=image_count)
         await self.recorder.record(run_ref, turn_ref, "MODEL_EVIDENCE_DELIVERY", delivery)
@@ -269,6 +275,13 @@ class KnowledgeEvidenceComposer:
         actual = tuple(dict.fromkeys(re.findall(r"\[([A-Z]+[0-9]+)\]", reply.body)))
         require(reply.used_labels == actual and set(actual) <= set(allowed),
                 "回答引用了未发送、伪造或顺序不一致的证据")
+        missing_image_citation = image_results_only and not any(
+            allowed[label].evidence_key in primary_images for label in actual)
+        missing_knowledge_citation = evidence_set.owner_binding_ref == "knowledge_retrieval" and not (
+            actual or question_images)
+        if missing_image_citation or missing_knowledge_citation:
+            # 可核验的拒答由 Runtime 生成，不把模型未引用或只引用文字的回答作为找图结果。
+            return CompositionResult(None, delivery, labels, tuple(excluded), selection)
         require(bool(actual or question_images), "有证据的正式回答必须明确引用实际发送来源")
         # 观察用户图片不依赖知识库命中；使用库内资料时仍保留原有覆盖判断。
         incomplete = (bool(actual) and (bool(excluded) or evidence_set.status != "COMPLETE" or any(

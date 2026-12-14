@@ -3,10 +3,13 @@
 import json
 from dataclasses import dataclass
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 from knowledge_algorithms.contracts.query import QueryInput, QueryMode, Predicate, OrderBy
 from knowledge_algorithms.contracts.errors import require
 from platform_core.contracts.knowledge_app import KnowledgePredicate, KnowledgeOrder
+
+
+TEXT_OUTPUT_TYPES = frozenset({"TEXT", "TABLE"})
 
 
 class KnowledgeQueryPlan(BaseModel):
@@ -47,12 +50,18 @@ class PlannedImageQuery:
 
 
 async def plan_knowledge_query(*, text, image_handles, model, prompt, client, auth_context,
-                               independent_modalities=False, classify_transcription=False, text_only=False):
+                               independent_modalities=False, classify_transcription=False, original_question=None):
     require(type(model.get("max_tokens")) is int and model["max_tokens"] > 0,
             "知识规划缺少冻结模型技术上限")
-    if text_only:
-        require(not image_handles, "纯文字知识规划不接受图片")
-        prompt += "\n当前是纯文字提问。只检索正文、表格及已有的文字图注，不检索图片；如为相关检索，必须给出文本检索词。"
+    text_input = independent_modalities and not image_handles
+    if text_input:
+        prompt += (
+            "\n本轮没有提问图片，但输入模态与结果模态是两回事。"
+            "用户明确要查找或展示库内图片时，按要求选择对应图片类型；"
+            "要求同时提供正文和图片时，同时选择所需的文字和图片类型。"
+            "仅提到图片或图号、但没有要求返回图片时，默认只查 TEXT 和 TABLE。"
+            "相关性检索必须给出保留用户限制的文本检索词。"
+        )
     if independent_modalities and image_handles:
         prompt += ("\n当前是带用户附件的问答。text 只填写问题中可用于知识库检索的主题词；"
                    "如果只是请解释图片且没有可检索主题，text=null，不把“图中是什么”等指代语当检索词。"
@@ -61,19 +70,20 @@ async def plan_knowledge_query(*, text, image_handles, model, prompt, client, au
     if schema is VisualKnowledgeQueryPlan:
         prompt += ("\n仅当用户明确只要求读取、识别或逐字转写图片文字时，transcription_requested=true；"
                    "如还要求判断方法、解释流程、解读图表或进行推理，一律填 false。")
+    question_data = {"question": text, "image_count": len(image_handles), "schema": schema.model_json_schema()}
+    if text_input and original_question and original_question != text:
+        question_data["original_question"] = original_question
+        prompt += "\n有 original_question 时，结果类型、数量及顺序优先遵循原问题，question 用于补足上下文。"
     response = await client.json("POST", "/internal/v1/chat/completions", auth_context=auth_context,
         payload={"model_id": model["model_id"], "max_tokens": model["max_tokens"], "stream": False,
             "response_format": {"type": "json_object"}, "messages": [
                 {"role": "system", "content": prompt},
-                {"role": "user", "content": json.dumps({"question": text, "image_count": len(image_handles),
-                    "schema": schema.model_json_schema()}, ensure_ascii=False)}]})
+                {"role": "user", "content": json.dumps(question_data, ensure_ascii=False)}]})
     raw = response["choices"][0]["message"]["content"]
     require(type(raw) is str, "知识规划模型未返回 JSON 文本")
     plan = schema.model_validate_json(raw)
-    if text_only:
-        output_types = [kind for kind in dict.fromkeys(plan.output_types) if kind in {"TEXT", "TABLE"}]
-        if not output_types or "MIXED" in plan.output_types:
-            output_types = ["TEXT", "TABLE"]
+    if text_input:
+        output_types = list(dict.fromkeys(plan.output_types)) or ["TEXT", "TABLE"]
         plan = plan.model_copy(update={"output_types": output_types, "combination": None,
             "text": ((plan.text or "").strip() or text) if plan.mode == "RELEVANCE" else None})
     query = plan.compile(image_handles, independent_modalities=independent_modalities)

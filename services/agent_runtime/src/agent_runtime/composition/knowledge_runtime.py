@@ -20,7 +20,7 @@ from agent_runtime.adapters.app_knowledge import AppEvidenceContentPort
 from agent_runtime.adapters.knowledge_model import KnowledgeEvidenceModelGateway
 from agent_runtime.adapters.knowledge_ocr import read_question_images
 from agent_runtime.adapters.knowledge_recorder import RuntimeKnowledgeArtifactRecorder
-from agent_runtime.application.knowledge_delivery import KnowledgeEvidenceComposer, QuestionImage
+from agent_runtime.application.knowledge_delivery import IMAGE_EVIDENCE_MIME_TYPES, KnowledgeEvidenceComposer, QuestionImage
 from .knowledge import KnowledgeExecutionBinding, freeze_knowledge_context
 
 
@@ -110,8 +110,8 @@ class RuntimeKnowledgeIntegration:
         return await plan_knowledge_query(text=text, image_handles=handles,
             model=context.config_snapshot["agent"]["models"]["context_llm"], prompt=prompt.content,
             client=client, auth_context=auth_context,
-            text_only=scope.owner_binding_ref == "knowledge_retrieval" and not handles,
             independent_modalities=scope.owner_binding_ref == "knowledge_retrieval",
+            original_question=context.original_input,
             classify_transcription=scope.owner_binding_ref == "knowledge_retrieval"
                 and "query_ocr" in context.config_snapshot["agent"]["models"])
 
@@ -189,7 +189,7 @@ class RuntimeKnowledgeIntegration:
             max_payload_bytes=self.settings.knowledge.payload_bytes, max_materialized_items=128, max_cover_states=20000,
             estimate_tokens=lambda item: (self.settings.knowledge.image_token_cost
                                           if item.mime_type.startswith("image/") else item.byte_count),
-            image_mime_types=frozenset({"image/png", "image/jpeg", "image/webp"}) if supports_images else frozenset())
+            image_mime_types=IMAGE_EVIDENCE_MIME_TYPES if supports_images else frozenset())
 
     @staticmethod
     def _agent_context(context):
