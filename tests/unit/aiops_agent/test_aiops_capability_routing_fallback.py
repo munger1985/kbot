@@ -145,3 +145,118 @@ def test_resolver_candidates_follow_trusted_postgresql_context_for_followup():
     ids = {item["capability_id"] for item in model.calls[0]["input_payload"]["eligible_capabilities"]}
     assert "database.sql.performance" in ids
     assert model.calls[1]["input_payload"]["question"] == question
+
+
+class _MonitoringFallbackModel(_Model):
+    def __init__(self, *, kinds=("top_sql",), parameters=None, time_range=None, extra_step=False):
+        super().__init__(None, {})
+        self.kinds = kinds
+        self.step_parameters = parameters or {}
+        self.time_range = time_range
+        self.extra_step = extra_step
+
+    async def generate_structured(self, **kwargs):
+        self.calls.append(kwargs)
+        purpose = kwargs["purpose"]
+        receipt = SimpleNamespace(model_dump=lambda **_: {"purpose": purpose})
+        if purpose == "aiops_capability_resolver":
+            return SimpleNamespace(
+                output={"status": "NO_MATCH", "confidence": 0.9, "reason": "test fallback"},
+                receipt=receipt,
+            )
+        payload = kwargs["input_payload"]
+        step = TurnPlanStepV1(
+            step_id="s1", capability=AIOpsCapability.MONITORING_QUERY,
+            objective="查询所需证据", scope_type=ScopeType.SYSTEM,
+            requested_evidence_kinds=self.kinds, parameters=self.step_parameters,
+        )
+        steps = (step,)
+        if self.extra_step:
+            steps += (step.model_copy(update={"step_id": "s2", "requested_evidence_kinds": ("overview",)}),)
+        return SimpleNamespace(
+            output=TurnPlanV1(
+                turn_id=payload["turn_id"], revision_no=payload["revision_no"],
+                requested_capabilities=(AIOpsCapability.MONITORING_QUERY,),
+                steps=steps, time_range=self.time_range, output_mode="TABLE",
+                requested_facts=(payload["question"],),
+                policy_snapshot_hash=payload["policy_snapshot_hash"],
+            ),
+            receipt=receipt,
+        )
+
+
+def _monitoring_context(db_type="ORACLE", *, question="列出ERP系统的TOP SQL"):
+    erp = _system("ERP", db_type)
+    erp["resources"].append({
+        "resource_id": str(uuid7()), "resource_code": "aiops-db-host-88",
+        "display_name": "aiops-db-host-88", "resource_type_key": "VIRTUAL_MACHINE",
+    })
+    context = _context([erp], question=question)
+    context["capabilities"].append("MONITORING_QUERY")
+    context["reference_time"] = "2026-12-14T05:40:35+00:00"
+    return context
+
+
+def test_monitoring_fallback_routes_structured_top_sql_to_database_starter():
+    context = _monitoring_context()
+    model = _MonitoringFallbackModel()
+    plan, receipt = asyncio.run(_planner(model)._plan(context))
+    assert plan.requested_capabilities == (AIOpsCapability.ACTIVE_DIAGNOSIS,)
+    assert plan.requires_active_diagnosis
+    assert plan.steps[0].requested_evidence_kinds == ("top_sql",)
+    assert plan.output_mode == "TABLE"
+    assert context["conversation_starter"]["starter_id"] == "database.sql.top-current"
+    assert context["conversation_starter"]["parameters"] == {
+        "window": "15m", "limit": 10, "rank_metric": "TOTAL_DURATION", "sort_direction": "DESC",
+    }
+    audit = receipt.model_dump(mode="json")
+    assert audit["resolution_receipt"]["purpose"] == "aiops_capability_resolver"
+    assert audit["fallback_router_receipt"]["purpose"] == "aiops_turn_router"
+    routes = model.calls[1]["input_payload"]["specialized_evidence_routes"]["routes"]
+    assert "top_sql" in routes[0]["evidence_kinds"]
+
+
+@pytest.mark.parametrize(("time_range", "begin_time", "end_time"), [
+    ({"relative_window_seconds": 1800}, "2026-12-14T05:10:35+00:00", "2026-12-14T05:40:35+00:00"),
+    ({"start_at": "2026-12-13T04:05:00Z", "end_at": "2026-12-13T04:15:00Z"},
+     "2026-12-13T04:05:00+00:00", "2026-12-13T04:15:00+00:00"),
+])
+def test_specialized_fallback_preserves_time_filters_and_order(time_range, begin_time, end_time):
+    context = _monitoring_context(question="查看 ERP 的数据库语句耗时排行")
+    model = _MonitoringFallbackModel(
+        kinds=("TOP_SQL_LIST",), time_range=time_range,
+        parameters={"limit": 7, "min_executions": 2, "rank_metric": "CPU_TIME", "sort_direction": "ASC"},
+    )
+    asyncio.run(_planner(model)._plan(context))
+    assert context["conversation_starter"]["parameters"] == {
+        "limit": 7, "min_executions": 2, "rank_metric": "CPU_TIME", "sort_direction": "ASC",
+        "window": "custom", "begin_time": begin_time, "end_time": end_time,
+    }
+
+
+@pytest.mark.parametrize(("db_type", "active", "model", "message"), [
+    ("ORACLE", False, _MonitoringFallbackModel(), "未授权"),
+    ("SQLSERVER", True, _MonitoringFallbackModel(), "不支持"),
+    ("ORACLE", True, _MonitoringFallbackModel(kinds=("top_sql", "overview")), "分开提问"),
+    ("ORACLE", True, _MonitoringFallbackModel(extra_step=True), "分开提问"),
+    ("ORACLE", True, _MonitoringFallbackModel(parameters={"limit": 51}), "超出允许范围"),
+    ("ORACLE", True, _MonitoringFallbackModel(
+        parameters={"window": "15m"}, time_range={"relative_window_seconds": 1800}), "不一致"),
+])
+def test_specialized_fallback_rejects_unauthorized_or_unrepresentable_plans(db_type, active, model, message):
+    context = _monitoring_context(db_type)
+    if not active:
+        context["capabilities"].remove("ACTIVE_DIAGNOSIS")
+    with pytest.raises(AIOpsApplicationError, match=message) as caught:
+        asyncio.run(_planner(model)._plan(context))
+    assert caught.value.code == "OPS_VALIDATION_FAILED"
+    assert not context["conversation_starter"]
+
+
+def test_regular_monitoring_plan_is_not_redirected():
+    context = _monitoring_context(question="查看 ERP 监控现状")
+    model = _MonitoringFallbackModel(kinds=("overview",))
+    plan, receipt = asyncio.run(_planner(model)._plan(context))
+    assert plan.requested_capabilities == (AIOpsCapability.MONITORING_QUERY,)
+    assert not context["conversation_starter"]
+    assert receipt.model_dump(mode="json") == {"purpose": "aiops_turn_router"}

@@ -137,6 +137,21 @@ class ConversationStarterCatalog:
             required=required,
         )
 
+    def monitoring_evidence_routes(self) -> tuple[dict[str, Any], ...]:
+        """声明普通监控无法提供、需交给专用入口的结构化证据。"""
+        return tuple(
+            {
+                "capability_id": item["starter_id"],
+                "title": item["title"],
+                "evidence_kinds": list(item["monitoring_fallback_evidence_kinds"]),
+                "supported_db_types": list(item["supported_db_types"]),
+                "required_capabilities": list(self._required_capabilities(item)),
+                "parameter_schema": list(self._input_schema(item)),
+            }
+            for item in self._items.values()
+            if item.get("monitoring_fallback_evidence_kinds")
+        )
+
     def resolver_candidates(
         self, *, supported_db_types: set[str]
     ) -> tuple[dict[str, Any], ...]:

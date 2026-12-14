@@ -4,12 +4,39 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from aiops_agent.application.top_sql_metrics import OPTION_FIELDS, TopSqlOptions
+from platform_core.contracts.aiops import TimeRangeV1
 
 
 TOP_SQL_WINDOW_TOOL = "workload.sql.top_window"
 TOP_SQL_REFERENCE_KIND = "TOP_SQL_CUMULATIVE_REFERENCE"
 TOP_SQL_REFERENCE_CONDITION = "TOP_SQL_WINDOW_UNAVAILABLE"
 _PRESET_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "24h": 86400}
+
+
+def top_sql_turn_parameters(
+    parameters: dict[str, Any], time_range: TimeRangeV1 | None, *, now: datetime
+) -> dict[str, Any]:
+    """将通用计划的时间范围无损地转换成专用入口的参数。"""
+    supplied = dict(parameters)
+    if "begin_time" in supplied or "end_time" in supplied:
+        if supplied.setdefault("window", "custom") != "custom":
+            raise ValueError("Top SQL 预设窗口不能同时携带自定义起止时间")
+    if time_range is None:
+        return supplied
+    if time_range.relative_window_seconds is not None:
+        start, end = now - timedelta(seconds=time_range.relative_window_seconds), now
+    elif time_range.start_at is not None and time_range.end_at is not None:
+        start, end = time_range.start_at, time_range.end_at
+    else:
+        return supplied
+    if "window" in supplied:
+        selected = freeze_top_sql_window(
+            {key: supplied[key] for key in ("window", "begin_time", "end_time") if key in supplied},
+            now=now,
+        )
+        if (_parse_time(selected["period_start"]), _parse_time(selected["period_end"])) != (start, end):
+            raise ValueError("Top SQL 计划的时间范围与窗口参数不一致")
+    return {**supplied, "window": "custom", "begin_time": start.isoformat(), "end_time": end.isoformat()}
 
 
 def freeze_top_sql_window(parameters: dict[str, Any], *, now: datetime) -> dict[str, Any]:
