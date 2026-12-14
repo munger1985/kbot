@@ -249,6 +249,80 @@ def test_authorized_download_matches_link_completeness(starter, invalid):
         assert body.decode() == "<html>完整</html>"
         assert media_type == "text/html" and filename.endswith(".html")
 
+@pytest.mark.parametrize("starter_id, fields", [
+    ("oracle.report.awr", ("begin_time", "end_time")),
+    ("oracle.report.ash", ("begin_time", "end_time")),
+    ("oracle.report.awr-diff", ("second_begin_time", "second_end_time")),
+])
+def test_native_report_catalog_blocks_future_time_in_both_entry_points(starter_id, fields):
+    from aiops_agent.application.conversation_starters import ConversationStarterCatalog
+    from aiops_agent.application.errors import AIOpsApplicationError
+
+    catalog = ConversationStarterCatalog()
+    now = datetime.fromisoformat("2026-12-14T06:20:00Z")
+    begin_field, end_field = fields
+    parameters = {begin_field: "2026-12-14T14:00:00+08:00", end_field: "2026-12-14T07:00:00Z"}
+    if starter_id.endswith("awr-diff"):
+        parameters.update(first_begin_time="2026-12-14T13:00:00+08:00", first_end_time="2026-12-14T14:00:00+08:00")
+    selection = SimpleNamespace(starter_id=starter_id, catalog_version=catalog.version, parameters=parameters)
+    with patch("aiops_agent.application.conversation_starters.catalog.datetime", wraps=datetime) as clock:
+        clock.now.return_value = now
+        with pytest.raises(AIOpsApplicationError, match="不能晚于当前时间"):
+            catalog.freeze(selection=selection, capabilities={"ACTIVE_DIAGNOSIS"})
+    with pytest.raises(AIOpsApplicationError, match="不能晚于当前时间"):
+        catalog.freeze_natural_language(capability_id=starter_id, parameters=parameters, reference_time=now)
+
+    # 相同的区间在到达结束时间后有效，不会错误拒绝带 Z 的时刻。
+    frozen = catalog.freeze_natural_language(capability_id=starter_id, parameters=parameters,
+        reference_time=datetime.fromisoformat("2026-12-14T15:00:00+08:00"))
+    assert frozen["parameters"][end_field] == "2026-12-14T07:00:00Z"
+    parameters[end_field] = parameters[begin_field]
+    with pytest.raises(AIOpsApplicationError, match="结束时间必须晚于开始时间|正向时间区间"):
+        catalog.freeze_natural_language(capability_id=starter_id, parameters=parameters, reference_time=now)
+
+
+@pytest.mark.parametrize("snapshot_rows, missing", [
+    ([], True),
+    ([(1557, 1, "2026-12-14T06:00:06Z")], True),
+    ([(1557, 1, "2026-12-14T06:00:06Z"), (1558, 1, "2026-12-14T07:00:05Z")], False),
+])
+def test_awr_answer_explains_unavailable_snapshot_range(snapshot_rows, missing):
+    tool = "db.oracle.awr.snapshots"
+    ctx = context("oracle.report.awr", DbaSufficiencyAssessment(status="NEEDS_EVIDENCE"), actions=({
+        "action_id": "a3", "tool_id": "db.oracle.awr.report", "question": "生成 AWR 报告",
+        "expected_evidence_kind": "AWR_REPORT", "measurement_semantics": "SNAPSHOT_DELTA", "deferred": True,
+        "input": {"begin_snapshot_id": "2026-12-14T14:00:00+08:00", "end_snapshot_id": "2026-12-14T15:00:00+08:00"},
+    },))
+    ctx.plan_snapshot["answer_context"]["investigation_plan"]["revision_no"] = 1
+    columns = tuple({"name": name, "logical_type": kind, "sensitivity": "PUBLIC"} for name, kind in (
+        ("snapshot_id", "INTEGER"), ("instance_number", "INTEGER"), ("end_time", "DATETIME"),
+    ))
+    observation = {"executor_request_id": str(uuid7()), "target_id": str(ctx.target_id), "tool_id": tool,
+        "tool_version": "1.0.0", "variant": "oracle_19_plus_awr_snapshot_catalog", "db_type": "ORACLE", "db_version": "19",
+        "template_sha256": "a" * 64, "capability_snapshot_hash": "b" * 64, "captured_at": "2026-12-14T07:10:00Z",
+        "duration_ms": 10, "columns": columns, "rows": snapshot_rows, "row_count": len(snapshot_rows),
+        "truncated": False, "result_sha256": "c" * 64, "parameters_sha256": "d" * 64}
+    payload = {"schema_version": "DBA_TOOL_RESULT.v1", "source_type": "TOOL", "source_id": tool,
+        "source_version": "1.0.0", "definition_hash": "a" * 64, "output_schema": "snapshots",
+        "measurement_semantics": "SNAPSHOT_DELTA", "presentation_kind": "TABLE", "status": "SUCCEEDED",
+        "tool_outcomes": ({"step_id": "a2", "tool_id": tool, "tool_version": "1.0.0",
+            "status": "SUCCEEDED", "observation": observation},)}
+    assessed = asyncio.run(DbaEvidenceAssessmentHandler().execute(replace(ctx, input_artifacts=({
+        "artifact_id": str(uuid7()), "schema_version": "DBA_TOOL_RESULT.v1", "payload": payload,
+    },))))
+    assert ("AWR_SNAPSHOT_RANGE_UNAVAILABLE" in {gap.code for gap in assessed.gaps}) == missing
+    if missing:
+        answer = asyncio.run(DbaAnswerComposeHandler(model_client=None, prompts=None).execute(replace(
+            ctx, input_artifacts=({"artifact_id": str(uuid7()), "schema_version": "DBA_SUFFICIENCY.v1",
+                "payload": assessed.model_dump(mode="json")},))))
+        assert answer.status == "PARTIAL"
+        message = answer.blocks[0].payload["markdown"]
+        assert "未找到与请求起止时间匹配的 AWR 快照" in message
+        assert "尚未取得用户要求的交付证据" not in message
+        if snapshot_rows:
+            assert "2026-12-14T14:00:06+08:00" in message
+
+
 def test_diff_never_completes_when_plan_only_contains_baseline_reports():
     value = fact("db.oracle.awr.report")
     assessment = DbaSufficiencyAssessment(status="ANSWERABLE", evidence=(value,))

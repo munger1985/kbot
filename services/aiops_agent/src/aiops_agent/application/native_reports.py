@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from datetime import datetime
 
-from aiops_agent.contracts.turn_answer import TurnEvidenceFact
+from aiops_agent.contracts.turn_answer import TurnEvidenceFact, TurnEvidenceGap
 
 REPORT_STARTERS = {
     "oracle.report.awr": ("AWR_REPORT", "db.oracle.awr.report", "AWR 报告"),
@@ -43,6 +43,38 @@ def native_report_spec(task_frame: Mapping[str, Any]) -> tuple[str, str, str] | 
     if not isinstance(subject, Mapping):
         return None
     return REPORT_STARTERS.get(subject.get("conversation_starter"))
+
+
+def awr_snapshot_binding_gap(task_frame: dict, plan: dict, tool_results: tuple[dict, ...]) -> TurnEvidenceGap | None:
+    """只在实际快照发现未能绑定所需报告参数时解释原因，不替换请求区间。"""
+    from aiops_agent.application.investigation.discovery_binding import (
+        catalog_tool_cards, decide_discovery_continuation, discovery_observation, format_product_datetime,
+    )
+    spec = native_report_spec(task_frame)
+    if spec is None or spec[0] not in {"AWR_REPORT", "AWR_DIFF"}:
+        return None
+    tool_ids = {"db.oracle.awr.report", "db.oracle.awr.diff_report"}
+    if not any(action.get("deferred") and action.get("tool_id") in tool_ids for action in plan.get("actions", ())):
+        return None
+    source_id = "db.oracle.awr.snapshots"
+    observation = discovery_observation(tool_results, source_id)
+    if not observation["found"] or observation["failed"]:
+        return None
+    decision = decide_discovery_continuation(
+        plan=plan, tool_results=tool_results,
+        available_tools=tuple(card for card in catalog_tool_cards() if card["tool_id"] in tool_ids),
+    )
+    if decision.action != "ASK_USER" or decision.binding is None:
+        return None
+    if decision.binding.status == "AMBIGUOUS":
+        return TurnEvidenceGap(source_id=source_id, code="AWR_SNAPSHOT_AMBIGUOUS",
+            detail="请求时间对应多份 AWR 快照，无法唯一确定起止快照。请选择其他时间区间后重试")
+    latest = max((row["_time"] for row in observation["rows"] if row.get("_time") is not None), default=None)
+    detail = "未找到与请求起止时间匹配的 AWR 快照"
+    if latest is not None:
+        detail += f"（本次查询的最新快照时间：{format_product_datetime(latest)}）"
+    detail += "。请等待对应快照写入后重试，或选择已有快照覆盖的区间"
+    return TurnEvidenceGap(source_id=source_id, code="AWR_SNAPSHOT_RANGE_UNAVAILABLE", detail=detail)
 
 
 def native_report_html(
