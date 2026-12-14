@@ -123,11 +123,12 @@ class RuntimeBusinessTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_text_input_preserves_structured_result_modality_and_count(self):
         examples = (
-            ("找一张蓝天白云下的厂区航拍", ["PHOTO", "FIGURE"], 1),
-            ("解释一下图 1 表达的流程", ["TEXT", "TABLE"], 10),
-            ("找两张厂区图并附上出处说明", ["FIGURE", "TEXT"], 2),
+            ("找一张蓝天白云下的厂区航拍", ["PHOTO"], ("PHOTO", "FIGURE"), 1),
+            ("找一张厂区图", ["PHOTO", "FIGURE"], ("PHOTO", "FIGURE"), 1),
+            ("解释一下图 1 表达的流程", ["TEXT", "TABLE"], ("TEXT", "TABLE"), 10),
+            ("找两张厂区图并附上出处说明", ["FIGURE", "TEXT"], ("FIGURE", "TEXT"), 2),
         )
-        for question, outputs, count in examples:
+        for question, outputs, expected_types, count in examples:
             with self.subTest(question=question):
                 plan = self.query_plan(output_types=outputs, requested_count=count, text=None)
                 client = SimpleNamespace(json=AsyncMock(return_value={"choices": [{"message": {
@@ -140,11 +141,22 @@ class RuntimeBusinessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("用户明确要查找或展示库内图片", messages[0]["content"])
                 if count == 1:
                     self.assertEqual(json.loads(messages[1]["content"])["original_question"], question)
-                self.assertEqual(query.output_types, tuple(outputs))
+                self.assertEqual(query.output_types, expected_types)
                 self.assertEqual(query.requested_count, count)
                 self.assertEqual(query.text, rewritten)
                 self.assertFalse(query.image_handles)
                 self.assertIsNone(query.combination)
+
+    async def test_exact_photo_listing_does_not_expand_to_figures(self):
+        plan = self.query_plan(mode="EXHAUSTIVE", text=None, output_types=["PHOTO"],
+            order_by=[{"field": "title", "descending": False}])
+        client = SimpleNamespace(json=AsyncMock(return_value={"choices": [{"message": {
+            "content": plan.model_dump_json()}}]}))
+        query = await plan_knowledge_query(text="列出所有照片", image_handles=(),
+            model={"model_id": str(ID), "max_tokens": 1234}, prompt="合成查询编译",
+            client=client, auth_context=None, independent_modalities=True)
+        self.assertEqual(query.output_types, ("PHOTO",))
+        self.assertIsNone(query.text)
 
     async def test_runtime_planning_and_composition_use_model_service_credentials(self):
         question = "解释一下审计工作管理"

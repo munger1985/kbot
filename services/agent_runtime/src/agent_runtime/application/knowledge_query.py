@@ -84,6 +84,9 @@ async def plan_knowledge_query(*, text, image_handles, model, prompt, client, au
     plan = schema.model_validate_json(raw)
     if text_input:
         output_types = list(dict.fromkeys(plan.output_types)) or ["TEXT", "TABLE"]
+        if plan.mode == "RELEVANCE" and "PHOTO" in output_types and "FIGURE" not in output_types:
+            # PDF 内嵌照片也以 FIGURE 入索引。只扩展语义召回候选，不改精确类型筛选。
+            output_types.append("FIGURE")
         plan = plan.model_copy(update={"output_types": output_types, "combination": None,
             "text": ((plan.text or "").strip() or text) if plan.mode == "RELEVANCE" else None})
     query = plan.compile(image_handles, independent_modalities=independent_modalities)

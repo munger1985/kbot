@@ -12,7 +12,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -38,6 +38,7 @@ from knowledge_algorithms.retrieval.maxsim import TokenMatrix
 from knowledge_algorithms.retrieval.selection import PayloadCost
 from agent_runtime.application.knowledge_delivery import KnowledgeEvidenceComposer, ModelEvidenceReply, EvidenceDeliveryError, QuestionImage
 from agent_runtime.adapters.knowledge_model import KnowledgeEvidenceModelGateway
+from agent_runtime.application.knowledge_query import plan_knowledge_query
 from agent_runtime.specialists.response_composer.app_knowledge_skill import AppKnowledgeComposerSkill
 from agent_runtime.specialists.response_composer.skill import ResponseComposerSkill
 from knowledge_core.adapters.document_parsing import WorkerArtifactWriter, NativeImageAdapter
@@ -176,25 +177,33 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.raw = b"synthetic-image" if image else "合成证据".encode()
         self.other_raw = b"another source"
         p = backend.add("p", ContentKind.FIGURE if image else ContentKind.PARAGRAPH)
-        q = backend.add("q")
+        q = backend.add("q", ContentKind.FIGURE if image and image_results else ContentKind.PARAGRAPH)
         for key, raw in ((p, self.raw), (q, self.other_raw)):
             backend.items[key] = replace(backend.items[key], byte_count=len(raw),
-                content_hash=sha256(raw).hexdigest(), estimated_cost=PayloadCost(1, int(key == p and image), len(raw)))
+                content_hash=sha256(raw).hexdigest(),
+                estimated_cost=PayloadCost(1, int(backend.items[key].mime_type.startswith("image/")), len(raw)))
         backend.rows = {"lexical": ((p, 2), (q, 1))}
         profile = retrieval_profile(payload_budget=PayloadCost(10000, 10, 10000))
         model = None
+        query = QueryInput(QueryMode.RELEVANCE, 2, ("MIXED",), text="x")
         if image_results:
             visual = ChannelSpec("visual", "visual", "DENSE", "TEXT_TO_IMAGE", 1.0, 10, 1.0, True,
                                  spec("DENSE", "IMAGE", "TEXT_TO_IMAGE"))
             profile = replace(profile, channels=(visual,))
-            backend.rows = {"visual": ((p, 2),) if image else ()}
+            backend.rows = {"visual": ((p, 2), (q, 1)) if image else ()}
             model = FakeModel()
-        self.evidence = await RetrievalEngine(backend, model).retrieve(
-            QueryInput(QueryMode.RELEVANCE, 1 if image_results else 2,
-                       ("FIGURE",) if image_results else ("MIXED",), text="x"), backend.scope,
-            profile)
+            plan = {"mode": "RELEVANCE", "requested_count": 1, "output_types": ["PHOTO"],
+                    "text": "蓝天白云下的厂区航拍照片", "combination": None, "predicates": [], "order_by": []}
+            client = SimpleNamespace(json=AsyncMock(return_value={"choices": [{"message": {
+                "content": json.dumps(plan, ensure_ascii=False)}}]}))
+            query = await plan_knowledge_query(text="找一张蓝天白云下的厂区航拍", image_handles=(),
+                model={"model_id": str(uuid4()), "max_tokens": 1234}, prompt="合成查询编译",
+                client=client, auth_context=None, independent_modalities=True)
+        self.output_types = query.output_types
+        self.evidence = await RetrievalEngine(backend, model).retrieve(query, backend.scope, profile)
         if image_results:
             self.assertEqual([call.kind for call in model.calls], ["TEXT"])
+            self.assertEqual(model.calls[0].text, "蓝天白云下的厂区航拍照片")
         self.p, self.q = p, q
         outer = self
         class Port:
@@ -262,7 +271,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             system_prompt="合成提示", supports_images=vision, clock=lambda: 1000)
         artifact = AppRetrievalArtifact(str(uuid4()), RetrievalEvidenceArtifact(
             str(run_id), str(turn_id), self.evidence, CitationLabelMap(str(run_id), ())),
-            output_types=("FIGURE",) if image_results else ("TEXT",))
+            output_types=self.output_types if image_results else ("TEXT",))
         models = {"composer_llm": {"config_fingerprint": "m"}}
         if vision:
             models["query_vlm"] = {"config_fingerprint": "m"}
