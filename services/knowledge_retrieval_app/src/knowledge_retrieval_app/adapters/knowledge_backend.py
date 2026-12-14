@@ -107,7 +107,10 @@ class PublishedKnowledgeBackend:
                     matches = tuple(match for match in scanned.matches if match.key in eligible)
                     keys = lexical_family_order(tuple(hit.key for hit in hits), matches,
                         pattern_count=len(scan_request.patterns), combination=scan_request.combination)
-                    hits = tuple(NativeHit(key, float(len(keys) - position)) for position, key in enumerate(keys))
+                    literal_counts = {hit.key: hit.literal_matches for hit in hits}
+                    hits = tuple(NativeHit(key, float(len(keys) - position), literal_counts.get(key, 0))
+                                 for position, key in enumerate(keys))
+                    hits = tuple(sorted(hits, key=lambda hit: -hit.literal_matches))
                     scan_complete = scanned.exhaustive
                     scan_reason = None if scanned.status == "COMPLETE" else "TEXT_SCAN_" + scanned.status
                 except Exception:

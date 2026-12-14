@@ -1,6 +1,6 @@
 """相关性搜索与完整资格范围排序不能相互冒充。"""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 import math
 
@@ -12,6 +12,10 @@ class QueryMode(str, Enum):
     RELEVANCE = "RELEVANCE"
     FILTERED_ORDER = "FILTERED_ORDER"
     EXHAUSTIVE = "EXHAUSTIVE"
+
+
+MAX_IMAGE_TEXT_PHRASES = 12
+MAX_IMAGE_TEXT_PHRASE_LENGTH = 128
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +51,7 @@ class QueryInput:
     combination: str | None = None
     predicates: tuple[Predicate, ...] = ()
     order_by: tuple[OrderBy, ...] = ()
+    image_text_phrases: tuple[str, ...] | None = field(default=None, metadata={"omit_none": True})
 
     def __post_init__(self) -> None:
         require(isinstance(self.mode, QueryMode), "查询模式无效")
@@ -69,10 +74,18 @@ class QueryInput:
             require(self.combination in {"ANY", "ALL", "COMPOSED"}, "多图查询需声明组合语义")
         else:
             require(self.combination is None, "单输入不能声明多图组合")
+        if self.image_text_phrases is not None:
+            require(self.mode == QueryMode.RELEVANCE and self.text and self.image_handles
+                    and 0 < len(self.image_text_phrases) <= MAX_IMAGE_TEXT_PHRASES
+                    and all(0 < len(part.strip()) <= MAX_IMAGE_TEXT_PHRASE_LENGTH
+                            for part in self.image_text_phrases), "图片文字片段超出检索合同")
 
     @property
     def query_hash(self) -> str:
-        return fingerprint(asdict(self))
+        value = asdict(self)
+        if self.image_text_phrases is None:
+            value.pop("image_text_phrases")
+        return fingerprint(value)
 
 
 @dataclass(frozen=True, slots=True)

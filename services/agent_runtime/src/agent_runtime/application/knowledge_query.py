@@ -30,6 +30,8 @@ class KnowledgeQueryPlan(BaseModel):
         if independent_modalities and handles:
             if self.mode != "RELEVANCE":
                 handles, combination = (), None
+            elif len(handles) == 1:
+                combination = None
             elif len(handles) > 1 and combination in {None, "COMPOSED"}:
                 # 联合看图由回答模型执行；检索只提供各图独立召回的候选。
                 combination = "ANY"
@@ -71,6 +73,9 @@ async def plan_knowledge_query(*, text, image_handles, model, prompt, client, au
         prompt += ("\n仅当用户明确只要求读取、识别或逐字转写图片文字时，transcription_requested=true；"
                    "如还要求判断方法、解释流程、解读图表或进行推理，一律填 false。")
     question_data = {"question": text, "image_count": len(image_handles), "schema": schema.model_json_schema()}
+    if independent_modalities and image_handles:
+        question_data["image_source"] = "CURRENT_TURN_ATTACHMENTS"
+        prompt += "\n有 image_source 时，图片指本轮实际附件，不从其他回答或来源推断图片主题。"
     if text_input and original_question and original_question != text:
         question_data["original_question"] = original_question
         prompt += "\n有 original_question 时，结果类型、数量及顺序优先遵循原问题，question 用于补足上下文。"

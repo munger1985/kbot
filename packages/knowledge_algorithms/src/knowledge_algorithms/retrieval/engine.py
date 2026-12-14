@@ -109,6 +109,14 @@ class RetrievalEngine:
                 exact = {hit.key for channel in channels if channel.channel_key in exact_channels for hit in channel.hits}
                 ranked_keys = tuple(sorted(ranked_keys, key=lambda key: key not in exact))
             trace.append(StageRecord("fusion", initial, ranked_keys, ()))
+            if query.image_text_phrases:
+                # 截图原文的正文直命中优先；视觉/语义命中仍作为补充。
+                literal_counts = {hit.key: hit.literal_matches for channel in channels for hit in channel.hits
+                                  if hit.literal_matches}
+                if literal_counts:
+                    ordered = tuple(sorted(ranked_keys, key=lambda key: -literal_counts.get(key, 0)))
+                    trace.append(StageRecord("image_text_priority", ranked_keys, ordered, ()))
+                    ranked_keys = ordered
             if query.text and not query.image_handles and set(query.output_types) <= _IMAGE_OUTPUT_TYPES:
                 # 找图时按实际图像内容优先排序。页眉等图片的文字上下文不能覆盖视觉通道的顺序。
                 # 多个视觉空间只融合通道内名次；未获视觉命中的对象保留原融合顺序作为补充。
