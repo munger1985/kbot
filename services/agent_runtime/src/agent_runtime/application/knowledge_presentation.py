@@ -7,12 +7,22 @@ from knowledge_algorithms.contracts.wire import decode, encode
 def public_composition(value):
     composition = decode(KnowledgeCompositionArtifact, value)
     evidence = composition.evidence
+    image_result_fields = {}
+    if composition.image_results_only:
+        # 只有实际以图片形式送达、且被答案引用的主结果才标记为模型确认。
+        cited = {entry.evidence_key for entry in composition.answer.references} if composition.answer else set()
+        sent = {entry.evidence_key for entry in composition.delivery.prepared if entry.input_kind == "IMAGE"
+                and composition.delivery.status == "SENT"}
+        confirmed = sent & cited
+        image_result_fields = {"image_results_only": True, "verified_image_keys": [
+            hit.evidence_key.stable_key for hit in evidence.primary_hits if hit.evidence_key in confirmed]}
     image_count = composition.delivery.question_image_count
     return {
         "retrieval_ref": composition.retrieval_ref, "status": evidence.status,
         "reason": evidence.reason, "mode": evidence.mode.value, "continuation": evidence.continuation,
         "primary_hits": [{"key": hit.evidence_key.stable_key, "rank": hit.rank}
                          for hit in evidence.primary_hits],
+        **image_result_fields,
         "items": [{"key": item.key.stable_key, "kind": item.kind.value, "mime_type": item.mime_type,
                    "byte_count": item.byte_count, "locators": encode(item.locators), "text": None}
                   for item in evidence.evidence],

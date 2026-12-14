@@ -264,6 +264,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             if vision:
                 parts = payload["messages"][-1]["content"]
                 self.assertEqual(sum(part["type"] == "image_url" for part in parts), 1)
+                self.assertIn("只引用画面中能确认符合描述的图片", payload["messages"][0]["content"][0]["text"])
             yield SimpleNamespace(content_type="text/event-stream", content=lines)
 
         self.composer.gateway = KnowledgeEvidenceModelGateway(client=SimpleNamespace(response=response),
@@ -306,9 +307,11 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                          [{"key": self.p.stable_key, "rank": 1}])
         self.assertEqual(answer["references"][0]["evidence_key"], self.p.stable_key)
         self.assertEqual(answer["knowledge_composition"]["delivered_count"], 1)
+        self.assertTrue(answer["knowledge_composition"]["image_results_only"])
+        self.assertEqual(answer["knowledge_composition"]["verified_image_keys"], [self.p.stable_key])
 
     async def test_text_to_image_with_no_vision_or_no_hit_does_not_send_text_instead(self):
-        for image, vision, expected in ((True, False, "查看检索结果"), (False, True, "未找到可预览的图片")):
+        for image, vision, expected in ((True, False, "图片候选"), (False, True, "未找到可预览的图片")):
             with self.subTest(image=image, vision=vision):
                 stream = await self._stream_skill(self._answer_lines("模型不应该被调用"),
                                                   image=image, image_results=True, vision=vision)
@@ -316,6 +319,8 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(expected, answer["answer"])
                 self.assertEqual(answer["status"], "INSUFFICIENT_EVIDENCE")
                 self.assertEqual(len(answer["knowledge_composition"]["primary_hits"]), int(image))
+                self.assertTrue(answer["knowledge_composition"]["image_results_only"])
+                self.assertEqual(answer["knowledge_composition"]["verified_image_keys"], [])
                 self.assertEqual(answer["references"], [])
                 self.assertEqual(self.requested_models, [])
 
@@ -331,6 +336,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(answer["references"], [])
                 self.assertTrue(answer["knowledge_composition"]["primary_hits"])
                 self.assertEqual(answer["knowledge_composition"]["model_delivery"], "SENT")
+                if image:
+                    self.assertEqual(answer["knowledge_composition"]["verified_image_keys"], [])
+                else:
+                    self.assertNotIn("image_results_only", answer["knowledge_composition"])
 
     async def test_model_stream_previews_before_completion_and_finalizes_verified_citations(self):
         release = asyncio.Event()

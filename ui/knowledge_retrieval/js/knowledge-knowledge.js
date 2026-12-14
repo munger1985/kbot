@@ -200,6 +200,7 @@
 
   function renderEmptyChat() {
     state.active = null;
+    clearInlineImages();
     $("knowledge-chat-stream").innerHTML = selectedAgent() ? `<div class="knowledge-chat-welcome"><span class="knowledge-welcome-mark">${icon("knowledge")}</span><p class="eyebrow">${escapeHtml(selectedAgent().display_name)}</p><h2>从问题开始问文或问数</h2><p>${escapeHtml(selectedAgent().description || "输入业务问题。系统会按 Agent 绑定的知识库和问数模型检索，并保留可追溯的资料引用。")}</p></div>` : '<div class="empty-state knowledge-chat-no-access"><h2>没有可用于问答的 Agent</h2><p>请先在 Agent 管理中启用一个已绑定 ACTIVE 知识库的 Agent。</p></div>';
     renderConversationList();
     renderAgentContext();
@@ -278,9 +279,11 @@
     const host = Array.from(document.querySelectorAll("[data-references-for]"))
       .find((node) => node.dataset.referencesFor === String(runId));
     if (!host) return;
+    clearInlineImages(host);
     host.innerHTML = composition
       ? `${composition.question_image_count > 0 ? `<span class="knowledge-badge">${questionImageStatus(composition)}</span>` : ""}<button type="button" class="secondary-button" data-open-retrieval aria-haspopup="dialog">查看检索结果 <span aria-hidden="true">›</span></button>`
       : "";
+    if (composition?.image_results_only) renderInlineImages(host, runId, composition);
   }
 
   function questionImageStatus(value) {
@@ -290,6 +293,83 @@
 
   let retrievalSession;
   const imageTypes = ["image/png", "image/jpeg", "image/webp"];
+  const inlineImageSessions = new Map();
+
+  function clearInlineImages(host) {
+    for (const [node, session] of inlineImageSessions) {
+      if (host && node !== host) continue;
+      session.abort.abort();
+      session.observer?.disconnect();
+      session.urls.forEach(url => URL.revokeObjectURL(url));
+      inlineImageSessions.delete(node);
+    }
+  }
+
+  function renderInlineImages(host, runId, value) {
+    const items = new Map((value.items || []).map(item => [item.key, item]));
+    const verified = new Set(value.verified_image_keys || []);
+    const hits = (value.primary_hits || []).filter(hit => imageTypes.includes(items.get(hit.key)?.mime_type));
+    if (!hits.length) return;
+    const list = document.createElement("div");
+    list.className = "knowledge-inline-images";
+    list.setAttribute("aria-label", "本轮图片结果");
+    host.prepend(list);
+    const session = { abort: new AbortController(), urls: [], loaders: new Map() };
+    inlineImageSessions.set(host, session);
+    if ("IntersectionObserver" in window) {
+      session.observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          session.observer.unobserve(entry.target);
+          session.loaders.get(entry.target)?.();
+        }
+      }, { rootMargin: "120px" });
+    }
+    for (const hit of hits) {
+      const figure = document.createElement("figure");
+      const frame = document.createElement("div");
+      const caption = document.createElement("figcaption");
+      caption.textContent = verified.has(hit.key)
+        ? `图片 ${hit.rank} · 视觉模型确认匹配` : `图片 ${hit.rank} · 检索候选，未确认匹配`;
+      figure.append(frame, caption);
+      list.append(figure);
+      const load = async () => {
+        session.loaders.delete(figure);
+        if (session.abort.signal.aborted) return;
+        const status = document.createElement("span");
+        status.setAttribute("role", "status");
+        status.textContent = "正在读取图片…";
+        frame.replaceChildren(status);
+        try {
+          const blob = await KBotKnowledgeApi.requestBlob(
+            `/runs/${encodeURIComponent(runId)}/knowledge/content/${encodeURIComponent(hit.key)}`,
+            { signal: session.abort.signal });
+          if (session.abort.signal.aborted || !figure.isConnected) return;
+          if (!imageTypes.includes(blob.type)) throw new Error("图片格式不可预览");
+          const image = document.createElement("img");
+          const url = URL.createObjectURL(blob);
+          session.urls.push(url);
+          image.src = url;
+          image.alt = `知识库图片 ${hit.rank}`;
+          frame.replaceChildren(image);
+        } catch {
+          if (session.abort.signal.aborted || !figure.isConnected) return;
+          status.textContent = "图片暂不可读取。";
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "secondary-button";
+          retry.textContent = "重试";
+          retry.addEventListener("click", load, { once: true });
+          frame.append(retry);
+        }
+      };
+      if (session.observer) {
+        session.loaders.set(figure, load);
+        session.observer.observe(figure);
+      } else void load();
+    }
+  }
+
   function openRetrieval(runId) {
     const value = state.runResults.get(String(runId))?.payload?.knowledge_composition;
     if (!value) return;
@@ -370,7 +450,10 @@
 
   async function loadTurns() {
     if (!state.active) return renderEmptyChat();
-    const payload = await KBotKnowledgeApi.request(`/conversations/${state.active.conversation_id}/turns?after=0&limit=200`);
+    const conversationId = state.active.conversation_id;
+    const payload = await KBotKnowledgeApi.request(`/conversations/${conversationId}/turns?after=0&limit=200`);
+    if (state.active?.conversation_id !== conversationId) return;
+    clearInlineImages();
     const turns = Array.isArray(payload?.turns) ? payload.turns : KBotKnowledgeApi.items(payload);
     const stream = $("knowledge-chat-stream");
     if (!turns.length) {
@@ -794,6 +877,7 @@
       if (!retrieval.open) clearRetrieval();
     });
     addEventListener("kbot:knowledge-context-changing", () => {
+      clearInlineImages();
       if (retrieval.open) retrieval.close();
       if ($("knowledge-reference-dialog").open) $("knowledge-reference-dialog").close();
     });

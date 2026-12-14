@@ -25,10 +25,14 @@ class KnowledgeEvidenceModelGateway:
         self.snapshot, self.model_payload, self.prompt = model_snapshot_ref, dict(model_payload), system_prompt
         self.supports_images, self.clock = supports_images, clock
 
-    def prepare(self, *, question, evidence_parts, model_snapshot_ref, question_images=()):
+    def prepare(self, *, question, evidence_parts, model_snapshot_ref, question_images=(), image_results_only=False):
         require(model_snapshot_ref == self.snapshot, "Composer 模型快照发生改变")
         content = [{"type": "text", "text": question}]
         prompt = self.prompt
+        if image_results_only:
+            prompt += ("\n这是找图请求。逐张观察实际收到的原图，按用户描述核验；文件名、图注和排名不能代替画面。"
+                       "只引用画面中能确认符合描述的图片，保持给定结果顺序。"
+                       "不符合或无法判断的图片不要引用；若没有确认匹配的图片，说明未确认，不生成引用标签。")
         if question_images:
             prompt += ("\n本轮另有用户上传的提问图片，它们不是知识库引用。直接观察这些图片并结合用户问题回答；"
                        "来自用户图片的观察用自然语言说明来源，不生成引用标签。"
@@ -63,10 +67,12 @@ class KnowledgeEvidenceModelGateway:
         encoded = base64.b64encode(data).decode("ascii")
         return {"type": "image_url", "image_url": {"url": "data:" + mime_type + ";base64," + encoded}}
 
-    async def generate(self, *, question, evidence_parts, model_snapshot_ref, question_images=(), on_preview=None):
+    async def generate(self, *, question, evidence_parts, model_snapshot_ref, question_images=(), on_preview=None,
+                       image_results_only=False):
         try:
             payload = self.prepare(question=question, evidence_parts=evidence_parts,
-                                   model_snapshot_ref=model_snapshot_ref, question_images=question_images)
+                                   model_snapshot_ref=model_snapshot_ref, question_images=question_images,
+                                   image_results_only=image_results_only)
         except (ValueError, KeyError, TypeError) as exc:
             raise EvidenceDeliveryError("FAILED") from exc
         try:

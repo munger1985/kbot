@@ -246,6 +246,8 @@ class KnowledgeEvidenceComposer:
             model_input = {"question_images": question_images} if question_images else {}
             if on_preview is not None:
                 model_input["on_preview"] = on_preview
+            if image_results_only:
+                model_input["image_results_only"] = True
             reply = await self.gateway.generate(question=question, evidence_parts=parts,
                                                  model_snapshot_ref=model_snapshot_ref, **model_input)
         except EvidenceDeliveryError as exc:
