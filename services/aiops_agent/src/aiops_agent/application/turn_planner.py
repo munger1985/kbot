@@ -1572,6 +1572,7 @@ class TurnPlannerService:
                 capability_id=resolution.capability_id,
                 parameters=parameters,
                 supported_db_types=db_types,
+                reference_time=reference_time,
             )
         except AIOpsApplicationError as exc:
             if exc.code != "OPS_VALIDATION_FAILED":

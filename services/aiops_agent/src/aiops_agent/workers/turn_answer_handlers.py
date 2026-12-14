@@ -56,7 +56,7 @@ from aiops_agent.application.display_dictionary import (
     display_name,
     display_text,
 )
-from aiops_agent.application.native_reports import native_report_spec, complete_report_fact
+from aiops_agent.application.native_reports import awr_snapshot_binding_gap, complete_report_fact, native_report_spec
 from aiops_agent.application.investigation.projection import direct_list_result_kind
 from aiops_agent.application.diagnosis.sql_evidence_answer import build_sql_evidence_answer, rebind_prior_sql_facts
 from aiops_agent.application.diagnosis.sql_diagnosis import build_sql_evidence_bundle, exact_wire, validate_sql_diagnosis
@@ -938,6 +938,11 @@ class DbaEvidenceAssessmentHandler:
             ):
                 reasons.append("部分模板固定取证工具当前不可用")
         # 证据义务来自用户目标；不再按诊断档案强制凑齐统计、计划与对象三件套。
+        snapshot_gap = awr_snapshot_binding_gap(
+            task_frame, dict(answer_context.get("investigation_plan") or {}), context.input_artifacts,
+        )
+        if snapshot_gap is not None:
+            gaps.append(snapshot_gap)
         completion_gaps: list[TurnEvidenceGap] = []
         plan_actions = {
             str(item.get("action_id") or ""): item
@@ -1971,7 +1976,10 @@ class DbaAnswerComposeHandler:
             markdown = f"{title}未生成完整交付文件。"
             if obtained[primary_tool]:
                 markdown = f"{title}已生成，但配套报告尚未全部完成。"
-            if any(gap.code == "PRIVILEGE_MISSING" for gap in failures):
+            snapshot_gaps = tuple(gap for gap in assessment.gaps if gap.source_id == "db.oracle.awr.snapshots")
+            if snapshot_gaps:
+                markdown += "原因：" + "；".join(dict.fromkeys(display_text(gap.detail) for gap in snapshot_gaps)) + "。"
+            elif any(gap.code == "PRIVILEGE_MISSING" for gap in failures):
                 markdown += ("当前目标库诊断账号缺少 SYS.DBMS_WORKLOAD_REPOSITORY 包的 EXECUTE 权限。"
                     "请 DBA 在所连接的目标容器核实并授予该账号所需的报告包执行权限后重试。")
             elif failures:
