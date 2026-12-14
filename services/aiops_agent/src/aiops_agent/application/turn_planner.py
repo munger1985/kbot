@@ -168,6 +168,13 @@ def _mentioned_business_systems(
 def _capability_scope_db_types(context: dict[str, Any]) -> set[str]:
     """只按与正式范围解析一致的显式系统、资源或可信系统提示筛选候选。"""
     systems = list(context.get("systems") or ())
+    if source := context.get("source_scope"):
+        return {
+            str(resource["database"]["db_type"]).upper()
+            for system in systems for resource in system["resources"]
+            if source["target_id"] and str(resource.get("target_id")) == source["target_id"]
+            and (resource.get("database") or {}).get("db_type")
+        }
     text = str(context.get("question") or "").casefold()
     selected_systems = _mentioned_business_systems(systems, text)
     if not selected_systems:
@@ -434,7 +441,7 @@ class TurnPlannerService:
     async def resume(self, payload: dict) -> dict:
         """用冻结候选恢复同一 Turn；自由文字重新进入结构化规划。"""
         response = dict(payload.get("response") or {})
-        if not response.get("candidate_id"):
+        if not response.get("candidate_id") or payload.get("source_run_id") or payload.get("source_situation_id"):
             return await self.begin(payload)
         domain_id = int(payload["domain_id"])
         turn_id = UUID(str(payload["turn_id"]))
@@ -1071,6 +1078,7 @@ class TurnPlannerService:
             )
             if conversation is None or version is None:
                 raise resource_not_found("Conversation Agent Version")
+            source_scope = await self._source_scope(uow, domain_id, conversation)
             allowed_ids = tuple(
                 await uow.agents.version_business_system_ids(
                     agent_version_id=version_id
@@ -1247,6 +1255,8 @@ class TurnPlannerService:
                 "actor_id": turn.created_by,
                 "policy_snapshot_hash": _hash(policy),
                 "systems": systems,
+                "source_scope": source_scope,
+                "first_turn": int(turn.turn_no) == 1,
                 "context_hint": dict(conversation.context_hint_json or {}),
                 "conversation_starter": dict(
                     dict(payload.get("execution_context") or {}).get(
@@ -1275,6 +1285,23 @@ class TurnPlannerService:
                 policy_snapshot_hash=context["policy_snapshot_hash"],
             ), DeterministicTurnPlanReceipt(starter_id="sql.selection", catalog_version="SQL_SELECTION.v1")
         starter = dict(context.get("conversation_starter") or {})
+        if (
+            not starter and context.get("first_turn")
+            and (context.get("source_scope") or {}).get("alert")
+            and (context.get("execution_context") or {}).get("interaction_mode") != "AUTONOMOUS"
+        ):
+            if AIOpsCapability.ACTIVE_DIAGNOSIS.value not in context["capabilities"]:
+                raise validation_failed("当前 Agent 未授权主动诊断")
+            return TurnPlanV1(
+                turn_id=context["turn_id"], revision_no=context["plan_revision"],
+                requested_capabilities=(AIOpsCapability.ACTIVE_DIAGNOSIS,),
+                requires_active_diagnosis=True,
+                steps=(TurnPlanStepV1(
+                    step_id="s1", capability=AIOpsCapability.ACTIVE_DIAGNOSIS,
+                    objective="沿用告警来源数据库核验诊断证据", scope_type=ScopeType.RESOURCE,
+                ),),
+                policy_snapshot_hash=context["policy_snapshot_hash"],
+            ), DeterministicTurnPlanReceipt(starter_id="situation.continue", catalog_version="SITUATION_CONTINUATION.v1")
         resolution_receipt = None
         if not starter:
             starter, resolution_receipt = (
@@ -1571,6 +1598,8 @@ class TurnPlannerService:
                 {"execution_targets": []},
                 None,
             )
+        if source := context.get("source_scope"):
+            return self._resolve_source_scope(context, requested, source)
         systems = list(context["systems"])
         if is_scheduled_inspection(context):
             scope, internal = self._resolved_scope(
@@ -1662,6 +1691,66 @@ class TurnPlannerService:
             tuple(basis),
             active,
         )
+        return scope, internal, None
+
+    @staticmethod
+    async def _source_scope(uow, domain_id, conversation) -> dict[str, Any] | None:
+        """从已持久化的来源查回 Target，不信任网页、模型或澄清候选提供的目标。"""
+        source_type = getattr(conversation, "source_type", None)
+        if source_type == "RUN":
+            source = await uow.runs.get_run_scoped(
+                ops_run_id=conversation.source_run_id, domain_id=domain_id,
+            )
+            target_id = source.target_id if source is not None else None
+            situation_id = getattr(source, "situation_id", None)
+            if situation_id is not None:
+                situation = await uow.situations.get_situation_scoped(
+                    situation_id=situation_id, domain_id=domain_id,
+                )
+                if situation is None or situation.target_id != target_id:
+                    target_id = None
+            saved = dict((source.plan_snapshot_json or {}).get("scope_resolution") or {}) if source else {}
+            preferred = [
+                str(item["business_system_id"]) for item in saved.get("business_systems", ())
+                if isinstance(item, dict) and item.get("business_system_id")
+            ]
+            return {"target_id": str(target_id) if target_id else None, "preferred_system_ids": preferred,
+                    "alert": situation_id is not None}
+        if source_type == "SITUATION":
+            source = await uow.situations.get_situation_scoped(
+                situation_id=conversation.source_situation_id, domain_id=domain_id,
+            )
+            return {"target_id": str(source.target_id) if source else None, "preferred_system_ids": [],
+                    "alert": True}
+        return None
+
+    def _resolve_source_scope(self, context, requested, source):
+        authorization_hash = context["policy_snapshot_hash"]
+        target_id = source["target_id"]
+        selection = context.get("sql_selection") or {}
+        selected = [
+            {**system, "resources": [item for item in system["resources"]
+                if str(item.get("target_id")) == target_id], "relations": []}
+            for system in context["systems"]
+            if target_id and any(str(item.get("target_id")) == target_id for item in system["resources"])
+        ]
+        if not selected or (selection and selection.get("target_id") != target_id):
+            return (ScopeResolutionV1(
+                status=ScopeResolutionStatus.DENIED, scope_type=ScopeType.RESOURCE,
+                resolution_basis=("SOURCE_TARGET_OUT_OF_SCOPE",),
+                authorization_snapshot_hash=authorization_hash,
+            ), {"execution_targets": []}, None)
+        preferences = source["preferred_system_ids"]
+        system = min(selected, key=lambda item: (
+            preferences.index(item["business_system_id"]) if item["business_system_id"] in preferences else len(preferences),
+            item["business_system_id"],
+        ))
+        scope, internal = self._resolved_scope(
+            [system], "", authorization_hash, ("VERIFIED_SOURCE_TARGET",),
+            AIOpsCapability.ACTIVE_DIAGNOSIS in requested,
+        )
+        if scope.status == ScopeResolutionStatus.RESOLVED:
+            scope = scope.model_copy(update={"scope_type": ScopeType.RESOURCE})
         return scope, internal, None
 
     def _clarification_scope(

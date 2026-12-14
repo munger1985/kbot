@@ -84,8 +84,8 @@
     form.querySelector('[data-situation-results]').disabled=state.submitting;
   }
   function renderContinuation() {
-    const agents=state.agents.filter(agent=>agent.status==="ACTIVE");
-    body.innerHTML=`<form class="quick-create-form aiops-continuation-form"><section class="aiops-continuation-context"><span>继承</span><div><strong>${ready()?"完整自动诊断结果与告警证据":"告警情境与监控证据"}</strong><p>${ready()?"当前告警、监控来源、代表信号和本次 Agent 结论会一起交给新会话。":"自动诊断未形成最终结果，新会话将从当前告警、监控来源和代表信号继续。"}</p></div></section><label>诊断 Agent<select name="agent_id" required><option value="" disabled>${state.loadingAgents?"正在读取可用 Agent…":agents.length?"请选择 Agent":"暂无已启用 Agent"}</option>${agents.map(agent=>`<option value="${esc(agent.agent_id)}">${esc(agent.display_name)} · ${rows(agent.allowed_business_system_ids).length} 个业务系统</option>`).join("")}</select><small>Agent 会根据告警或诊断来源和其业务系统授权范围解析诊断资源。</small></label><label>${ready()?"对现有结果的疑问":"补充诊断问题"}<textarea name="message" rows="8" maxlength="32000" required></textarea><small>${ready()?"请指出存疑的结论、证据或状态差异，问题会与完整自动诊断一起进入会话。":"请补充希望 Agent 重点核验的问题，现有告警情境和监控证据会一起进入会话。"}</small></label><footer class="aiops-continuation-actions"><span>告警事实会继续保留在左侧供核对。</span><div><button class="secondary-button" type="button" data-situation-results>返回结果</button><button class="primary-button" type="submit">进入诊断对话</button></div></footer></form>`;
+    const agents=state.agents;
+    body.innerHTML=`<form class="quick-create-form aiops-continuation-form"><section class="aiops-continuation-context"><span>继承</span><div><strong>${ready()?"完整自动诊断结果与告警证据":"告警情境与监控证据"}</strong><p>${ready()?"当前告警、监控来源、代表信号和本次 Agent 结论会一起交给新会话。":"自动诊断未形成最终结果，新会话将从当前告警、监控来源和代表信号继续。"}</p></div></section><label>诊断 Agent<select name="agent_id" required><option value="" disabled>${state.loadingAgents?"正在读取可用 Agent…":agents.length?"请选择 Agent":"没有绑定此数据库且已启用主动诊断的 Agent"}</option>${agents.map(agent=>`<option value="${esc(agent.agent_id)}">${esc(agent.display_name)} · ${rows(agent.allowed_business_system_ids).length} 个业务系统</option>`).join("")}</select><small>会话将沿用告警对应的数据库，仅列出已获该数据库授权的 Agent。</small></label><label>${ready()?"对现有结果的疑问":"补充诊断问题"}<textarea name="message" rows="8" maxlength="32000" required></textarea><small>${ready()?"请指出存疑的结论、证据或状态差异，问题会与完整自动诊断一起进入会话。":"请补充希望 Agent 重点核验的问题，现有告警情境和监控证据会一起进入会话。"}</small></label><footer class="aiops-continuation-actions"><span>告警事实会继续保留在左侧供核对。</span><div><button class="secondary-button" type="button" data-situation-results>返回结果</button><button class="primary-button" type="submit">进入诊断对话</button></div></footer></form>`;
     const form=body.querySelector("form");form.elements.agent_id.value=state.agentId;form.elements.message.value=state.message;
     form.oninput=()=>{state.agentId=form.elements.agent_id.value;state.message=form.elements.message.value;updateContinuationControls();};
     form.onchange=form.oninput;
@@ -97,15 +97,17 @@
     state.continuation=true;
     if(!state.message)state.message=ready()?"我对自动诊断结果仍有疑问，请继续核验相关证据，并说明需要重点确认的状态差异。":"自动诊断未形成可用结果，请基于告警情境和监控证据继续诊断，并说明自动诊断未完成的可能原因。";
     const id=state.activeId;
-    state.loadingAgents=!state.agents.length;renderMode();renderContinuation();
-    if(!state.loadingAgents)return;
-    try{const agents=await request("/agents");if(id===state.activeId)state.agents=rows(agents);}
+    const targetId=state.selected?.target_id;
+    state.agents=[];state.agentId="";
+    state.loadingAgents=Boolean(targetId);renderMode();renderContinuation();
+    if(!targetId)return;
+    try{const agents=await request(`/agents?target_id=${encodeURIComponent(targetId)}`);if(id===state.activeId)state.agents=rows(agents);}
     catch(error){if(id===state.activeId)shell.toast(error.message || "无法读取可用 Agent");}
     finally{if(id===state.activeId){state.loadingAgents=false;if(state.continuation)renderContinuation();}}
   }
   async function startContinuation(event) {
     event.preventDefault();
-    if(state.submitting || !state.selected || !state.agentId || !state.message.trim())return;
+    if(state.submitting || !state.selected || !state.agents.some(agent=>agent.agent_id===state.agentId) || !state.message.trim())return;
     const source=ready()&&state.run?{source_run_id:state.run.ops_run_id}:{source_situation_id:state.selected.situation_id};
     state.submitting=true;updateContinuationControls();
     try{

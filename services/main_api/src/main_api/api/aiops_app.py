@@ -959,10 +959,11 @@ async def get_access(request: Request):
 
 
 @router.get("/agents")
-async def list_agents(request: Request):
+async def list_agents(request: Request, target_id: UUID | None = None):
     domain_id, _, snapshot = await _require(request, "aiops:use")
     agents = await _client(request).list_private_agents(
-        auth_context=request.state.auth_context
+        auth_context=request.state.auth_context,
+        **({"target_id": target_id} if target_id is not None else {}),
     )
     visible = filter_readable_agents(
         app_id="aiops",

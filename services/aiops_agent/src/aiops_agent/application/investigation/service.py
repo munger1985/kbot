@@ -3971,6 +3971,8 @@ class TurnPlanningService:
                 "诊断模型服务暂时不可用，本轮没有执行诊断工具。"
                 "请稍后重新发送问题。"
             )
+        if error_code == "AIOPS_INVESTIGATION_PLAN_TIMEOUT":
+            return "调查计划超时，本轮没有执行诊断工具。请重试，或缩小需要核验的范围。"
         if error_code == "AIOPS_INVESTIGATION_PLAN_INTERNAL_ERROR":
             return (
                 "调查计划处理发生内部错误，本轮没有执行诊断工具。"
@@ -4139,6 +4141,7 @@ class TurnPlanningService:
                 if source is not None:
                     sources.append(source)
             source_run_evidence = None
+            source_situation_id = dict(run.plan_snapshot_json or {}).get("source_situation_id")
             source_run_id = dict(run.plan_snapshot_json or {}).get(
                 "source_run_id"
             )
@@ -4146,6 +4149,9 @@ class TurnPlanningService:
                 source_run = await uow.runs.get_run(
                     ops_run_id=UUID(str(source_run_id))
                 )
+                if source_run is None or int(source_run.domain_id) != domain_id or source_run.target_id != target.target_id:
+                    raise InvestigationPlanValidationError("来源诊断与当前授权数据库不一致，已停止取证")
+                source_situation_id = source_situation_id or getattr(source_run, "situation_id", None)
                 source_artifact = (
                     await uow.runs.get_artifact(
                         artifact_id=source_run.final_artifact_id
@@ -4164,15 +4170,20 @@ class TurnPlanningService:
                         "captured_at": source_artifact.created_at.isoformat(),
                         "payload": source_artifact.payload_json,
                     }
-            source_situation_id = dict(run.plan_snapshot_json or {}).get(
-                "source_situation_id"
-            )
-            if source_situation_id and source_run_evidence is None:
+            if source_situation_id:
                 situation = await uow.situations.get_situation_scoped(
                     situation_id=UUID(str(source_situation_id)),
                     domain_id=domain_id,
                 )
-                if situation is not None and situation.target_id == target.target_id:
+                if situation is None or situation.target_id != target.target_id:
+                    raise InvestigationPlanValidationError("告警与当前授权数据库不一致，已停止取证")
+                if source_run_evidence is not None:
+                    source_run_evidence["source_situation_id"] = str(situation.situation_id)
+                    source_run_evidence["situation_context"] = {
+                        "title": situation.title, "severity": situation.severity, "status": situation.status,
+                        "observed_at": situation.last_observed_at.isoformat(),
+                    }
+                else:
                     signal_events = await uow.situations.list_events_for_situation(
                         situation_id=situation.situation_id,
                         limit=32,

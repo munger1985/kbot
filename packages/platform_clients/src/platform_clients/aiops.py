@@ -2360,9 +2360,12 @@ class AIOpsManagementClient(_BaseAIOpsClient):
             auth_context=auth_context,
         )
 
-    async def list_private_agents(self, *, auth_context: AuthContext):
+    async def list_private_agents(self, *, auth_context: AuthContext, target_id: UUID | None = None):
+        path = f"{INTERNAL_API_V1}/aiops/agents"
+        if target_id is not None:
+            path = f"{path}?target_id={target_id}"
         return await self._json(
-            "GET", f"{INTERNAL_API_V1}/aiops/agents",
+            "GET", path,
             auth_context=auth_context,
         )
 
