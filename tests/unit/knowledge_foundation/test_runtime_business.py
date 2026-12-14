@@ -225,6 +225,55 @@ class RuntimeBusinessTests(unittest.IsolatedAsyncioTestCase):
         identity.model_copy.assert_called_with(
             update={"scopes": ("model.inference",), "calling_service": "agent-runtime"})
 
+    async def test_uploaded_screenshot_replaces_stale_history_and_adds_literal_phrases(self):
+        scope = SimpleNamespace(owner_binding_ref="knowledge_retrieval")
+        question = "找一下图片对应的段落"
+        old = "查找原文档第 1 页厂区航拍对应的段落"
+        raw = b"current attachment"
+        ocr = "理赔人员在 10-15 个工作日完成理赔。\n并在 30 个工作日内出具理赔清单。"
+        context = SimpleNamespace(original_input=question,
+            input_artifacts=(SimpleNamespace(artifact_type="CONTEXT_REWRITE", payload={"standalone_query": old}),),
+            config_snapshot={"app_knowledge": {"scope": {}, "delegation": {}}, "agent": {"models": {}}})
+        model = {"model_id": str(ID), "max_tokens": 1234}
+        context.config_snapshot["agent"]["models"].update(context_llm=model, query_vlm=model)
+        endpoint = SimpleNamespace(base_url="http://model.test", audience="model", timeout_seconds=5)
+        runtime = object.__new__(RuntimeKnowledgeIntegration)
+        runtime.caller = "agent-runtime"
+        runtime.settings = SimpleNamespace(llm=endpoint, vlm=endpoint)
+        runtime.auth_context = Mock()
+        runtime.prompts = SimpleNamespace(resolve=AsyncMock(return_value=SimpleNamespace(content="合成规划")))
+        delegated = SimpleNamespace(register_query_image=AsyncMock(return_value={"image_handle": "current"}))
+        runtime.clients = {"knowledge_retrieval": SimpleNamespace(for_delegation=Mock(return_value=delegated))}
+        plan_data = self.query_plan(output_types=["TEXT"], text=None).model_dump()
+        async def plan(*args, **kwargs):
+            return {"choices": [{"message": {"content": json.dumps(plan_data)}}]}
+        model_client = SimpleNamespace(json=AsyncMock(side_effect=plan), infer=AsyncMock(
+            return_value={"choices": [{"message": {"content": ocr}}]}))
+        with patch("agent_runtime.composition.knowledge_runtime.decode", return_value=scope), patch(
+                "agent_runtime.composition.knowledge_runtime.encode", return_value={}), patch(
+                "agent_runtime.composition.knowledge_runtime.KnowledgeModelBindingClient", return_value=model_client):
+            runtime.question_images = AsyncMock(return_value=(QuestionImage("image/png", raw),))
+            runtime.ocr_question_images = AsyncMock(return_value=(QuestionImage("image/png", raw),))
+            context.config_snapshot["agent"]["models"]["query_ocr"] = model
+            plan_data["transcription_requested"] = False
+            result = (await runtime.query(context)).query
+            runtime.ocr_question_images.assert_awaited_once()
+            runtime.question_images.return_value = ()
+            plan_data.pop("transcription_requested", None)
+            plan_data["text"] = None
+            previous = await runtime.query(context)
+        messages = model_client.json.await_args_list[0].kwargs["payload"]["messages"]
+        planned_input = json.loads(messages[-1]["content"])
+        self.assertEqual(planned_input["question"], question)
+        self.assertEqual(planned_input["image_source"], "CURRENT_TURN_ATTACHMENTS")
+        self.assertEqual(result.image_handles, ("current",))
+        self.assertEqual(result.image_text_phrases, ("理赔人员在 10-15 个工作日完成理赔", "并在 30 个工作日内出具理赔清单"))
+        self.assertNotIn("厂区", result.text)
+        model_client.infer.assert_awaited_once()
+        delegated.register_query_image.assert_awaited_once()
+        self.assertEqual(previous.text, old)
+        self.assertIsNone(previous.image_text_phrases)
+
     def runtime(self, run=None, conversation=None):
         uow = SimpleNamespace(
             runs=SimpleNamespace(get_scoped=AsyncMock(return_value=run), get_business_scoped=AsyncMock(return_value=run)),

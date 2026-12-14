@@ -237,6 +237,23 @@
           ]
         },
         "required": false
+      },
+      {
+        "name": "image_text_phrases",
+        "type": {
+          "container": "UnionType",
+          "args": [
+            {
+              "container": "tuple",
+              "args": [
+                "str",
+                "..."
+              ]
+            },
+            "NoneType"
+          ]
+        },
+        "required": false
       }
     ],
     "Predicate": [
@@ -2936,6 +2953,23 @@
       },
       {
         "name": "output_types",
+        "type": {
+          "container": "UnionType",
+          "args": [
+            {
+              "container": "tuple",
+              "args": [
+                "str",
+                "..."
+              ]
+            },
+            "NoneType"
+          ]
+        },
+        "required": false
+      },
+      {
+        "name": "image_text_phrases",
         "type": {
           "container": "UnionType",
           "args": [

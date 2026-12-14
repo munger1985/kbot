@@ -180,6 +180,7 @@ class AppRetrievalArtifact:
     evidence: RetrievalEvidenceArtifact
     transcription_requested: bool | None = field(default=None, metadata={"omit_none": True})
     output_types: tuple[str, ...] | None = field(default=None, metadata={"omit_none": True})
+    image_text_phrases: tuple[str, ...] | None = field(default=None, metadata={"omit_none": True})
 
     def __post_init__(self) -> None:
         nonempty(self.retrieval_ref)

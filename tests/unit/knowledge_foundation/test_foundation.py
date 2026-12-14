@@ -34,6 +34,7 @@ from knowledge_algorithms.references.citations import CitationTarget, canonical_
 from knowledge_algorithms.references.relations import RelationType, ResolvedRelation, direct_figure_manifest
 from knowledge_algorithms.retrieval.engine import RetrievalEngine
 from knowledge_algorithms.retrieval.exact import IndexedUnit, ExactIndex, is_orphan_letter, lexical_tokens
+from knowledge_algorithms.retrieval.fusion import ChannelShard, NativeHit
 from knowledge_algorithms.retrieval.maxsim import TokenMatrix
 from knowledge_algorithms.retrieval.selection import PayloadCost
 from agent_runtime.application.knowledge_delivery import KnowledgeEvidenceComposer, ModelEvidenceReply, EvidenceDeliveryError, QuestionImage
@@ -74,6 +75,16 @@ class ExactAndCitationTests(unittest.TestCase):
         with self.assertRaises(AlgorithmError):
             ExactIndex([unit("a", "x"), unit("b", "y")], max_units=1,
                        max_text_chars=100, max_vector_elements=100)
+
+    def test_literal_screenshot_passage_wins_over_related_terms_and_keeps_number_ranges(self):
+        source = unit("page-10", "理赔人员在 １０–１５ 个工作日完成理赔。")
+        wrong = unit("page-8", "理赔人员在1015个工作日完成理赔。理赔申请书和材料清单。")
+        query = QueryInput(QueryMode.RELEVANCE, 2, ("TEXT",),
+            text="材料清单 理赔申请书 10-15 个工作日完成理赔",
+            image_handles=("current",), image_text_phrases=("10-15 个工作日完成理赔",))
+        channel = retrieval_profile().channels[0]
+        hits = self.index((wrong, source)).search(ChannelRequest(query, channel, None, None))
+        self.assertEqual([(h.key, h.literal_matches) for h in hits], [(source.key, 1), (wrong.key, 0)])
 
     def test_isolated_letter_is_only_a_result_if_the_query_requests_the_letter(self):
         standalone = unit("fragment", "（Ａ）")
@@ -172,6 +183,34 @@ class ImageParserTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_screenshot_literal_hit_survives_fusion_and_reaches_the_evidence_budget(self):
+        backend = FakeBackend()
+        source = backend.add("page-10")
+        adjacent = backend.add("page-8")
+        original = unit("page-10", "理赔人员在 10–15 个工作日完成理赔。")
+        distracting = unit("page-8", "理赔申请书和材料清单。")
+        index = ExactIndex((original, distracting), max_units=10, max_text_chars=1000, max_vector_elements=10)
+        keys = {original.key: source, distracting.key: adjacent}
+        lexical = retrieval_profile().channels[0]
+        dense = ChannelSpec("semantic", "semantic", "DENSE", "TEXT_TO_TEXT", 10., 10, 1., True, spec("DENSE"))
+        backend.rows = {"semantic": ((adjacent, 2.), (source, 1.))}
+
+        async def search_lexical(request, scope, snapshot):
+            backend.check(scope, snapshot)
+            hits = tuple(NativeHit(keys[hit.key], hit.score, hit.literal_matches) for hit in index.search(request))
+            return (ChannelShard(lexical.channel_key, lexical.signal_family, "lexical", "native/v1",
+                "global-stats", snapshot, hits),)
+
+        backend.search_lexical = search_lexical
+        query = QueryInput(QueryMode.RELEVANCE, 1, ("TEXT",), text="申请书，10-15 个工作日完成理赔",
+            image_handles=("current",), image_text_phrases=("10-15 个工作日完成理赔",))
+        profile = retrieval_profile(channels=(lexical, dense), payload_budget=PayloadCost(1, 0, 1))
+        evidence = await RetrievalEngine(backend, FakeModel()).retrieve(query, backend.scope, profile,
+            independent_modalities=True)
+        self.assertIn("image_text_priority", [stage.stage for stage in evidence.trace])
+        self.assertEqual(evidence.primary_hits[0].evidence_key, source)
+        self.assertEqual(evidence.context_selection.selected_evidence_keys, (source,))
+
     async def setup_evidence(self, *, image=False, owner=None, image_results=False):
         backend = FakeBackend() if owner is None else FakeBackend(owner=owner)
         self.raw = b"synthetic-image" if image else "合成证据".encode()
