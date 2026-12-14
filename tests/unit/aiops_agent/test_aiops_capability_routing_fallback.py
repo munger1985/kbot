@@ -148,12 +148,15 @@ def test_resolver_candidates_follow_trusted_postgresql_context_for_followup():
 
 
 class _MonitoringFallbackModel(_Model):
-    def __init__(self, *, kinds=("top_sql",), parameters=None, time_range=None, extra_step=False):
+    def __init__(self, *, kinds=("top_sql",), parameters=None, time_range=None, extra_step=False,
+                 capability=AIOpsCapability.MONITORING_QUERY, output_mode="TABLE"):
         super().__init__(None, {})
         self.kinds = kinds
         self.step_parameters = parameters or {}
         self.time_range = time_range
         self.extra_step = extra_step
+        self.capability = capability
+        self.output_mode = output_mode
 
     async def generate_structured(self, **kwargs):
         self.calls.append(kwargs)
@@ -166,7 +169,7 @@ class _MonitoringFallbackModel(_Model):
             )
         payload = kwargs["input_payload"]
         step = TurnPlanStepV1(
-            step_id="s1", capability=AIOpsCapability.MONITORING_QUERY,
+            step_id="s1", capability=self.capability,
             objective="查询所需证据", scope_type=ScopeType.SYSTEM,
             requested_evidence_kinds=self.kinds, parameters=self.step_parameters,
         )
@@ -176,9 +179,10 @@ class _MonitoringFallbackModel(_Model):
         return SimpleNamespace(
             output=TurnPlanV1(
                 turn_id=payload["turn_id"], revision_no=payload["revision_no"],
-                requested_capabilities=(AIOpsCapability.MONITORING_QUERY,),
-                steps=steps, time_range=self.time_range, output_mode="TABLE",
-                budget={"max_diagnosis_runs": 0, "max_delegations": len(steps),
+                requested_capabilities=(self.capability,),
+                steps=steps, time_range=self.time_range, output_mode=self.output_mode,
+                requires_active_diagnosis=self.capability == AIOpsCapability.ACTIVE_DIAGNOSIS,
+                budget={"max_diagnosis_runs": int(self.capability == AIOpsCapability.ACTIVE_DIAGNOSIS), "max_delegations": len(steps),
                         "max_parallel_delegations": 1, "max_live_queries": 1, "timeout_seconds": 60},
                 requested_facts=(payload["question"],),
                 policy_snapshot_hash=payload["policy_snapshot_hash"],
@@ -264,5 +268,28 @@ def test_regular_monitoring_plan_is_not_redirected():
     model = _MonitoringFallbackModel(kinds=("overview",))
     plan, receipt = asyncio.run(_planner(model)._plan(context))
     assert plan.requested_capabilities == (AIOpsCapability.MONITORING_QUERY,)
+    assert not context["conversation_starter"]
+    assert receipt.model_dump(mode="json") == {"purpose": "aiops_turn_router"}
+
+
+def test_generic_diagnosis_table_uses_the_same_specialized_list_route():
+    context = _monitoring_context()
+    model = _MonitoringFallbackModel(
+        capability=AIOpsCapability.ACTIVE_DIAGNOSIS, kinds=("top_sql", "top_sql_list"),
+        parameters={"window": "15m", "limit": 10, "rank_metric": "TOTAL_DURATION"},
+    )
+    plan, receipt = asyncio.run(_planner(model)._plan(context))
+    assert plan.requires_active_diagnosis
+    assert receipt.starter_id == context["conversation_starter"]["starter_id"] == "database.sql.top-current"
+
+
+@pytest.mark.parametrize(("output_mode", "extra_step"), [("SUMMARY", False), ("TABLE", True)])
+def test_generic_diagnosis_analysis_is_not_replaced_with_listing(output_mode, extra_step):
+    context = _monitoring_context()
+    model = _MonitoringFallbackModel(
+        capability=AIOpsCapability.ACTIVE_DIAGNOSIS, output_mode=output_mode, extra_step=extra_step,
+    )
+    plan, receipt = asyncio.run(_planner(model)._plan(context))
+    assert plan.requires_active_diagnosis
     assert not context["conversation_starter"]
     assert receipt.model_dump(mode="json") == {"purpose": "aiops_turn_router"}

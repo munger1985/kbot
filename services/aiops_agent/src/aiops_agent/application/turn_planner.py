@@ -53,6 +53,7 @@ from platform_core.contracts.aiops import (
     ScopeResolutionV1,
     ScopeType,
     TopologyRelationRefV1,
+    TurnOutputMode,
     TurnPlanStepV1,
     TurnPlanV1,
     CreateOpsRunCommand,
@@ -1289,7 +1290,7 @@ class TurnPlannerService:
         if not model_id:
             raise validation_failed("AIOps Agent 必须配置 models.planner_llm")
         prompt = await self._prompt_registry.resolve("turn_router")
-        evidence_routes = self._conversation_starter_catalog.monitoring_evidence_routes()
+        evidence_routes = self._conversation_starter_catalog.specialized_evidence_routes()
         reference_time = datetime.fromisoformat(context["reference_time"]) if context.get("reference_time") else datetime.now(UTC)
         if reference_time.tzinfo is None:
             reference_time = reference_time.replace(tzinfo=UTC)
@@ -1368,7 +1369,7 @@ class TurnPlannerService:
             raise validation_failed("规划器返回了错误的计划版本")
         if plan.policy_snapshot_hash != context["policy_snapshot_hash"]:
             raise validation_failed("规划器返回的策略快照不一致")
-        starter = self._route_specialized_monitoring_evidence(
+        starter = self._route_specialized_evidence(
             context, plan, evidence_routes, reference_time=reference_time
         )
         if starter:
@@ -1425,24 +1426,33 @@ class TurnPlannerService:
             resolution_receipt=resolution_receipt, fallback_router_receipt=fallback_router_receipt,
         )
 
-    def _route_specialized_monitoring_evidence(
+    def _route_specialized_evidence(
         self, context: dict[str, Any], plan: TurnPlanV1,
         routes: tuple[dict[str, Any], ...], *, reference_time: datetime,
     ) -> dict[str, Any] | None:
         matched = []
+        unsupported_monitoring = False
         for step in plan.steps:
-            if step.capability != AIOpsCapability.MONITORING_QUERY:
+            monitoring = step.capability == AIOpsCapability.MONITORING_QUERY
+            # 仅转换单项列表请求；诊断或多步骤分析仍由通用调查处理。
+            diagnosis_list = (
+                step.capability == AIOpsCapability.ACTIVE_DIAGNOSIS
+                and plan.output_mode == TurnOutputMode.TABLE
+            )
+            if not (monitoring or diagnosis_list):
                 continue
             kinds = {kind.strip().casefold() for kind in step.requested_evidence_kinds}
             for route in routes:
                 route_kinds = set(route["evidence_kinds"])
                 if kinds & route_kinds:
-                    matched.append((step, route, kinds <= route_kinds))
-        if not matched:
+                    unsupported_monitoring |= monitoring
+                    if len(plan.steps) == 1 and kinds <= route_kinds:
+                        matched.append((step, route))
+        if len(matched) != 1:
+            if unsupported_monitoring:
+                raise validation_failed("监控总览无法同时提供专用证据，请将专用查询分开提问")
             return None
-        if len(plan.steps) != 1 or len(matched) != 1 or not matched[0][2]:
-            raise validation_failed("监控总览无法同时提供专用证据，请将专用查询分开提问")
-        step, route, _ = matched[0]
+        step, route = matched[0]
         if not set(route["required_capabilities"]) <= set(context["capabilities"]):
             raise validation_failed(f"当前 Agent 未授权查询 {route['title']}")
         db_types = _capability_scope_db_types(context)
