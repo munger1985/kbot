@@ -374,11 +374,24 @@ class AIOpsAgentService:
                 systems.append(system)
             return await summarize_boundary_resources(uow, systems=systems, domain_id=domain_id)
 
-    async def list(self, *, domain_id: int) -> list[dict[str, Any]]:
+    async def list(self, *, domain_id: int, target_id: UUID | None = None) -> list[dict[str, Any]]:
         async with self._uow_factory() as uow:
+            if target_id is not None:
+                target = await uow.targets.get_scoped(domain_id=domain_id, target_id=target_id)
+                if target is None or target.status != "ENABLED":
+                    return []
             rows = []
             for agent in await uow.agents.list(domain_id=domain_id):
+                if target_id is not None and agent.status != "ACTIVE":
+                    continue
                 version = await self._version(uow.agents, agent)
+                if target_id is not None and (
+                    AIOpsCapability.ACTIVE_DIAGNOSIS.value not in (version.capabilities_json or ())
+                    or not await uow.agents.version_has_target(
+                        agent_version_id=version.agent_version_id, target_id=target_id,
+                    )
+                ):
+                    continue
                 rows.append(await self._view(uow, agent, version))
             return rows
 

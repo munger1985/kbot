@@ -20,6 +20,44 @@ from platform_core.contracts.aiops import CompactPlanningOutput
 MODEL_GENERATED_PLAN_ACTION_LIMIT = 12
 
 
+def _planning_source_evidence(source: dict[str, Any] | None) -> dict[str, Any] | None:
+    """告警接续仅把上一轮证据索引送入规划，完整证据仍保留给取证评估和回答。"""
+    if not source or not source.get("situation_context") or not source.get("source_run_id"):
+        return source
+    raw = source.get("payload")
+    if not isinstance(raw, dict):
+        return source
+
+    def records(value, limit):
+        return value[:limit] if isinstance(value, (list, tuple)) else ()
+
+    def fields(items, names, count):
+        return [
+            {key: (item[key][:600] if isinstance(item[key], str) else item[key])
+             for key in names if key in item and isinstance(item[key], (str, bool, int, float))}
+            for item in records(items, count) if isinstance(item, dict)
+        ]
+
+    return {
+        **source,
+        "payload": {
+            "status": raw.get("status"),
+            "sufficiency_status": raw.get("sufficiency_status"),
+            "summary": str(raw.get("summary") or raw.get("executive_summary") or "")[:1200],
+            "evidence": fields(raw.get("evidence") or raw.get("facts"),
+                               ("evidence_ref", "tool_id", "title", "captured_at", "summary"), 12),
+            "evidence_gaps": fields(raw.get("evidence_gaps"), ("code", "detail", "source_id"), 8),
+            "blocks": [
+                {"block_type": item.get("block_type"),
+                 "summary": str(item["payload"].get("summary") or item["payload"].get("markdown") or item["payload"].get("text") or "")[:900]}
+                for item in records(raw.get("blocks"), 5)
+                if isinstance(item, dict) and isinstance(item.get("payload"), dict)
+            ],
+        },
+        "planning_view": "上一轮告警诊断的证据索引；请针对当前数据库核验差异，历史结论不代表当前状态。",
+    }
+
+
 class InvestigationPlanValidationError(ValueError):
     """模型计划引用未知或越界能力。"""
 
@@ -132,7 +170,7 @@ class InvestigationReasoner:
                 "content": list(content),
                 "recent_context": list(conversation_context[-8:]),
                 "target_context": dict(target_context),
-                "source_run_evidence": source_run_evidence,
+                "source_run_evidence": _planning_source_evidence(source_run_evidence),
                 "planning_constraints": {
                     "max_actions": MODEL_GENERATED_PLAN_ACTION_LIMIT,
                 },
@@ -202,7 +240,7 @@ class InvestigationReasoner:
                 "content": list(content),
                 "recent_context": list(conversation_context[-8:]),
                 "target_context": dict(target_context),
-                "source_run_evidence": source_run_evidence,
+                "source_run_evidence": _planning_source_evidence(source_run_evidence),
                 "validation_error": validation_error,
                 "rejected_output": invalid_output.model_dump(mode="json"),
                 "planning_constraints": {
