@@ -432,12 +432,15 @@ class AgentRuntimeServiceTest(unittest.IsolatedAsyncioTestCase):
         self.model_resolver.resolve = AsyncMock(side_effect=resolve_with_unavailable_ocr)
         text_run = self.create_command.model_copy(update={"execution_spec": spec})
         receipt = await self.service.create_run(text_run)
-        self.model_resolver.resolve.assert_awaited_once_with({
+        self.assertEqual(self.model_resolver.resolve.await_count, 2)
+        self.assertEqual(self.model_resolver.resolve.await_args_list[0].args, ({
             role: model for role, model in self.execution_spec.models.items() if role != "query_vlm"
-        })
+        },))
+        self.assertEqual(self.model_resolver.resolve.await_args.args, (
+            {"query_vlm": spec.models["query_vlm"]},))
         models = self.store.runs[receipt.run_id].config_snapshot_json["agent"]["models"]
         self.assertNotIn("query_ocr", models)
-        self.assertNotIn("query_vlm", models)
+        self.assertIn("query_vlm", models)
 
         self.model_resolver.resolve.reset_mock()
         image_run = CreateRunCommand.model_validate({**text_run.model_dump(),
@@ -450,6 +453,20 @@ class AgentRuntimeServiceTest(unittest.IsolatedAsyncioTestCase):
         models = self.store.runs[receipt.run_id].config_snapshot_json["agent"]["models"]
         self.assertIn("query_vlm", models)
         self.assertNotIn("query_ocr", models)
+
+    async def test_unavailable_optional_library_vlm_keeps_run_and_text_models(self):
+        resolve = self.model_resolver.resolve
+
+        async def resolve_without_vision(models):
+            if "query_vlm" in models:
+                raise LookupError("视觉模型不可用")
+            return await resolve(models)
+
+        self.model_resolver.resolve = AsyncMock(side_effect=resolve_without_vision)
+        receipt = await self.service.create_run(self.create_command)
+        models = self.store.runs[receipt.run_id].config_snapshot_json["agent"]["models"]
+        self.assertIn("composer_llm", models)
+        self.assertNotIn("query_vlm", models)
 
     async def test_create_run_atomically_installs_document_plan(self):
         service = AgentRuntimeService(

@@ -194,7 +194,7 @@ class ResponseComposerSkill:
                 primary = {hit.evidence_key for hit in composition.evidence.primary_hits}
                 if any(item.key in primary and item.mime_type in IMAGE_EVIDENCE_MIME_TYPES
                        for item in composition.evidence.evidence):
-                    text = "已找到图片候选，但本轮未能确认是否符合描述。可打开「查看检索结果」预览。"
+                    text = "找到了图片候选，但本轮未能确认是否完全符合描述。"
                 elif composition.evidence.status in {"FAILED", "PARTIAL"}:
                     text = "本轮图片检索未能返回可预览结果，请稍后重试或到「资料检索」查看。"
                 else:

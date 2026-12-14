@@ -44,7 +44,7 @@ class AppKnowledgeComposerSkill:
         text_only, image_results_only = False, False
         if owner_app_id(context) == "knowledge_retrieval" and not metadata.get("query_images"):
             outputs = set(wrapper.output_types or ())
-            visual_results = bool(outputs - TEXT_OUTPUT_TYPES)
+            visual_results = bool(outputs - TEXT_OUTPUT_TYPES - {"MIXED"})
             image_results_only = visual_results and not (outputs & (TEXT_OUTPUT_TYPES | {"MIXED"}))
             text_only = not visual_results or not models.get("query_vlm")
             # 没有看图模型时保留受控的图片主结果，不让纯文本模型代替看图。
