@@ -1394,12 +1394,15 @@ class TurnPlannerService:
         catalog_version = str(starter.get("catalog_version") or "").strip()
         if not starter_id or not catalog_version:
             raise validation_failed("冻结的诊断功能入口上下文不完整")
-        if fallback_plan is not None and not fallback_plan.budget.max_diagnosis_runs:
-            raise validation_failed("计划未保留专用诊断入口的运行预算")
+        base = fallback_plan.model_dump() if fallback_plan is not None else {}
+        if fallback_plan is not None:
+            # 错误的监控计划可能没有诊断额度。单入口转换只补足一次运行，
+            # 其余预算仍沿用原计划，且此处已经通过 Agent 主动诊断授权校验。
+            base["budget"]["max_diagnosis_runs"] = max(1, fallback_plan.budget.max_diagnosis_runs)
         title = str(starter.get("title") or starter_id)
-        # 保留已校验的时间、输出形式与执行预算，仅替换无法兑现证据的步骤。
+        # 保留已校验的时间与输出形式，仅替换无法兑现证据的步骤。
         plan = TurnPlanV1.model_validate({
-            **(fallback_plan.model_dump() if fallback_plan is not None else {}),
+            **base,
             "turn_id": context["turn_id"],
             "revision_no": context["plan_revision"],
             "requested_capabilities": (capability,),
