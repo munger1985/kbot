@@ -1,6 +1,7 @@
 """历史 SQL 在发现、提交、领取、报告和案例中的原始来源及当前授权重放。"""
 
 import json
+from decimal import Decimal
 from uuid import UUID
 
 from aiops_agent.application.diagnosis.evidence_projection import (
@@ -122,26 +123,44 @@ async def validate_prior_sql_payload(*, uow, run, payload, turn=None):
         return False
 
 
-async def prior_sql_security_level(*, uow, payload):
+def _stored_security_level(value: object) -> int | None:
+    """证据密级是整数；Oracle NUMBER 和 PostgreSQL SMALLINT 的返回类型不同。"""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        if not value.is_finite() or not 0 <= value <= 999 or value != value.to_integral_value():
+            return None
+    elif not isinstance(value, int) or not 0 <= value <= 999:
+        return None
+    return int(value)
+
+
+async def prior_sql_security_level(*, uow, payload) -> int | None:
     """筛行和跨轮不能降低原工具或充分性工件的密级。"""
     level = 1
     for raw, proof in zip(payload["facts"], payload["sources"], strict=True):
         for identity in (proof["source_artifact_id"], raw["artifact_id"]):
             source = await uow.runs.get_artifact(artifact_id=UUID(str(identity)))
-            if source is None or type(source.security_level) is not int:
-                raise ValueError("历史 SQL 来源密级不可核验")
-            level = max(level, source.security_level)
+            source_level = _stored_security_level(getattr(source, "security_level", None))
+            if source_level is None:
+                return None
+            level = max(level, source_level)
     return level
 
 
 async def validate_reused_prior_sql(*, uow, run, artifact, turn=None):
     try:
-        return (artifact.artifact_type == ARTIFACT_TYPE and artifact.artifact_key == KEY
+        current_level = _stored_security_level(artifact.security_level)
+        if current_level is None or not (
+            artifact.artifact_type == ARTIFACT_TYPE and artifact.artifact_key == KEY
             and artifact.schema_version == SCHEMA and artifact.trust_level == "SOURCE_VERIFIED"
             and str(artifact.ops_run_id) == str(run.ops_run_id)
             and canonical_hash(artifact.payload_json) == artifact.content_hash
             and await validate_prior_sql_payload(uow=uow, run=run, payload=artifact.payload_json, turn=turn)
-            and int(artifact.security_level) >= await prior_sql_security_level(uow=uow, payload=artifact.payload_json))
+        ):
+            return False
+        required_level = await prior_sql_security_level(uow=uow, payload=artifact.payload_json)
+        return required_level is not None and current_level >= required_level
     except (ValueError, TypeError, KeyError, AttributeError):
         return False
 

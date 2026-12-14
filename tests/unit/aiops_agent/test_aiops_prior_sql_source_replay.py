@@ -3,6 +3,7 @@
 import asyncio
 from types import SimpleNamespace
 from copy import deepcopy
+from decimal import Decimal
 from unittest.mock import AsyncMock
 
 import pytest
@@ -282,6 +283,52 @@ def test_import_cannot_lower_original_source_security_level():
         assert not await validate_reused_prior_sql(uow=fixture.uow, run=fixture.run, artifact=fixture.imported)
         fixture.imported.security_level = 3
         assert await validate_reused_prior_sql(uow=fixture.uow, run=fixture.run, artifact=fixture.imported)
+    asyncio.run(run())
+
+
+def test_plan_persistence_accepts_oracle_number_levels_without_downgrading_evidence():
+    async def run():
+        fixture = await replay_fixture("ORACLE", window=True)
+        fixture.artifact.security_level = Decimal("2")
+        fixture.raw.security_level = Decimal("3.00")
+        payload = fixture.imported.payload_json
+        prepared = await TurnPlanningService._build_prior_sql_artifact(
+            uow=fixture.uow, run=fixture.run, turn=fixture.turn, payload=payload,
+        )
+        assert prepared.schema_version == "PRIOR_TURN_SQL_EVIDENCE.v1"
+        assert prepared.payload_json == payload
+        assert type(prepared.security_level) is int and prepared.security_level == 3
+        prepared.security_level = Decimal("3")
+        assert await validate_reused_prior_sql(
+            uow=fixture.uow, run=fixture.run, turn=fixture.turn, artifact=prepared,
+        )
+        prepared.security_level = Decimal("2")
+        assert not await validate_reused_prior_sql(
+            uow=fixture.uow, run=fixture.run, turn=fixture.turn, artifact=prepared,
+        )
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("invalid", [None, True, "3", Decimal("3.5"), Decimal("NaN"), -1, 1000])
+def test_invalid_prior_sql_security_levels_do_not_abort_plan_or_release_evidence(invalid):
+    async def run():
+        fixture = await replay_fixture("ORACLE", window=True)
+        payload = fixture.imported.payload_json
+        fixture.imported.security_level = invalid
+        assert not await validate_reused_prior_sql(
+            uow=fixture.uow, run=fixture.run, turn=fixture.turn, artifact=fixture.imported,
+        )
+        fixture.imported.security_level = 2
+        fixture.raw.security_level = invalid
+        assert not await validate_reused_prior_sql(
+            uow=fixture.uow, run=fixture.run, turn=fixture.turn, artifact=fixture.imported,
+        )
+        prepared = await TurnPlanningService._build_prior_sql_artifact(
+            uow=fixture.uow, run=fixture.run, turn=fixture.turn, payload=payload,
+        )
+        assert prepared.artifact_key == fixture.imported.artifact_key
+        assert prepared.schema_version == "PRIOR_SQL_UNAVAILABLE.v1"
+        assert prepared.payload_json == {"code": "PRIOR_SQL_SOURCE_UNAVAILABLE"}
     asyncio.run(run())
 
 

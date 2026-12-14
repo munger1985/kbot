@@ -4730,6 +4730,28 @@ class TurnPlanningService:
             await uow.commit()
             return replace(context, upload_artifact_ids=tuple(persisted))
 
+    @classmethod
+    async def _build_prior_sql_artifact(cls, *, uow, run, turn, payload):
+        from aiops_agent.application.investigation.prior_sql_replay import (
+            ARTIFACT_TYPE, KEY, SCHEMA, prior_sql_security_level, validate_prior_sql_payload,
+        )
+
+        level = None
+        if await validate_prior_sql_payload(uow=uow, run=run, turn=turn, payload=payload):
+            level = await prior_sql_security_level(uow=uow, payload=payload)
+        common = {
+            "ops_run_id": run.ops_run_id, "artifact_key": KEY,
+            "producer": "aiops.prior-turn-linker", "trust_level": "SOURCE_VERIFIED",
+        }
+        if level is None:
+            return cls._artifact(
+                **common, artifact_type="PRIOR_SQL_UNAVAILABLE",
+                schema_version="PRIOR_SQL_UNAVAILABLE.v1", payload={"code": "PRIOR_SQL_SOURCE_UNAVAILABLE"},
+            )
+        artifact = cls._artifact(**common, artifact_type=ARTIFACT_TYPE, schema_version=SCHEMA, payload=payload)
+        artifact.security_level = level
+        return artifact
+
     async def _persist(
         self,
         *,
@@ -4834,22 +4856,13 @@ class TurnPlanningService:
                 if context.source_run_evidence is not None
                 else None
             )
-            prior_sql_artifact = (
-                self._artifact(
-                    ops_run_id=run.ops_run_id, artifact_key="turn-prior-sql-evidence:1",
-                    artifact_type="PRIOR_TURN_SQL_EVIDENCE", schema_version="PRIOR_TURN_SQL_EVIDENCE.v1",
-                    payload=context.prior_sql_evidence, producer="aiops.prior-turn-linker", trust_level="SOURCE_VERIFIED",
-                ) if context.prior_sql_evidence and investigation.task_frame.diagnostic_profile in {DiagnosticProfile.SINGLE_SQL_PERFORMANCE, DiagnosticProfile.SQL_COMPARISON} else None
-            )
-            if prior_sql_artifact is not None:
-                from aiops_agent.application.investigation.prior_sql_replay import validate_prior_sql_payload, prior_sql_security_level
-                if not await validate_prior_sql_payload(uow=uow, run=run, turn=turn, payload=context.prior_sql_evidence):
-                    prior_sql_artifact = self._artifact(ops_run_id=run.ops_run_id,
-                        artifact_key="turn-prior-sql-evidence:1", artifact_type="PRIOR_SQL_UNAVAILABLE",
-                        schema_version="PRIOR_SQL_UNAVAILABLE.v1", payload={"code": "PRIOR_SQL_SOURCE_UNAVAILABLE"},
-                        producer="aiops.prior-turn-linker", trust_level="SOURCE_VERIFIED")
-                else:
-                    prior_sql_artifact.security_level = await prior_sql_security_level(uow=uow, payload=context.prior_sql_evidence)
+            prior_sql_artifact = None
+            if context.prior_sql_evidence and investigation.task_frame.diagnostic_profile in {
+                DiagnosticProfile.SINGLE_SQL_PERFORMANCE, DiagnosticProfile.SQL_COMPARISON,
+            }:
+                prior_sql_artifact = await self._build_prior_sql_artifact(
+                    uow=uow, run=run, turn=turn, payload=context.prior_sql_evidence,
+                )
             recovery_assurance_artifact = (
                 self._artifact(
                     ops_run_id=run.ops_run_id,
