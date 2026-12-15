@@ -81,6 +81,7 @@ class VLMService:
                         top_p: float | None = None,
                         frequency_penalty: float | None = None,
                         presence_penalty: float | None = None,
+                        verification_copy: bool = False,
                         *, expected_revision: str | None = None
                     ) -> dict[str, Any] | AsyncGenerator[str, None]:
         """
@@ -124,6 +125,11 @@ class VLMService:
                 "presence_penalty": presence_penalty
             }
             kwargs = {k: v for k, v in kwargs.items() if v is not None}
+
+            if verification_copy:
+                import asyncio
+                from .verification import verification_messages
+                messages = await asyncio.to_thread(verification_messages, messages)
 
             # Execute inference with the model
             try:
@@ -178,8 +184,12 @@ class VLMService:
                             })
 
                     except Exception as e:
-                        logger.error(f"处理流式响应失败：{e}")
+                        logger.error("视觉模型流读取失败 | error_type={}", type(e).__name__)
                         raise
+                    finally:
+                        close = getattr(response, "close", None)
+                        if close is not None:
+                            await close()
 
                 return generate_stream()
             else:

@@ -164,8 +164,9 @@ class KnowledgeRetrievalService:
         gateway = self.model_gateway_factory(access, image_reader=image_reader) if self.model_gateway_factory else None
         # 文字模式只查正文与表格，保留主命中的关联图；不改 Profile 身份，关联游标仍可续取。
         text_only = not query.image_handles and set(query.output_types) <= {"TEXT", "TABLE"}
-        # 无覆盖目标的文字问答仅展开正式主结果；图像输入和覆盖目标仍使用完整候选。
-        primary_only = direct or (independent_modalities and text_only and not targets)
+        # 文字找图与普通文字问答只展开主结果。附件、图文混合和覆盖目标仍使用完整候选。
+        images_only = not query.image_handles and set(query.output_types) <= {"FIGURE", "PHOTO", "REGION", "PAGE"}
+        primary_only = direct or (independent_modalities and (text_only or images_only) and not targets)
         evidence = await RetrievalEngine(backend, gateway).retrieve(
             query, scope, profile, targets=targets, primary_relations_only=primary_only,
             independent_modalities=independent_modalities, prefer_exact_image=image_intent == "SOURCE",

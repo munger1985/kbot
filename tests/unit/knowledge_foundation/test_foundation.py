@@ -344,7 +344,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     def _model_frame(text):
         return ("data: " + json.dumps({"choices": [{"delta": {"content": text}}]}, ensure_ascii=False)).encode()
 
-    async def _stream_skill(self, lines, *, image=False, image_results=False, vision=False, followup=None):
+    async def _stream_skill(self, lines, *, image=False, image_results=False, vision=False, followup=None, lookup_only=None):
         await self.setup_evidence(owner="knowledge_retrieval", image=image, image_results=image_results)
         model_id, run_id, turn_id = str(uuid4()), uuid4(), uuid4()
         self.requested_models = []
@@ -368,7 +368,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             system_prompt="合成提示", supports_images=vision, clock=lambda: 1000)
         artifact = AppRetrievalArtifact(str(uuid4()), RetrievalEvidenceArtifact(
             str(run_id), str(turn_id), self.evidence, CitationLabelMap(str(run_id), ())),
-            output_types=self.output_types if image_results else ("TEXT",))
+            output_types=self.output_types if image_results else ("TEXT",), image_lookup_only=lookup_only)
         models = {"composer_llm": {"config_fingerprint": "m"}}
         if vision:
             models["query_vlm"] = {"config_fingerprint": "m"}
@@ -400,6 +400,37 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         yield b"\n"
         yield b"data: [DONE]\n"
         yield b"\n"
+
+    async def test_image_lookup_skips_configured_vlm_and_preserves_candidate(self):
+        stream = await self._stream_skill(self._answer_lines("不应调用"),
+                                          image=True, image_results=True, vision=True, lookup_only=True)
+        result = [item async for item in stream][-1].artifact.payload
+        self.assertEqual(self.requested_models, [])
+        self.assertEqual(result["knowledge_composition"]["model_delivery"], "NOT_APPLICABLE")
+        self.assertEqual(result["knowledge_composition"]["primary_hits"], [{"rank": 1, "key": self.p.stable_key}])
+        self.assertEqual(result["knowledge_composition"]["verified_image_keys"], [])
+        self.assertIn("未经视觉核验", result["answer"])
+
+    async def test_verification_timeout_returns_unverified_candidates_without_retry(self):
+        closed = asyncio.Event()
+
+        async def stalled():
+            try:
+                yield b": heartbeat\n"
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        stream = await self._stream_skill(stalled(), image=True, image_results=True, vision=True)
+        with patch("agent_runtime.adapters.knowledge_model.VERIFY_FIRST_SECONDS", .05):
+            async with asyncio.timeout(2):
+                result = [item async for item in stream][-1].artifact.payload
+        self.assertTrue(closed.is_set())
+        self.assertEqual(self.requested_models, ["/internal/v1/inference"])
+        self.assertEqual(result["knowledge_composition"]["model_delivery"], "UNKNOWN_DELIVERY")
+        self.assertEqual(result["knowledge_composition"]["verified_image_keys"], [])
+        self.assertEqual(result["knowledge_composition"]["primary_hits"][0]["key"], self.p.stable_key)
+        self.assertFalse(result["references"])
 
     async def test_text_to_image_sends_one_ranked_image_and_keeps_real_citation(self):
         stream = await self._stream_skill(self._answer_lines("可查看这张厂区照 [D1]"),
