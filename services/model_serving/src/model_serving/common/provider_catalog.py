@@ -4,9 +4,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from platform_core.contracts import ModelProviderOption
-from platform_core.dictionary import ModelCategory
+from platform_core.dictionary import ModelCategory, VLMProvider
 
 from model_serving.common.oci_auth import (
+    oci_gemini_api_base,
     oci_openai_api_base,
     oci_sdk_service_endpoint,
     validated_oci_config,
@@ -100,6 +101,9 @@ PROVIDER_SCHEMAS: dict[tuple[int, str], _ProviderSchema] = {
         )
         for provider in ("api_qwen", "chatgpt")
     },
+    (ModelCategory.VLM.value, VLMProvider.OCI_GEMINI.value): _ProviderSchema(
+        ("api_endpoint", "api_key"), _VLM_PARAMS,
+    ),
     (ModelCategory.OCR.value, "local_rapidocr"): _ProviderSchema(
         ("model_params.model_path",), _OCR_RAPIDOCR_PARAMS,
         secret_fields=(),
@@ -173,6 +177,9 @@ def validate_provider_config(values: dict[str, Any]) -> None:
             missing.append(path)
     if missing:
         raise ValueError(f"Provider 配置缺少必要字段：{missing}")
+    if provider == VLMProvider.OCI_GEMINI.value:
+        oci_gemini_api_base(values.get("api_endpoint"))
+        return
     if (category, provider) in {
         (ModelCategory.LLM, "oci"), (ModelCategory.IMAGE_GENERATION, "api_oci_image"),
     } and values.get("api_key"):

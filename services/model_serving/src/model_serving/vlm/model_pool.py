@@ -4,6 +4,7 @@ from loguru import logger
 from model_serving.config import get_vlm_config
 from platform_core.dictionary import ModelCategory, VLMProvider
 from model_serving.common.model_pool import BaseModelPool
+from model_serving.common.oci_auth import oci_gemini_api_base
 from .model import *
 from .model_factory import create_vlm_model
 
@@ -151,8 +152,9 @@ class VLMModelPool(BaseModelPool[BaseVLM[Any]]):
             "temperature": params.get("temperature", 0.1),
         }
 
-        # 1. OpenAI-compatible VLM APIs (e.g., Qwen-VL-Plus/Max)
-        if provider == VLMProvider.API_QWEN.value:
+        if provider in {VLMProvider.API_QWEN.value, VLMProvider.OCI_GEMINI.value}:
+            if provider == VLMProvider.OCI_GEMINI.value:
+                api_endpoint = oci_gemini_api_base(api_endpoint)
             if not api_endpoint or not api_key:
                 raise ValueError(f"Model {name} missing API parameters (endpoint/key)")
 

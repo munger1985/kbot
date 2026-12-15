@@ -201,6 +201,7 @@ class VLMProvider(str, Enum):
     """Supported VLM provider enumeration."""
     API_QWEN = "api_qwen"
     CHATGPT = "chatgpt"
+    OCI_GEMINI = "oci_gemini"
 
 class OCRProvider(str, Enum):
     """由 Model Serving 托管、供业务图片文字提取使用的 OCR 提供方。"""
