@@ -78,6 +78,10 @@ class AppKnowledgeClient(KnowledgeComputationClient):
         return await self.json("POST", self.prefix + "/retrievals/" + identity + ":continue",
                                auth_context=auth_context, payload={"cursor": cursor})
 
+    async def read_text_batch(self, retrieval_ref, stable_keys, *, auth_context):
+        return await self.json("POST", self.prefix + "/evidence:read-text", auth_context=auth_context,
+                               payload={"retrieval_ref": str(UUID(retrieval_ref)), "stable_keys": stable_keys})
+
     async def read_manifest(self, payload, *, auth_context):
         return await self.json("POST", self.prefix + "/evidence:read", auth_context=auth_context, payload=payload)
 

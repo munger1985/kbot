@@ -19,14 +19,19 @@ class VisualService:
     def bind_session_factory(self, session_factory: Callable) -> None:
         self._pool.set_session_factory(session_factory)
 
-    async def initialize(self):
-        """初始化模型池，加载数据库中所有激活的视觉模型"""
+    async def initialize(self, *, keep_resident=False):
+        """初始化视觉模型池和健康检查。"""
         if self._initialized:
             return
 
+        self._pool.keep_resident = keep_resident
         await self._pool.initialize()
         self._initialized = True
         logger.success("[VisualService] initialized")
+
+    async def warmup(self) -> None:
+        """启动时串行预热启用的视觉模型，后续沿用模型池的版本校验与失效机制。"""
+        await self._pool.warmup()
 
     async def shutdown(self):
         if self._initialized:

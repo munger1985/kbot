@@ -229,6 +229,30 @@ class AppRetrievalTests(unittest.IsolatedAsyncioTestCase):
             await self.service.receipt(access, first.retrieval_ref)
         self.assertEqual(context.exception.code.value, "SNAPSHOT_STALE")
 
+    async def test_text_batch_checks_current_receipt_and_reuses_only_verified_text(self):
+        access = self.fixture.scope
+        first = await self.retrieve()
+        current = await self.retrieve()
+        self.assertNotEqual(first.retrieval_ref, current.retrieval_ref)
+        key = current.evidence_set.primary_hits[0].evidence_key.stable_key
+
+        async def batch(keys):
+            return await self.service.read_text_batch(access, retrieval_ref=current.retrieval_ref, stable_keys=keys)
+
+        with patch.object(self.fixture.store, "read", wraps=self.fixture.store.read) as read:
+            rows = await batch([key])
+            self.assertIn("图像检索", rows[0]["text"])
+            self.assertEqual(read.await_count, 1)  # 只读本轮回执
+        for keys in ([], [key, key], ["0" * 64], [key] * 129):
+            with self.assertRaises(AlgorithmError):
+                await batch(keys)
+        with patch.object(self.service._published_metadata, "peek", return_value=None):
+            self.assertEqual(await batch([key]), rows)
+        self.revision = "auth/v2"
+        with self.assertRaises(AlgorithmError) as error:
+            await batch([key])
+        self.assertEqual(error.exception.code.value, "SCOPE_CHANGED")
+
     async def test_presentation_previews_deduplicates_content_and_revalidates(self):
         receipt = await self.retrieve()
         access = self.fixture.scope
@@ -272,6 +296,12 @@ class AppRetrievalTests(unittest.IsolatedAsyncioTestCase):
         complete = await self.service.retrieve(access, scope=self.scope, query=query, profile_ref="baseline")
         self.assertEqual(direct.evidence_set.primary_hits, complete.evidence_set.primary_hits)
         self.assertGreater(len(complete.evidence_set.groups), 1)
+        qa = await self.service.retrieve(access, scope=self.scope, query=query, profile_ref="baseline",
+                                         independent_modalities=True)
+        self.assertEqual(qa.evidence_set.primary_hits, complete.evidence_set.primary_hits)
+        self.assertEqual(qa.evidence_set.groups, direct.evidence_set.groups)
+        self.assertEqual({item.key for item in qa.evidence_set.evidence},
+                         {key for group in qa.evidence_set.groups for key in (group.anchor_key, *group.linked_keys)})
         self.assertEqual(len(direct.evidence_set.groups), 1)
         self.assertGreater(len(direct.evidence_set.evidence), 1)
 
@@ -397,7 +427,18 @@ class AppRetrievalTests(unittest.IsolatedAsyncioTestCase):
             manifest = await client.post(path+"/evidence:read",headers=headers(claims=bound),
                 json={"retrieval_ref":value["retrieval_ref"],"evidence_keys":[key]})
             self.assertEqual(manifest.status_code,200,manifest.text)
+            from knowledge_algorithms.contracts.identity import EvidenceKey
+            from knowledge_algorithms.contracts.wire import decode
+            stable = decode(EvidenceKey, key).stable_key
+            text_payload = {"retrieval_ref": value["retrieval_ref"], "stable_keys": [stable]}
+            batch = await client.post(path+"/evidence:read-text", headers=headers(claims=bound), json=text_payload)
+            self.assertEqual(batch.status_code, 200, batch.text)
+            self.assertEqual(batch.headers["cache-control"], "no-store")
+            self.assertEqual(batch.json()["items"][0]["stable_key"], stable)
+            self.assertIn("图像检索", batch.json()["items"][0]["text"])
             wrong_run = {**bound,"run_ref":"run-other"}
+            denied = await client.post(path+"/evidence:read-text", headers=headers(claims=wrong_run), json=text_payload)
+            self.assertEqual(denied.status_code, 422)
             forbidden = await client.post(path+"/evidence:read",headers=headers(claims=wrong_run),
                 json={"retrieval_ref":value["retrieval_ref"],"evidence_keys":[key]})
             self.assertEqual(forbidden.status_code,422)
@@ -622,6 +663,9 @@ class AppRetrievalTests(unittest.IsolatedAsyncioTestCase):
                 identities = await service.retain_evidence(access,retrieval_ref=payload["retrieval_ref"],
                     keys=tuple(decode(EvidenceKey,key) for key in payload["evidence_keys"]),expires_at=payload["expires_at"])
                 return {"pin_ids": identities}
+            async def read_text_batch(inner, receipt_ref, stable_keys, **kwargs):
+                return {"items": await service.read_text_batch(access, retrieval_ref=receipt_ref,
+                                                              stable_keys=stable_keys)}
             async def read_manifest(inner,payload,**kwargs):
                 from knowledge_algorithms.contracts.identity import EvidenceKey
                 rows = await service.read_manifest(access,retrieval_ref=payload["retrieval_ref"],

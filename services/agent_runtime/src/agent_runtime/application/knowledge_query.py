@@ -62,6 +62,8 @@ async def plan_knowledge_query(*, text, image_handles, model, prompt, client, au
             "用户明确要查找或展示库内图片时，按要求选择对应图片类型；"
             "要求同时提供正文和图片时，同时选择所需的文字和图片类型。"
             "仅提到图片或图号、但没有要求返回图片时，默认只查 TEXT 和 TABLE。"
+            "普通解释、计算和追问只选 TEXT 和 TABLE，不因来源是 PDF 而选择图片。"
+            "图文混合需求须列出具体图片类型和文字类型，不使用 MIXED 代替。"
             "相关性检索必须给出保留用户限制的文本检索词。"
         )
     if independent_modalities and image_handles:
@@ -89,6 +91,10 @@ async def plan_knowledge_query(*, text, image_handles, model, prompt, client, au
     plan = schema.model_validate_json(raw)
     if text_input:
         output_types = list(dict.fromkeys(plan.output_types)) or ["TEXT", "TABLE"]
+        # MIXED 是不限制类型的通配符，非明确找图信号；精确筛选仍按原合同执行。
+        if plan.mode == "RELEVANCE" and "MIXED" in output_types:
+            output_types = list(dict.fromkeys(
+                [kind for kind in output_types if kind != "MIXED"] + ["TEXT", "TABLE"]))
         if plan.mode == "RELEVANCE" and "PHOTO" in output_types and "FIGURE" not in output_types:
             # PDF 内嵌照片也以 FIGURE 入索引。只扩展语义召回候选，不改精确类型筛选。
             output_types.append("FIGURE")
