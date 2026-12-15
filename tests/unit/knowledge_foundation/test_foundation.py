@@ -288,7 +288,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     def _model_frame(text):
         return ("data: " + json.dumps({"choices": [{"delta": {"content": text}}]}, ensure_ascii=False)).encode()
 
-    async def _stream_skill(self, lines, *, image=False, image_results=False, vision=False):
+    async def _stream_skill(self, lines, *, image=False, image_results=False, vision=False, followup=None):
         await self.setup_evidence(owner="knowledge_retrieval", image=image, image_results=image_results)
         model_id, run_id, turn_id = str(uuid4()), uuid4(), uuid4()
         self.requested_models = []
@@ -300,6 +300,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                                              else "/internal/v1/chat/completions"))
             self.assertIs(auth_context, self)
             self.assertEqual((payload["stream"], payload["max_tokens"]), (True, 1234))
+            self.sent_question = payload["messages"][-1]["content"]
             if vision:
                 parts = payload["messages"][-1]["content"]
                 self.assertEqual(sum(part["type"] == "image_url" for part in parts), 1)
@@ -322,6 +323,13 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                                   "payload_budget": encode(PayloadCost(10000, int(vision), 10000))}},
             input_artifacts=(SimpleNamespace(artifact_type="RETRIEVAL_EVIDENCE", artifact_id=uuid4(),
                                              security_level=0, payload=encode(artifact)),))
+        if followup:
+            question, history, rewrite, required = followup
+            context.original_input = question
+            context.config_snapshot["route"] = {"context_required": required}
+            context.config_snapshot["conversation"] = {"context": {"recent_items": history}}
+            context.input_artifacts += (SimpleNamespace(artifact_type="CONTEXT_REWRITE",
+                payload={"standalone_query": rewrite}, artifact_id=uuid4(), security_level=0),)
 
         def composer_factory(context, *, text_only):
             self.assertEqual(text_only, not vision)
@@ -379,6 +387,39 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(answer["knowledge_composition"]["verified_image_keys"], [])
                 else:
                     self.assertNotIn("image_results_only", answer["knowledge_composition"])
+
+    async def test_followup_model_input_preserves_user_facts_and_corrections(self):
+        async def lines():
+            yield self._model_frame("标准依据 [D1]") + b"\n"
+            yield b"\n"
+            yield b"data: [DONE]\n"
+            yield b"\n"
+
+        history = []
+        for question, rewrite, required in (
+            ("首次等备件2小时，实际修复1小时，如何计算MTTR？", "首次故障", False),
+            ("又修了3小时，平均多少？", "计算两次故障的平均修复时间", True),
+            ("更正：第二次包含等待1小时。", "重新计算第二次更正后的MTTR", None),
+            ("两次等待归哪类？", "可用性中的维修延时分类", True),
+            ("晶片直径怎么测？", "独立问题", False),
+        ):
+            stream = await self._stream_skill(lines(), followup=(question, history, rewrite, required))
+            async for _ in stream:
+                pass
+            sent = self.sent_question
+            self.assertIn(question, sent)
+            self.assertIn("[D1]", sent)
+            self.assertNotIn("旧回答", sent)
+            if required is not False:
+                self.assertIn(rewrite, sent)
+                for item in history:
+                    if item["role"] == "USER":
+                        self.assertIn(item["content"]["text"], sent)
+            else:
+                self.assertEqual(sent.split("\n\n")[0], question)
+                self.assertNotIn("又修了3小时", sent)
+            history.extend([{"role": "USER", "content": {"text": question}},
+                            {"role": "ASSISTANT", "content": {"text": "旧回答 [D9]"}}])
 
     async def test_model_stream_previews_before_completion_and_finalizes_verified_citations(self):
         release = asyncio.Event()
