@@ -42,23 +42,53 @@ def knowledge_question(context, *, use_current_images):
 
 
 def needs_image_text(query):
-    return query.mode == QueryMode.RELEVANCE and bool(query.image_handles) and bool(
-        {"TEXT", "TABLE", "MIXED"}.intersection(query.output_types))
+    return query.mode == QueryMode.RELEVANCE and bool(query.image_handles)
+
+
+async def plan_with_image_text(planning, recognition):
+    """规划和读图并发；规划失败或请求取消时不遗留后台推理。"""
+    if recognition is None:
+        return await planning, ()
+    started = asyncio.get_running_loop().time()
+    task = asyncio.create_task(recognition)
+    try:
+        planned = await planning
+        if getattr(planned, "transcription_requested", False):
+            return planned, ()
+        # 读图只补充检索线索；规划完成后不再串行等待完整 OCR 和 VLM 的两段超时。
+        try:
+            async with asyncio.timeout(6):
+                texts = await task
+        except TimeoutError:
+            logger.warning("图片辅助识别超时，保留原图召回")
+            return planned, ()
+        logger.info("图片检索规划 | readable={} | duration_ms={:.1f}",
+                    sum(bool(text.strip()) for text in texts), (asyncio.get_running_loop().time() - started) * 1000)
+        return planned, texts
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 def with_image_text(query, texts):
     """离散的字面片段参与原句优先排序，同时复用原有语义检索。"""
     if not needs_image_text(query):
         return query
+    # 短标号参与语义和词法召回，但不让单个短词触发长句优先排序。
+    labels = tuple(dict.fromkeys(
+        part.strip() for text in texts for part in text[:8192].splitlines()
+        if 2 <= sum(c.isalnum() for c in part) < 6 and len(part) <= 32
+    ))[:24]
     fragments = tuple(dict.fromkeys(
         fragment.strip()[:MAX_IMAGE_TEXT_PHRASE_LENGTH]
         for text in texts for fragment in re.split(r"[\r\n。！？；;!?]+", text[:8192])
         if sum(char.isalnum() for char in fragment) >= 6
     ))[:MAX_IMAGE_TEXT_PHRASES]
-    if not fragments:
+    if not fragments and not labels:
         return query
-    search_text = "\n".join(filter(None, ((query.text or "")[:512], *fragments)))
-    return replace(query, text=search_text, image_text_phrases=fragments)
+    search_text = "\n".join(filter(None, ((query.text or "")[:512], *fragments, *labels)))
+    return replace(query, text=search_text, image_text_phrases=fragments or None)
 
 
 async def read_visual_query_text(images, *, client, model, auth_context):

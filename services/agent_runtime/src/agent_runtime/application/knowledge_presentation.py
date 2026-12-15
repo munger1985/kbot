@@ -8,6 +8,15 @@ def public_composition(value):
     composition = decode(KnowledgeCompositionArtifact, value)
     evidence = composition.evidence
     image_result_fields = {}
+    visible = [hit.evidence_key for hit in evidence.primary_hits]
+    uploaded = any(t.kind == "INPUT_IMAGE" for t in evidence.plan.targets)
+    if (composition.answer and evidence.owner_binding_ref == "knowledge_retrieval"
+            and evidence.mode.value == "RELEVANCE" and (composition.image_results_only or uploaded)):
+        # 展示已引用的候选图；不改召回回执、用户数量或任何原生排序。
+        sent_images = {p.evidence_key for p in composition.delivery.prepared if p.input_kind == "IMAGE"}
+        promoted = [ref.evidence_key for ref in composition.answer.references
+                    if ref.evidence_key in sent_images and (uploaded or ref.evidence_key not in visible)]
+        visible = list(dict.fromkeys(promoted + visible))[:len(visible)]
     if composition.image_results_only:
         # 只有实际以图片形式送达、且被答案引用的主结果才标记为模型确认。
         cited = {entry.evidence_key for entry in composition.answer.references} if composition.answer else set()
@@ -15,13 +24,12 @@ def public_composition(value):
                 and composition.delivery.status == "SENT"}
         confirmed = sent & cited
         image_result_fields = {"image_results_only": True, "verified_image_keys": [
-            hit.evidence_key.stable_key for hit in evidence.primary_hits if hit.evidence_key in confirmed]}
+            key.stable_key for key in visible if key in confirmed]}
     image_count = composition.delivery.question_image_count
     return {
         "retrieval_ref": composition.retrieval_ref, "status": evidence.status,
         "reason": evidence.reason, "mode": evidence.mode.value, "continuation": evidence.continuation,
-        "primary_hits": [{"key": hit.evidence_key.stable_key, "rank": hit.rank}
-                         for hit in evidence.primary_hits],
+        "primary_hits": [{"key": key.stable_key, "rank": rank} for rank, key in enumerate(visible, 1)],
         **image_result_fields,
         "items": [{"key": item.key.stable_key, "kind": item.kind.value, "mime_type": item.mime_type,
                    "byte_count": item.byte_count, "locators": encode(item.locators), "text": None}

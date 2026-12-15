@@ -13,6 +13,7 @@ from knowledge_algorithms.contracts.runtime import (
     CitationLabel, CitationLabelMap, DeliveredEvidence, GroundedAnswerArtifact, ModelEvidenceDelivery,
 )
 from knowledge_algorithms.retrieval.selection import EvidenceGroup, PayloadCost, PayloadUnit, select_evidence_groups
+from .knowledge_visual_review import image_candidates, review_images, visual_groups
 
 
 EVIDENCE_READ_CONCURRENCY = 4
@@ -144,69 +145,105 @@ class KnowledgeEvidenceComposer:
         items = {item.key: item for item in evidence_set.evidence}
         primary = {hit.evidence_key for hit in evidence_set.primary_hits}
         primary_images = {key for key in primary if items[key].mime_type in self.image_mime_types}
-        # 先用冻结元数据选组；从不为未选中的候选请求正文。
+        visual = bool(content_port.owner == "knowledge_retrieval" and self.image_mime_types
+                      and evidence_set.mode.value == "RELEVANCE" and len(question_images) <= 1
+                      and any(items[g.anchor_key].mime_type in self.image_mime_types for g in evidence_set.groups))
+        review_pool = {g.anchor_key for g in evidence_set.groups} if visual else primary_images
+        preferred = None
         costs = {key: PayloadCost(self.estimate_tokens(item), int(item.mime_type in self.image_mime_types),
                                   item.byte_count)
                  for key, item in items.items() if 0 < item.byte_count <= materialization_limit
                  and (item.mime_type == "text/plain" or item.mime_type in self.image_mime_types
-                      and (not image_results_only or key in primary_images))}
+                      and (not image_results_only or key in review_pool))}
         materialized, excluded = {}, []
         reserved_bytes = read_count = 0
 
         def choose(available):
-            groups = []
-            for manifest in evidence_set.groups:
-                if manifest.anchor_key not in available or (
-                        image_results_only and manifest.anchor_key not in primary_images):
-                    continue
-                keys = tuple(dict.fromkeys((manifest.anchor_key,) + manifest.linked_keys))
-                members = tuple(PayloadUnit(key, available[key]) for key in keys if key in available)
-                groups.append(EvidenceGroup(manifest.anchor_key.stable_key, manifest.anchor_key, members,
-                                            tuple(edge.relation_key for edge in manifest.relations)))
+            if visual:
+                eligible = primary_images
+                if image_results_only:
+                    # 核验后仍按用户数量交付；候选撤权时从原排名回补。
+                    ordered = dict.fromkeys([preferred, *(group.anchor_key for group in evidence_set.groups)])
+                    usable = [key for key in ordered if key in available and available[key].images
+                              and available[key].fits(budget)]
+                    eligible = set(usable[:len(evidence_set.primary_hits)])
+                groups = visual_groups(evidence_set.groups, items, available, preferred,
+                                       image_results_only=image_results_only, primary_images=eligible)
+            else:
+                groups = []
+                for manifest in evidence_set.groups:
+                    if manifest.anchor_key not in available or (
+                            image_results_only and manifest.anchor_key not in primary_images):
+                        continue
+                    keys = tuple(dict.fromkeys((manifest.anchor_key,) + manifest.linked_keys))
+                    members = tuple(PayloadUnit(key, available[key]) for key in keys if key in available)
+                    groups.append(EvidenceGroup(manifest.anchor_key.stable_key, manifest.anchor_key, members,
+                                                tuple(edge.relation_key for edge in manifest.relations)))
             selectable = {member.key for group in groups for member in group.members}
             return select_evidence_groups(tuple(groups), targets=evidence_set.plan.targets,
                 matches=tuple(match for match in evidence_set.matches if match.evidence_key in selectable),
                 budget=budget, max_cover_states=self.max_cover_states)
 
-        async def materialize_selection():
+        async def load(pending):
             nonlocal read_count, reserved_bytes
+            prefetch = getattr(content_port, "prefetch_text", None)
+            width = TEXT_BATCH_ITEMS if prefetch and content_port.owner == "knowledge_retrieval" else EVIDENCE_READ_CONCURRENCY
+            for start in range(0, len(pending), width):
+                batch = []
+                for key in pending[start:start + width]:
+                    item = items[key]
+                    if read_count >= self.max_items or reserved_bytes + item.byte_count > materialization_limit:
+                        costs.pop(key)
+                        excluded.append((key, "MATERIALIZATION_BUDGET"))
+                        continue
+                    read_count += 1
+                    reserved_bytes += item.byte_count
+                    batch.append(item)
+                if not batch:
+                    continue
+                if prefetch:
+                    await prefetch(batch)
+                for offset in range(0, len(batch), EVIDENCE_READ_CONCURRENCY):
+                    chunk = batch[offset:offset + EVIDENCE_READ_CONCURRENCY]
+                    values = await asyncio.gather(*(self._materialize(content_port, item) for item in chunk),
+                                                  return_exceptions=True)
+                    for item, result in zip(chunk, values, strict=True):
+                        if isinstance(result, BaseException):
+                            raise result
+                        value, received = result
+                        reserved_bytes -= item.byte_count - received
+                        if value is None:
+                            costs.pop(item.key)
+                            excluded.append((item.key, "MATERIALIZATION_FAILED"))
+                        else:
+                            materialized[item.key] = value
+                            costs[item.key] = value.cost
+
+        if visual:
+            candidates = image_candidates(evidence_set.groups, items, costs)
+            originals = {sha256(image.data).hexdigest() for image in question_images}
+            exact = next((key for key in candidates if items[key].content_hash in originals), None)
+            if exact:
+                preferred = exact
+            elif len(candidates) > 1 and hasattr(self.gateway, "verify_candidates"):
+                preferred = await review_images(candidates=candidates, costs=costs,
+                    budget=budget, load=load, materialized=materialized, port=content_port,
+                    gateway=self.gateway, recorder=self.recorder, run_ref=run_ref, turn_ref=turn_ref,
+                    model_snapshot_ref=model_snapshot_ref, question=question,
+                    question_images=question_images, excluded=excluded)
+            if image_results_only:
+                primary_images.update(key for key in review_pool if key in costs and costs[key].images)
+            logger.info("问答图片选组 | run_id={} | unique={} | preferred={} | excluded={} | duration_ms={:.1f}",
+                        run_ref, len(candidates), preferred.stable_key[:12] if preferred else None,
+                        [reason for _, reason in excluded[:12]], (time.monotonic() - started) * 1000)
+
+        async def materialize_selection():
             while True:
                 selection = choose(costs)
                 pending = [key for key in selection.selected_evidence_keys if key not in materialized]
                 if not pending:
                     return selection
-                prefetch = getattr(content_port, "prefetch_text", None)
-                width = TEXT_BATCH_ITEMS if prefetch and content_port.owner == "knowledge_retrieval" else EVIDENCE_READ_CONCURRENCY
-                for start in range(0, len(pending), width):
-                    batch = []
-                    for key in pending[start:start + width]:
-                        item = items[key]
-                        if read_count >= self.max_items or reserved_bytes + item.byte_count > materialization_limit:
-                            costs.pop(key)
-                            excluded.append((key, "MATERIALIZATION_BUDGET"))
-                            continue
-                        read_count += 1
-                        reserved_bytes += item.byte_count
-                        batch.append(item)
-                    if not batch:
-                        continue
-                    if prefetch:
-                        await prefetch(batch)
-                    for offset in range(0, len(batch), EVIDENCE_READ_CONCURRENCY):
-                        chunk = batch[offset:offset + EVIDENCE_READ_CONCURRENCY]
-                        values = await asyncio.gather(*(self._materialize(content_port, item) for item in chunk),
-                                                      return_exceptions=True)
-                        for item, result in zip(chunk, values, strict=True):
-                            if isinstance(result, BaseException):
-                                raise result
-                            value, received = result
-                            reserved_bytes -= item.byte_count - received
-                            if value is None:
-                                costs.pop(item.key)
-                                excluded.append((item.key, "MATERIALIZATION_FAILED"))
-                            else:
-                                materialized[item.key] = value
-                                costs[item.key] = value.cost
+                await load(pending)
 
         # 两次有界重选；单个组撤权不清空其他仍合法、可交付的证据。
         for attempt in range(3):
@@ -246,7 +283,8 @@ class KnowledgeEvidenceComposer:
                                          question_image_count=image_count)
         await self.recorder.record(run_ref, turn_ref, "MODEL_EVIDENCE_DELIVERY", delivery)
         parts = tuple({"label": label.label, "kind": materialized[label.evidence_key].input_kind,
-            "mime_type": items[label.evidence_key].mime_type, "data": materialized[label.evidence_key].data}
+            "mime_type": items[label.evidence_key].mime_type, "data": materialized[label.evidence_key].data,
+            **({"source_page": items[label.evidence_key].locators[0].page_no} if visual else {})}
             for label in labels.entries)
         model_started = time.monotonic()
         try:

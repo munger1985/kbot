@@ -1,6 +1,9 @@
 """只为检索图片的外观核验制作传输副本。原始证据、引用和精细解读不变。"""
 
 import base64
+from collections import OrderedDict
+from hashlib import sha256
+from threading import Lock
 from io import BytesIO
 
 from loguru import logger
@@ -12,6 +15,9 @@ _FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}
 _TARGET_BYTES = 48 * 1024
 _MIN_EDGE = 384
 _MAX_PIXELS = 12_000_000
+# 只缓存小副本，最多约 8 MiB；每次仍需提交原图，不能通过摘要读取。
+_COPIES = OrderedDict()
+_COPY_LOCK = Lock()
 
 
 def _copy_part(part, target):
@@ -27,6 +33,12 @@ def _copy_part(part, target):
         return part
     try:
         raw = base64.b64decode(data, validate=True)
+        cache_key = (sha256(raw).digest(), mime, target)
+        with _COPY_LOCK:
+            cached = _COPIES.get(cache_key)
+            if cached:
+                _COPIES.move_to_end(cache_key)
+                return {**part, "image_url": {**image, "url": cached}}
         with Image.open(BytesIO(raw), formats=(_FORMATS[mime],)) as source:
             if source.width * source.height > _MAX_PIXELS or source.is_animated:
                 return part
@@ -60,7 +72,14 @@ def _copy_part(part, target):
                         source.size, dimensions, len(raw), len(payload))
             encoded = base64.b64encode(payload).decode("ascii")
             output = "image/png" if transparent else "image/jpeg"
-            return {**part, "image_url": {**image, "url": f"data:{output};base64,{encoded}"}}
+            preview = f"data:{output};base64,{encoded}"
+            if len(preview) <= 65536:
+                with _COPY_LOCK:
+                    _COPIES[cache_key] = preview
+                    _COPIES.move_to_end(cache_key)
+                    if len(_COPIES) > 128:
+                        _COPIES.popitem(last=False)
+            return {**part, "image_url": {**image, "url": preview}}
     except (OSError, ValueError, Image.DecompressionBombError):
         return part
 

@@ -129,11 +129,31 @@ class RetrievalEngine:
                     trace.append(StageRecord("visual_priority", ranked_keys, ordered, ()))
                     ranked_keys = ordered
                     fused = visual + tuple(hit for hit in fused if hit.key not in visual_set)
+            if getattr(backend, "diversify_images", False):
+                # 确切原图优先；每个有效通道保留头部，再按融合顺序补足。只重排，不伪造分数。
+                directions = {c.channel_key: c.direction for c in planned_channels}
+                exact_names = {c.channel_key for c in planned_channels if c.kind == "NEAR_DUPLICATE"}
+                preferred = [c for c in channels if c.hits]
+                preferred.sort(key=lambda c: (c.channel_key not in exact_names,
+                                               directions[c.channel_key] != "IMAGE_TO_IMAGE"))
+                heads = [c.hits[rank].key for rank in range(2) for c in preferred if len(c.hits) > rank]
+                order = tuple(dict.fromkeys((*ranked_keys[:1], *heads, *ranked_keys)))
+                if query.image_handles:
+                    originals = [hit.key for c in preferred if c.channel_key in exact_names for hit in c.hits]
+                    order = tuple(dict.fromkeys((*originals, *order)))
+                trace.append(StageRecord("channel_heads", ranked_keys, order, ()))
+                ranked_keys = order
             require(set(initial) == set(ranked_keys), "融合丢失或伪造身份", stage="fusion")
             scores = {hit.key: hit.score for hit in fused}
             scope_exhausted = all(s.exhausted for s in statuses) and all(s.status == "COMPLETE" for s in statuses)
         for key in ranked_keys:
             self.binding.check_owner(key.owner_binding_ref)
+        if query.mode == QueryMode.RELEVANCE and getattr(backend, "diversify_images", False):
+            ordered = backend.distinct_images_first(ranked_keys)
+            require(len(ordered) == len(ranked_keys) and set(ordered) == set(ranked_keys),
+                    "图片重排必须保留全部候选身份", stage="fusion")
+            trace.append(StageRecord("distinct_images_first", ranked_keys, ordered, ()))
+            ranked_keys = ordered
         admitted = ranked_keys[:profile.candidate_budget]
         trace.append(StageRecord("candidate_budget", ranked_keys, admitted,
                      tuple((key, "CANDIDATE_BUDGET") for key in ranked_keys[len(admitted):])))
@@ -147,7 +167,11 @@ class RetrievalEngine:
                      tuple((key, "OUTPUT_TYPE_MISMATCH") for key in items if key not in legal)))
         items = {key: items[key] for key in legal}
         manifests, relation_failed = [], False
-        relation_anchors = legal[:query.requested_count] if primary_relations_only else legal
+        # 问答视觉核验的候选窗口与用户要求的展示数独立；原生排序及直接搜索不变。
+        window = query.requested_count
+        if primary_relations_only and getattr(backend, "diversify_images", False):
+            window = max(window, 12)
+        relation_anchors = legal[:window] if primary_relations_only else legal
         first_pages = {}
         batch = getattr(backend, "follow_relations_batch", None)
         if batch and relation_anchors:
