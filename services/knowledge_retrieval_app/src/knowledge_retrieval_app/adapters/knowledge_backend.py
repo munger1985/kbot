@@ -2,6 +2,9 @@
 
 from dataclasses import replace
 import json
+from time import monotonic
+
+from loguru import logger
 
 from knowledge_algorithms.contracts.cursor import CursorBinding
 from knowledge_algorithms.contracts.errors import require
@@ -36,6 +39,7 @@ class PublishedKnowledgeBackend:
         self.vector_batches, self.materialize = vector_batches, materialize
         self.candidate_filter = candidate_filter
         self.verify_query_image = None
+        self.diversify_images = False
         self.text_scan = None
         self.scan_policy = None
 
@@ -73,7 +77,21 @@ class PublishedKnowledgeBackend:
             binding, position_json=canonical_json({"last_key": hits[-1].stable_key})))
         return OrderedPage(snapshot, query.query_hash, hits, exhausted, continuation)
 
+    def distinct_images_first(self, keys):
+        """同图在其他页的来源仍可补位，不合并证据身份。"""
+        seen, unique, repeated = set(), [], []
+        for key in keys:
+            item = self.items[key]
+            if item.mime_type.startswith("image/"):
+                if item.content_hash in seen:
+                    repeated.append(key)
+                    continue
+                seen.add(item.content_hash)
+            unique.append(key)
+        return tuple(unique + repeated)
+
     async def search_channel(self, request, scope, snapshot):
+        started = monotonic()
         await self.check(scope, snapshot)
         image_hash, visual_hash = None, None
         if request.channel.kind == "NEAR_DUPLICATE":
@@ -117,6 +135,13 @@ class PublishedKnowledgeBackend:
                 except Exception:
                     # 可选扫描故障不能清空 BM25 命中；故障状态必须向调用方可见。
                     scan_complete, scan_reason = False, "TEXT_SCAN_FAILED"
+        total = len(hits)
+        if self.diversify_images:
+            by_key = {hit.key: hit for hit in hits}
+            hits = tuple(by_key[key] for key in self.distinct_images_first(by_key))
+            logger.info("图片通道 | channel={} | hits={} | limit={} | truncated={} | top={} | duration_ms={:.1f}",
+                        request.channel.channel_key, total, request.channel.limit, max(0, total - request.channel.limit),
+                        [hit.key.stable_key[:12] for hit in hits[:6]], (monotonic() - started) * 1000)
         spec = request.channel.representation_spec
         return (ChannelShard(request.channel.channel_key, request.channel.signal_family,
             spec.space_id if spec else request.channel.kind.lower() + "/v1",

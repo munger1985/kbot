@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from hashlib import sha256
 import math
 
 import numpy as np
@@ -35,8 +36,15 @@ def prepare_maxsim(request: ChannelRequest) -> Callable[[Representation], Awaita
     # 限制得分缓冲区和每个取消检查点之间的乘加工作量。
     tile = min(256, max(1, math.isqrt(16_777_216 // spec.dimension)))
 
+    # 仅在本通道、本次查询内复用完全相同的有效矩阵；不假设同图的两次编码必然相等。
+    scores = {}
+
     async def score(representation: Representation) -> float:
         document = _active_rows(representation, spec)
+        digest = sha256(document.data).digest()
+        if digest in scores:
+            await asyncio.sleep(0)
+            return scores[digest]
         maxima = np.full(len(query), -np.inf)
         for i in range(0, len(query), tile):
             query_rows = query[i:i + tile]
@@ -53,6 +61,7 @@ def prepare_maxsim(request: ChannelRequest) -> Callable[[Representation], Awaita
         except (OverflowError, ValueError) as exc:
             raise AlgorithmError(ErrorCode.INVALID_CONTRACT, "MaxSim 合计溢出", stage="maxsim") from exc
         require(math.isfinite(total), "MaxSim 合计溢出", stage="maxsim")
+        scores[digest] = total
         return total
 
     return score

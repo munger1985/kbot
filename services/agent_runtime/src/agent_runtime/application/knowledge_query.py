@@ -87,6 +87,9 @@ async def plan_knowledge_query(*, text, image_handles, model, prompt, client, au
     question_data = {"question": text, "image_count": len(image_handles), "schema": schema.model_json_schema()}
     if independent_modalities and image_handles:
         question_data["image_source"] = "CURRENT_TURN_ATTACHMENTS"
+        prompt += ("\n查找附件原图、完整图、相似图或只提供局部图片和简短标题时，image_action=FIND；"
+                   "核对画面时填 VERIFY；图文联合解读填 EXPLAIN。以上均须包含 FIGURE。"
+                   "仅定位截图中的文字段落时选 TEXT，image_action=null。")
         prompt += "\n有 image_source 时，图片指本轮实际附件，不从其他回答或来源推断图片主题。"
     if text_input and original_question and original_question != text:
         question_data["original_question"] = original_question
@@ -99,6 +102,11 @@ async def plan_knowledge_query(*, text, image_handles, model, prompt, client, au
     raw = response["choices"][0]["message"]["content"]
     require(type(raw) is str, "知识规划模型未返回 JSON 文本")
     plan = schema.model_validate_json(raw)
+    if independent_modalities and image_handles and plan.mode == "RELEVANCE" and plan.image_action:
+        outputs = list(dict.fromkeys([*plan.output_types, "FIGURE"]))
+        if plan.image_action == "EXPLAIN" and "TEXT" not in outputs:
+            outputs.append("TEXT")
+        plan = plan.model_copy(update={"output_types": outputs})
     if text_input:
         output_types = list(dict.fromkeys(plan.output_types)) or ["TEXT", "TABLE"]
         # MIXED 是不限制类型的通配符，非明确找图信号；精确筛选仍按原合同执行。

@@ -77,7 +77,8 @@ class AppKnowledgeComposerSkill:
             if images:
                 ocr_model = models.get("query_ocr")
                 # 正文寻源已在检索前读图；视觉回答无需再次 OCR。同样保留纯 OCR 和逐字转写路径。
-                already_read = bool(wrapper.image_text_phrases and not wrapper.transcription_requested)
+                already_read = bool(not wrapper.transcription_requested and (
+                    wrapper.image_text_phrases or wrapper.transcription_requested is False and models.get("query_vlm")))
                 if ocr_model is not None and self.question_ocr_reader is not None and not already_read:
                     images = await self.question_ocr_reader(context, images)
                     model_input["ocr_model_snapshot_ref"] = ocr_model["config_fingerprint"]

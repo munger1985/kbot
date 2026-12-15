@@ -23,7 +23,7 @@ from agent_runtime.adapters.knowledge_ocr import read_question_images
 from agent_runtime.adapters.knowledge_recorder import RuntimeKnowledgeArtifactRecorder
 from agent_runtime.application.knowledge_delivery import IMAGE_EVIDENCE_MIME_TYPES, KnowledgeEvidenceComposer, QuestionImage
 from agent_runtime.application.knowledge_image_query import (
-    IMAGE_SOURCE_ANSWER_RULE, knowledge_question, needs_image_text, read_visual_query_text, with_image_text,
+    IMAGE_SOURCE_ANSWER_RULE, knowledge_question, needs_image_text, plan_with_image_text, read_visual_query_text, with_image_text,
 )
 from .knowledge import KnowledgeExecutionBinding, freeze_knowledge_context
 
@@ -107,28 +107,32 @@ class RuntimeKnowledgeIntegration:
         client = KnowledgeModelBindingClient(base_url=config.base_url, audience=config.audience,
             caller_service=self.caller, timeout_seconds=config.timeout_seconds)
         models = context.config_snapshot["agent"]["models"]
-        planned = await plan_knowledge_query(text=text, image_handles=handles,
+        planning = plan_knowledge_query(text=text, image_handles=handles,
             model=models["context_llm"], prompt=prompt.content,
             client=client, auth_context=auth_context,
             independent_modalities=is_knowledge_chat,
             original_question=context.original_input,
             classify_transcription=is_knowledge_chat and "query_ocr" in models)
+        async def recognize():
+            recognized = await self.ocr_question_images(context, images) if models.get("query_ocr") else images
+            texts = [image.ocr_text for image in recognized]
+            unreadable = [i for i, text in enumerate(texts) if not text.strip()]
+            if unreadable and models.get("query_vlm"):
+                endpoint = self.settings.vlm
+                vision = KnowledgeModelBindingClient(base_url=endpoint.base_url, audience=endpoint.audience,
+                    caller_service=self.caller, timeout_seconds=endpoint.timeout_seconds)
+                read_back = await read_visual_query_text(tuple((images[i].mime_type, images[i].data) for i in unreadable),
+                    client=vision, model=models["query_vlm"], auth_context=auth_context)
+                for index, value in zip(unreadable, read_back):
+                    texts[index] = value
+            return texts
+
+        planned, texts = await plan_with_image_text(planning, recognize() if is_knowledge_chat and images else None)
         if isinstance(planned, PlannedImageLookup):
             return planned
         query = planned.query if isinstance(planned, PlannedImageQuery) else planned
         if not is_knowledge_chat or not needs_image_text(query) or getattr(planned, "transcription_requested", False):
             return planned
-        recognized = await self.ocr_question_images(context, images) if models.get("query_ocr") else images
-        texts = [image.ocr_text for image in recognized]
-        unreadable = [i for i, text in enumerate(texts) if not text.strip()]
-        if unreadable and models.get("query_vlm"):
-            endpoint = self.settings.vlm
-            vision = KnowledgeModelBindingClient(base_url=endpoint.base_url, audience=endpoint.audience,
-                caller_service=self.caller, timeout_seconds=endpoint.timeout_seconds)
-            read_back = await read_visual_query_text(tuple((images[i].mime_type, images[i].data) for i in unreadable),
-                client=vision, model=models["query_vlm"], auth_context=auth_context)
-            for index, value in zip(unreadable, read_back):
-                texts[index] = value
         query = with_image_text(query, texts)
         return replace(planned, query=query) if isinstance(planned, PlannedImageQuery) else query
 

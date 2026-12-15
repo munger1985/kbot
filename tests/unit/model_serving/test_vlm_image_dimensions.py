@@ -84,6 +84,9 @@ def test_verification_copy_preserves_aspect_ratio_and_original_data():
     part = {"type": "image_url", "image_url": {"url": original_url}}
     messages = [{"role": "user", "content": [{"type": "text", "text": "[D1]"}, part]}]
     result = verification_messages(messages)
+    from unittest.mock import patch
+    with patch("PIL.Image.open", side_effect=AssertionError("命中副本缓存后不应重复解码")):
+        assert verification_messages(messages) == result
     assert result[0]["content"][0] == messages[0]["content"][0]
     assert messages[0]["content"][1]["image_url"]["url"] == original_url
     url = result[0]["content"][1]["image_url"]["url"]
