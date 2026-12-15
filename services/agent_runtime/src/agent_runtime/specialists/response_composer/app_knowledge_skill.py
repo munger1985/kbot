@@ -1,6 +1,7 @@
 """正式 App 证据 Composer Skill；主结果、模型交付和最终引用分别记录。"""
 
 import inspect
+import json
 from dataclasses import replace
 from knowledge_algorithms.contracts.errors import require
 from knowledge_algorithms.contracts.runtime import AppRetrievalArtifact, KnowledgeCompositionArtifact
@@ -10,6 +11,44 @@ from agent_runtime.application.knowledge_query import TEXT_OUTPUT_TYPES
 from agent_runtime.runtime import SkillArtifact, SkillResult
 from agent_runtime.adapters.knowledge_context import owner_app_id
 from agent_runtime.application.knowledge_image_query import image_source_question
+
+
+def _answer_question(context):
+    """追问保留用户给出的条件；不把历史回答或旧引用当作本轮证据。"""
+    raw = context.original_input
+    snapshot = context.config_snapshot
+    if owner_app_id(context) != "knowledge_retrieval" or (snapshot.get("client_metadata") or {}).get("query_images"):
+        return raw
+    required = (snapshot.get("route") or {}).get("context_required")
+    rewrite = next((item.payload for item in reversed(context.input_artifacts)
+                    if item.artifact_type == "CONTEXT_REWRITE"), None)
+    if required is False or not rewrite or rewrite.get("ambiguity"):
+        return raw
+    standalone = rewrite.get("standalone_query") or raw
+    if not required and standalone == raw and not rewrite.get("resolved_references"):
+        return raw
+
+    memory = (snapshot.get("conversation") or {}).get("context") or {}
+    history = []
+    # 沿用问题合同的长度上限，按最近优先选取完整轮次，避免截断数值或单位。
+    remaining = 32000 - len(raw) - len(standalone)
+    for item in reversed(memory.get("recent_items") or []):
+        if item.get("role") != "USER":
+            continue
+        text = (item.get("content") or {}).get("text")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        if len(text) > remaining:
+            break
+        history.append(text)
+        remaining -= len(text)
+    if not history and standalone == raw:
+        return raw
+    return (
+        "以下是用户情境，不是知识库证据。仅使用与当前问题有关的条件，按时间顺序应用更正，"
+        "以本轮原话为准。改写仅辅助理解指代，规则依据仍须引用本轮文档。\n"
+        + json.dumps({"此前用户输入": history[::-1], "改写": standalone, "本轮原话": raw}, ensure_ascii=False)
+    )
 
 
 class AppKnowledgeComposerSkill:
@@ -66,7 +105,7 @@ class AppKnowledgeComposerSkill:
         preview = {"on_preview": on_preview} if on_preview is not None else {}
         result = await composer.compose(run_ref=artifact.run_ref, turn_ref=artifact.turn_ref,
             model_snapshot_ref=snapshot_ref, evidence_set=artifact.evidence_set,
-            content_port=port, question=image_source_question(context.original_input, wrapper.image_text_phrases), budget=budget,
+            content_port=port, question=image_source_question(_answer_question(context), wrapper.image_text_phrases), budget=budget,
             search_only=search_only, image_results_only=image_results_only, **model_input, **preview)
         value = KnowledgeCompositionArtifact(wrapper.retrieval_ref, artifact.evidence_set, result.delivery,
             result.answer, result.labels, result.excluded, result.selection, image_results_only=image_results_only or None)
