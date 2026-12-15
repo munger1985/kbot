@@ -13,6 +13,11 @@ from ..retrieval.fusion import ChannelShard, FusedHit
 from ..retrieval.selection import CandidateTargetMatch, CoverageTarget, PayloadCost, SelectionResult
 
 
+# 内部正文批读按原始 UTF-8 字节计费，预留 JSON 转义和响应元数据空间。
+TEXT_BATCH_BYTES = 1024 * 1024
+TEXT_BATCH_ITEMS = 128
+
+
 @dataclass(frozen=True, slots=True)
 class ChannelSpec:
     channel_key: str

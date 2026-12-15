@@ -124,6 +124,7 @@ class RuntimeBusinessTests(unittest.IsolatedAsyncioTestCase):
     async def test_text_input_preserves_structured_result_modality_and_count(self):
         examples = (
             ("找一张蓝天白云下的厂区航拍", ["PHOTO"], ("PHOTO", "FIGURE"), 1),
+            ("同一统计期又发生一次故障，平均是多少？", ["MIXED"], ("TEXT", "TABLE"), 10),
             ("找一张厂区图", ["PHOTO", "FIGURE"], ("PHOTO", "FIGURE"), 1),
             ("解释一下图 1 表达的流程", ["TEXT", "TABLE"], ("TEXT", "TABLE"), 10),
             ("找两张厂区图并附上出处说明", ["FIGURE", "TEXT"], ("FIGURE", "TEXT"), 2),

@@ -275,6 +275,62 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             evidence_set=self.evidence, content_port=self.port, question="问题", budget=PayloadCost(10000,10,10000),
             **kwargs)
 
+    async def test_prefetch_respects_byte_limit_and_rejects_replaced_keys(self):
+        from agent_runtime.adapters.app_knowledge import AppEvidenceContentPort
+        from knowledge_algorithms.contracts.retrieval import TEXT_BATCH_BYTES
+        await self.setup_evidence(owner="knowledge_retrieval")
+        items = [replace(item, byte_count=TEXT_BATCH_BYTES // 2 + 1) for item in self.evidence.evidence]
+        client = SimpleNamespace(owner="knowledge_retrieval", read_text_batch=AsyncMock(side_effect=[
+            {"items": [{"stable_key": item.key.stable_key, "text": None}]} for item in items]))
+        port = AppEvidenceContentPort(client=client, auth_context=None, retrieval_ref="current",
+                                      evidence_set=self.evidence)
+        await port.prefetch_text(items)
+        self.assertEqual(client.read_text_batch.await_count, 2)
+        client.read_text_batch = AsyncMock(return_value={"items": [
+            {"stable_key": items[1].key.stable_key, "text": "wrong"}]})
+        with self.assertRaises(AlgorithmError):
+            await port.prefetch_text(items[:1])
+
+    async def test_batch_matches_streamed_evidence_order_and_citations(self):
+        from agent_runtime.adapters.app_knowledge import AppEvidenceContentPort
+        await self.setup_evidence(owner="knowledge_retrieval")
+        backend = FakeBackend(owner="knowledge_retrieval")
+        keys = [backend.add(f"{i:03}", cost=3) for i in range(95)]
+        backend.rows = {"lexical": tuple((key, 100 - i) for i, key in enumerate(keys))}
+        profile = retrieval_profile(max_primary_count=100, payload_budget=PayloadCost(10000, 0, 10000))
+        self.evidence = await RetrievalEngine(backend, None).retrieve(
+            QueryInput(QueryMode.RELEVANCE, 95, ("TEXT",), text="x"), backend.scope, profile)
+        self.composer.max_items = 100
+        values = {key.stable_key: f"{i:03}" for i, key in enumerate(keys)}
+        reads = []
+
+        async def content(key, *, max_bytes):
+            reads.append(key)
+            yield values[key.stable_key].encode()
+
+        self.port.content = content
+        baseline = await self.compose()
+        self.assertEqual(len(reads), 95)
+        parts = self.gateway.calls[-1]["evidence_parts"]
+
+        async def batch(ref, stable_keys, **kwargs):
+            return {"items": [{"stable_key": key, "text": values[key]} for key in stable_keys]}
+
+        client = SimpleNamespace(owner="knowledge_retrieval", read_text_batch=AsyncMock(side_effect=batch))
+        port = AppEvidenceContentPort(client=client, auth_context=None, retrieval_ref="current",
+                                      evidence_set=self.evidence)
+        port.revalidate = self.port.revalidate
+        self.port = port
+        result = await self.compose()
+        self.assertEqual(client.read_text_batch.await_count, 1)
+        self.assertEqual(result.delivery, baseline.delivery)
+        self.assertEqual(result.answer, baseline.answer)
+        self.assertEqual(self.gateway.calls[-1]["evidence_parts"], parts)
+        values[keys[0].stable_key] = "bad"
+        partial = await self.compose()
+        self.assertIn((keys[0], "MATERIALIZATION_FAILED"), partial.excluded)
+        self.assertEqual(len(self.gateway.calls[-1]["evidence_parts"]), 94)
+
     async def test_actual_text_bytes_sent_and_ordered_citations_audited(self):
         await self.setup_evidence()
         result = await self.compose()

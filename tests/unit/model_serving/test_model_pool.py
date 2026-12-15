@@ -54,6 +54,26 @@ class _Pool(BaseModelPool[dict]):
 
 
 class ModelPoolTest(unittest.IsolatedAsyncioTestCase):
+    async def test_warmed_model_residency_does_not_prevent_explicit_unload(self):
+        from unittest.mock import AsyncMock
+        pool = _Pool()
+        identity = EMBEDDING_ID
+        pool._fetch_available_models = AsyncMock(return_value=[{"model_id": identity}])
+        await pool.warmup()
+        pool.keep_resident = True
+        pool._last_used[str(identity)] = -10000
+        await pool._perform_health_checks()
+        await pool.load_model(identity)
+        self.assertEqual(pool.start_count[identity], 1)
+        await pool.unload_model(identity)
+        await pool.load_model(identity)
+        self.assertEqual(pool.start_count[identity], 2)
+        pool.keep_resident = False
+        pool._last_used[str(identity)] = -10000
+        await pool._perform_health_checks()
+        await pool.load_model(identity)
+        self.assertEqual(pool.start_count[identity], 3)
+
     async def test_frozen_models_check_catalog_and_loaded_instance(self):
         pool = _Pool()
         identity = EMBEDDING_ID
