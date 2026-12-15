@@ -101,7 +101,7 @@ class RuntimeKnowledgeIntegration:
             handles.append(result["image_handle"])
         is_knowledge_chat = scope.owner_binding_ref == "knowledge_retrieval"
         text = knowledge_question(context, use_current_images=is_knowledge_chat and bool(images))
-        from agent_runtime.application.knowledge_query import PlannedImageQuery, plan_knowledge_query
+        from agent_runtime.application.knowledge_query import PlannedImageLookup, PlannedImageQuery, plan_knowledge_query
         prompt = await self.prompts.resolve("agent_runtime.knowledge_query_plan")
         config = self.settings.llm
         client = KnowledgeModelBindingClient(base_url=config.base_url, audience=config.audience,
@@ -113,6 +113,8 @@ class RuntimeKnowledgeIntegration:
             independent_modalities=is_knowledge_chat,
             original_question=context.original_input,
             classify_transcription=is_knowledge_chat and "query_ocr" in models)
+        if isinstance(planned, PlannedImageLookup):
+            return planned
         query = planned.query if isinstance(planned, PlannedImageQuery) else planned
         if not is_knowledge_chat or not needs_image_text(query) or getattr(planned, "transcription_requested", False):
             return planned

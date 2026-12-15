@@ -12,6 +12,12 @@ from platform_core.contracts.knowledge_app import KnowledgePredicate, KnowledgeO
 TEXT_OUTPUT_TYPES = frozenset({"TEXT", "TABLE"})
 
 
+@dataclass(frozen=True, slots=True)
+class PlannedImageLookup:
+    """只返回候选图和出处，不把外观核验当成检索的前置条件。"""
+    query: QueryInput
+
+
 class KnowledgeQueryPlan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     mode: Literal["RELEVANCE", "FILTERED_ORDER", "EXHAUSTIVE"]
@@ -21,6 +27,7 @@ class KnowledgeQueryPlan(BaseModel):
     combination: Literal["ANY", "ALL", "COMPOSED"] | None
     predicates: list[KnowledgePredicate] = Field(max_length=20)
     order_by: list[KnowledgeOrder] = Field(max_length=4)
+    image_action: Literal["FIND", "VERIFY", "EXPLAIN"] | None = None
 
     def compile(self, handles, *, independent_modalities=False):
         ordering = tuple(OrderBy(row.field, row.descending) for row in self.order_by)
@@ -64,6 +71,9 @@ async def plan_knowledge_query(*, text, image_handles, model, prompt, client, au
             "仅提到图片或图号、但没有要求返回图片时，默认只查 TEXT 和 TABLE。"
             "普通解释、计算和追问只选 TEXT 和 TABLE，不因来源是 PDF 而选择图片。"
             "图文混合需求须列出具体图片类型和文字类型，不使用 MIXED 代替。"
+            "仅找图、展示图片或出处时 image_action=FIND，主题描述本身不是核验要求。"
+            "需要逐项确认画面条件是否成立时填 VERIFY；需要解释、比较、读图推理时填 EXPLAIN，"
+            "并同时返回文字与具体图片类型。非图片任务填 null。"
             "相关性检索必须给出保留用户限制的文本检索词。"
         )
     if independent_modalities and image_handles:
@@ -98,7 +108,13 @@ async def plan_knowledge_query(*, text, image_handles, model, prompt, client, au
         if plan.mode == "RELEVANCE" and "PHOTO" in output_types and "FIGURE" not in output_types:
             # PDF 内嵌照片也以 FIGURE 入索引。只扩展语义召回候选，不改精确类型筛选。
             output_types.append("FIGURE")
+        if (plan.image_action == "EXPLAIN" and plan.mode == "RELEVANCE"
+                and set(output_types).isdisjoint(TEXT_OUTPUT_TYPES)):
+            output_types.append("TEXT")
         plan = plan.model_copy(update={"output_types": output_types, "combination": None,
             "text": ((plan.text or "").strip() or text) if plan.mode == "RELEVANCE" else None})
     query = plan.compile(image_handles, independent_modalities=independent_modalities)
+    if (text_input and plan.image_action == "FIND"
+            and set(query.output_types).isdisjoint(TEXT_OUTPUT_TYPES | {"MIXED"})):
+        return PlannedImageLookup(query)
     return PlannedImageQuery(query, plan.transcription_requested) if isinstance(plan, VisualKnowledgeQueryPlan) else query

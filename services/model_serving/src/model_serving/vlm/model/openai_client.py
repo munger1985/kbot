@@ -1,4 +1,6 @@
+import asyncio
 import re
+from time import monotonic
 from typing import Any, AsyncGenerator
 from openai import AsyncOpenAI, APIError, BadRequestError
 from loguru import logger
@@ -136,17 +138,33 @@ class OpenAIVLM(BaseVLM[OpenAIVLMConfig]):
             if _key in api_params and api_params[_key] == 0.0:
                 del api_params[_key]
 
+        client = self._openai_client
+        timeout = kwargs.get("timeout")
+        if timeout is not None:
+            # 调用方已设置本轮等待预算。仅覆盖本次请求，不修改共享模型或在 SDK 内叠加重试。
+            client = client.with_options(timeout=min(timeout, self.config.timeout), max_retries=0)
+        started = monotonic()
         try:
-            logger.debug(f"🚀 VLM inference started: {self.model_name} (Stream={stream})")
-            response = await self._openai_client.chat.completions.create(**api_params)  # type: ignore
+            logger.info("视觉推理发往上游 | model={} | stream={} | timeout_s={} | retries={}",
+                        self.model_name, stream, min(timeout, self.config.timeout) if timeout else self.config.timeout,
+                        0 if timeout is not None else self.config.max_retries)
+            response = await client.chat.completions.create(**api_params)
+            logger.info("视觉推理上游已响应 | model={} | stream={} | duration_ms={:.1f}",
+                        self.model_name, stream, (monotonic() - started) * 1000)
             return response
+        except asyncio.CancelledError:
+            logger.warning("等待视觉推理上游响应时取消 | model={} | duration_ms={:.1f}",
+                           self.model_name, (monotonic() - started) * 1000)
+            raise
         except APIError as e:
             if _is_qwen_image_dimensions_error(self.config.provider, e):
                 raise VLMImageDimensionsUnsupported("视觉模型不接受图像尺寸") from None
-            logger.error(f"❌ OpenAI API error: {e.code} - {e.message}")
+            logger.error("视觉推理上游调用失败 | model={} | error_type={} | cause={} | status={} | duration_ms={:.1f}",
+                         self.model_name, type(e).__name__, type(e.__cause__).__name__,
+                         getattr(e, "status_code", None), (monotonic() - started) * 1000)
             raise
         except Exception as e:
-            logger.error(f"💥 Unexpected error during VLM inference: {str(e)}")
+            logger.error("视觉推理异常 | error_type={}", type(e).__name__)
             raise
 
     def _validate_messages(self, messages: list[dict[str, Any]]) -> bool:

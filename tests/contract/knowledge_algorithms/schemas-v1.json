@@ -2984,6 +2984,17 @@
           ]
         },
         "required": false
+      },
+      {
+        "name": "image_lookup_only",
+        "type": {
+          "container": "UnionType",
+          "args": [
+            "bool",
+            "NoneType"
+          ]
+        },
+        "required": false
       }
     ],
     "KnowledgeCompositionArtifact": [

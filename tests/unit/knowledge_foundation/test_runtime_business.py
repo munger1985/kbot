@@ -121,6 +121,24 @@ class RuntimeBusinessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.infer.await_count, 1)
         self.assertEqual(client.infer.await_args.kwargs["payload"]["expected_revision"], revision)
 
+    async def test_image_action_only_shortcuts_pure_image_lookup(self):
+        from agent_runtime.application.knowledge_query import PlannedImageLookup
+        for action, outputs, shortcut in [
+            ("FIND", ["FIGURE"], True), ("VERIFY", ["FIGURE"], False),
+            ("EXPLAIN", ["FIGURE"], False), ("FIND", ["TEXT", "FIGURE"], False),
+        ]:
+            plan = self.query_plan(output_types=outputs, image_action=action, requested_count=3)
+            client = SimpleNamespace(json=AsyncMock(return_value={"choices": [{"message": {
+                "content": plan.model_dump_json()}}]}))
+            value = await plan_knowledge_query(text="图片", image_handles=(), original_question="图片",
+                model={"model_id": str(ID), "max_tokens": 1234}, prompt="合成查询编译",
+                client=client, auth_context=None, independent_modalities=True)
+            self.assertEqual(isinstance(value, PlannedImageLookup), shortcut)
+            query = value.query if shortcut else value
+            self.assertEqual(query.requested_count, 3)
+            if action == "EXPLAIN":
+                self.assertIn("TEXT", query.output_types)
+
     async def test_text_input_preserves_structured_result_modality_and_count(self):
         examples = (
             ("找一张蓝天白云下的厂区航拍", ["PHOTO"], ("PHOTO", "FIGURE"), 1),

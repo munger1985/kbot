@@ -92,7 +92,7 @@ class AppKnowledgeComposerSkill:
             image_results_only = visual_results and not (outputs & (TEXT_OUTPUT_TYPES | {"MIXED"}))
             text_only = not visual_results or not models.get("query_vlm")
             # 没有看图模型时保留受控的图片主结果，不让纯文本模型代替看图。
-            search_only = search_only or (image_results_only and text_only)
+            search_only = search_only or (image_results_only and (text_only or bool(wrapper.image_lookup_only)))
         snapshot_ref = configuration["model_snapshot_ref"]
         if text_only:
             text_model = models.get("composer_llm")
