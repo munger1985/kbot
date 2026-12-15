@@ -44,6 +44,21 @@ def oci_openai_api_base(raw: Any) -> str:
     return endpoint
 
 
+def oci_gemini_api_base(raw: Any) -> str:
+    """Gemini 仅通过 OCI Generative AI 的 HTTPS 兼容端点调用。"""
+    endpoint = oci_openai_api_base(raw)
+    parsed = urlsplit(endpoint)
+    host = parsed.hostname or ""
+    if (
+        parsed.scheme != "https"
+        or not host.startswith("inference.generativeai.")
+        or not host.endswith(".oci.oraclecloud.com")
+        or parsed.path not in {"/openai/v1", "/20231130/actions/v1"}
+    ):
+        raise ValueError("OCI Gemini 需要 OCI Generative AI 的 HTTPS 端点，路径为 /openai/v1 或 /20231130/actions/v1")
+    return endpoint
+
+
 def _oci_signer(config: dict[str, Any]):
     import oci
 
@@ -120,6 +135,7 @@ def public_model_params(raw: Any) -> dict[str, Any]:
 
 __all__ = [
     "ModelConfigOciAuth",
+    "oci_gemini_api_base",
     "oci_openai_api_base",
     "oci_sdk_service_endpoint",
     "public_model_params",

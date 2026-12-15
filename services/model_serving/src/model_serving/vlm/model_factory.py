@@ -25,7 +25,8 @@ def create_vlm_model(config: VLMConfig) -> BaseVLM:
     # 1. OpenAI-compatible API interfaces (Qwen-VL API, GPT-4V, etc.)
     openai_vlm_providers = [
         VLMProvider.API_QWEN.value, 
-        VLMProvider.CHATGPT.value
+        VLMProvider.CHATGPT.value,
+        VLMProvider.OCI_GEMINI.value,
     ]
     
     if provider in openai_vlm_providers:

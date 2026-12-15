@@ -255,7 +255,9 @@ import { mountPlatformMenu } from "./platform-menu.js?v=20261125_platform_menu";
     const endpointField = option?.required_fields?.includes("api_endpoint");
     element("model-api-key-field").hidden = !keyField;
     element("model-api-key").disabled = !keyField;
-    element("model-api-key-label").textContent = oci ? "OCI API Token（令牌模式）" : "API Key / Token";
+    element("model-api-key-label").textContent = option?.provider === "oci_gemini"
+      ? "OCI Generative AI API Key（Gemini）"
+      : oci ? "OCI API Token（令牌模式）" : "API Key / Token";
     element("model-endpoint-field").hidden = !endpointField;
     element("model-api-endpoint").disabled = !endpointField;
     element("model-oci-endpoint-help").hidden = !oci;
