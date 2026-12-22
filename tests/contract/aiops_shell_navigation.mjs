@@ -11,12 +11,12 @@ const permissions = [
   "aiops:agent_manage", "aiops:plan_manage", "aiops:api_key_manage",
 ];
 
-function setup(page, allowed = permissions, domain = { domain_id: 87, domain_name: "生产运维空间" }, roles = []) {
+function setup(page, allowed = permissions, domain = { domain_id: 87, domain_name: "生产运维空间" }, roles = [], search = "") {
   const document = {
     body: { dataset: { page } },
     querySelectorAll: () => [],
   };
-  const context = { document, addEventListener() {} };
+  const context = { document, URLSearchParams, location: { search }, addEventListener() {} };
   // 只在隔离 VM 暴露真实函数，生产脚本不增加测试入口。
   runInNewContext(source.replace("globalThis.KBotAIOpsShell = {", "globalThis.navigationContract = { shellMarkup, bindNavigationGroups }; globalThis.KBotAIOpsShell = {"), context);
   const markup = context.navigationContract.shellMarkup({ permissions: allowed, roles, ...domain });
@@ -89,6 +89,8 @@ test("Agent 工作台固定入口默认不展开业务分组，可独立打开�
   const app = setup("chat");
   assert.deepEqual(app.openKeys(), []);
   assert.match(app.markup, /business-nav-pinned[\s\S]*?aria-current="page"/);
+  assert.match(app.markup, /<strong>运维工作<\/strong><\/span><span class="business-nav-group-chevron">/);
+  assert.doesNotMatch(app.markup, /business-nav-group-count|aria-label="\d+ 个功能"/);
   app.click("operations-work");
   assert.deepEqual(app.openKeys(), ["operations-work"]);
   app.click("knowledge-assets");
@@ -175,6 +177,14 @@ test("固定入口与组内链接都保留源模板的图标结构，当前主�
   for (const [, content] of links) {
     assert.match(content, /<span class="nav-item-icon"><svg[^>]*>[\s\S]*?<path d="[^"]+"/);
     assert.match(content, /<span class="nav-item-label">/);
+  }
+});
+
+test("两类用户共用数据保护入口，没有独立演练配置链接", () => {
+  for (const granted of [permissions, ["aiops:use"]]) {
+    const view = setup("data-protection", granted);
+    assert.doesNotMatch(view.markup, /data-protection\.html\?mode=config|恢复演练配置/);
+    assert.match(view.markup, /href="\.\/data-protection\.html" aria-current="page"/);
   }
 });
 

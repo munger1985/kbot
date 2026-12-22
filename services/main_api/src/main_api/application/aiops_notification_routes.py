@@ -11,6 +11,9 @@ AIOPS_OUTPUT_EVENTS = frozenset({
     "aiops.output_job.started", "aiops.output_job.failed", "aiops.case.draft_ready", "aiops.report.ready",
 })
 AIOPS_RESOURCE_EVENTS = {
+    "aiops.business_system.backup_ssh_host_changed": ("aiops_business_system", "aiops.business_system.lifecycle", "business_system_id"),
+    "aiops.business_system.offline": ("aiops_business_system", "aiops.business_system.lifecycle", "business_system_id"),
+    "aiops.business_system.reonline": ("aiops_business_system", "aiops.business_system.lifecycle", "business_system_id"),
     "aiops.situation.detected": ("aiops_situation", "aiops.situation.detail", "situation_id"),
     "aiops.situation.escalated": ("aiops_situation", "aiops.situation.detail", "situation_id"),
     "aiops.situation.recovered": ("aiops_situation", "aiops.situation.detail", "situation_id"),

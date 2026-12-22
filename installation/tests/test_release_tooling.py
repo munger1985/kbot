@@ -118,14 +118,15 @@ class ReleaseToolingTest(unittest.TestCase):
         dependencies = set(pyproject["project"]["dependencies"])
         self.assertIn("kbot-platform-clients==4.0.0", dependencies)
 
-    def test_knowledge_core_declares_tokenizer_dependency(self) -> None:
+    def test_knowledge_core_declares_neutral_algorithms_dependency(self) -> None:
         pyproject = release.tomllib.loads(
             (ROOT / "services/knowledge_core/pyproject.toml").read_text(
                 encoding="utf-8"
             )
         )
         dependencies = set(pyproject["project"]["dependencies"])
-        self.assertIn("jieba==0.42.1", dependencies)
+        # 解析与检索合同已归入中立算法包，内置分词不再依赖 jieba。
+        self.assertIn("kbot-knowledge-algorithms==4.0.0", dependencies)
 
     def test_runtime_config_uses_compose_dns_for_every_endpoint(self) -> None:
         values = self._values(Path("/tmp/oracle"), Path("/tmp/master"))
@@ -192,6 +193,13 @@ class ReleaseToolingTest(unittest.TestCase):
             ROOT / "installation/common/docker/nginx.conf.template"
         ).read_text(encoding="utf-8")
         self.assertIn("absolute_redirect off;", template)
+
+    def test_ui_notification_regex_quotes_nginx_braces(self) -> None:
+        template = (
+            ROOT / "installation/common/docker/nginx.conf.template"
+        ).read_text(encoding="utf-8")
+        self.assertIn('location ~ "^/notifications/open/([0-9a-fA-F-]{36})$" {', template)
+        self.assertNotIn("location ~ ^/notifications/open/", template)
 
     def test_version_labels_follow_expensive_image_layers(self) -> None:
         python_dockerfile = (

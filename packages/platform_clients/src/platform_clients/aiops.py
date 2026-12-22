@@ -983,6 +983,24 @@ class AIOpsManagementClient(_BaseAIOpsClient):
             query["resource_type_key"] = resource_type_key
         return await self._json("GET", f"{self._CONFIG}/managed-resources?{urlencode(query)}", auth_context=auth_context)
 
+    async def get_managed_resource_ssh(self, resource_id: UUID, *, auth_context: AuthContext) -> dict[str, Any]:
+        return await self._json("GET", f"{self._CONFIG}/managed-resources/{resource_id}/ssh", auth_context=auth_context)
+
+    async def save_managed_resource_ssh(self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext) -> dict[str, Any]:
+        return await self._json("PUT", f"{self._CONFIG}/managed-resources/{resource_id}/ssh", payload=payload, auth_context=auth_context)
+
+    async def test_managed_resource_ssh(self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext) -> dict[str, Any]:
+        return await self._json("POST", f"{self._CONFIG}/managed-resources/{resource_id}/ssh/test-connection",
+                                payload=payload, auth_context=auth_context)
+
+    async def preview_managed_resource_ssh_key(self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext) -> dict[str, Any]:
+        return await self._json("POST", f"{self._CONFIG}/managed-resources/{resource_id}/ssh/host-key-preview",
+                                payload=payload, auth_context=auth_context)
+
+    async def replace_managed_resource_ssh_key(self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext) -> dict[str, Any]:
+        return await self._json("POST", f"{self._CONFIG}/managed-resources/{resource_id}/ssh/host-key-replacement",
+                                payload=payload, auth_context=auth_context)
+
     async def patch_managed_resource(self, resource_id: UUID, payload: dict[str, Any], *, if_match: str, auth_context: AuthContext) -> dict[str, Any]:
         return await self._json("PATCH", f"{self._CONFIG}/managed-resources/{resource_id}", payload=payload, if_match=if_match, auth_context=auth_context)
 
@@ -1190,6 +1208,20 @@ class AIOpsManagementClient(_BaseAIOpsClient):
             "GET", f"{self._CONFIG}/data-protection/resources/{resource_id}", auth_context=auth_context,
         )
 
+    async def get_oracle_ssh_catalog(
+        self, resource_id: UUID, *, auth_context: AuthContext,
+    ) -> dict[str, Any]:
+        return await self._json(
+            "GET", f"{self._CONFIG}/data-protection/resources/{resource_id}/oracle-ssh", auth_context=auth_context,
+        )
+
+    async def bind_oracle_ssh_profile(
+        self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext,
+    ) -> dict[str, Any]:
+        return await self._json(
+            "POST", f"{self._CONFIG}/data-protection/resources/{resource_id}/oracle-ssh/bindings", payload=payload, auth_context=auth_context,
+        )
+
     async def save_data_protection(
         self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext,
     ) -> dict[str, Any]:
@@ -1198,11 +1230,35 @@ class AIOpsManagementClient(_BaseAIOpsClient):
             payload=payload, auth_context=auth_context,
         )
 
+    async def save_data_protection_backup(
+        self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext,
+    ) -> dict[str, Any]:
+        return await self._json(
+            "PUT", f"{self._CONFIG}/data-protection/resources/{resource_id}/backup",
+            payload=payload, auth_context=auth_context,
+        )
+
     async def change_data_protection_backup_schedule(
         self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext,
     ) -> dict[str, Any]:
         return await self._json(
             "PUT", f"{self._CONFIG}/data-protection/resources/{resource_id}/backup-schedule",
+            payload=payload, auth_context=auth_context,
+        )
+
+    async def prepare_oracle_backup_script(
+        self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext,
+    ) -> dict[str, Any]:
+        return await self._json(
+            "POST", f"{self._CONFIG}/data-protection/resources/{resource_id}/oracle-backup-script",
+            payload=payload, auth_context=auth_context,
+        )
+
+    async def import_oracle_backup_report(
+        self, resource_id: UUID, payload: dict[str, Any], *, auth_context: AuthContext,
+    ) -> dict[str, Any]:
+        return await self._json(
+            "POST", f"{self._CONFIG}/data-protection/resources/{resource_id}/oracle-backup-report",
             payload=payload, auth_context=auth_context,
         )
 

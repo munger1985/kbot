@@ -9,6 +9,24 @@ from sqlalchemy.orm import Mapped, mapped_column
 from platform_core.persistence.orm import BaseEntity, OracleNativeJSON, UniversalTimestamp, UUIDv7Type
 
 
+class BackupWorkerEntity(BaseEntity):
+    """持久执行身份和单进程心跳租约；注册密钥本身不落库。"""
+
+    __tablename__ = "KBOT_OPS_BACKUP_WORKER"
+    __table_args__ = (
+        Index("IX_OPS_BACKUP_WORKER_SCOPE", "domain_id", "worker_id"),
+    )
+
+    registration_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    worker_id: Mapped[UUID] = mapped_column(UUIDv7Type(), nullable=False)
+    domain_id: Mapped[int] = mapped_column(Numeric(38, 0), ForeignKey("KBOT_PLATFORM_DOMAIN.domain_id",
+                                         name="FK_OPS_BACKUP_WORKER_DOMAIN"), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    tools_json: Mapped[list[str]] = mapped_column(OracleNativeJSON, nullable=False)
+    session_id: Mapped[UUID | None] = mapped_column(UUIDv7Type())
+    lease_until: Mapped[datetime | None] = mapped_column(UniversalTimestamp(timezone=True))
+
+
 class ProtectionPlanEntity(BaseEntity):
     __tablename__ = "KBOT_OPS_PROTECTION_PLAN"
 

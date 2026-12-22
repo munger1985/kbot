@@ -14,7 +14,9 @@ from aiops_agent.application.errors import (
     AIOpsApplicationError,
     resource_not_found,
 )
-from aiops_agent.application.monitoring_snapshot import MonitoringSnapshotBuilder, freeze_source_config
+from aiops_agent.application.monitoring_snapshot import (
+    MonitoringSnapshotBuilder, freeze_source_config, oem_incidents_allowed,
+)
 from platform_core.contracts.aiops.monitoring import (
     MonitoringBaselinePeriod,
     MonitoringBusinessSystemSummary,
@@ -44,6 +46,12 @@ from aiops_agent.ports.diagnostic_source import (
     MetricsEvidenceResult,
     MetricsEvidenceRequest,
 )
+
+
+def _database_ingress(source, bindings, alertmanager_targets):
+    if source.source_type == "OEM":
+        return {item.target_id for item in bindings if oem_incidents_allowed(source, item)}
+    return alertmanager_targets
 
 
 def _availability_bool(value) -> bool | None:
@@ -193,7 +201,7 @@ class MonitoringApplicationService:
                         len(enabled_target_ids) + len({resource.resource_id for resource, _, _ in hardware}),
                         alert_ingress_ready=(
                             bool(enabled_target_ids)
-                            and enabled_target_ids.issubset(alert_ingress_targets)
+                            and enabled_target_ids.issubset(_database_ingress(source, active, alert_ingress_targets))
                         ),
                     )
                 )
@@ -234,7 +242,9 @@ class MonitoringApplicationService:
                 len(mapped_targets),
                 alert_ingress_ready=(
                     bool(mapped_target_ids)
-                    and mapped_target_ids.issubset(alert_ingress_targets)
+                    and mapped_target_ids.issubset(_database_ingress(
+                        source, [binding for _, binding in mapped_targets], alert_ingress_targets
+                    ))
                 ),
             )
             context_scope = {"domain_id": scope.domain_id}
@@ -267,7 +277,7 @@ class MonitoringApplicationService:
 
     async def list_profiles(self, *, scope, source_id: UUID):
         async with self._uow_factory() as uow:
-            await self._source(uow, scope.domain_id, source_id)
+            source = await self._source(uow, scope.domain_id, source_id)
             bindings = await uow.targets.list_source_bindings_by_source(
                 diagnostic_source_id=source_id,
                 domain_id=scope.domain_id,
@@ -284,10 +294,16 @@ class MonitoringApplicationService:
                     continue
                 databases.append((target.db_type, target.version_code or ""))
             hardware = await self._hardware_rows(uow=uow, scope=scope, source_id=source_id)
-            hardware_types = tuple({resource.resource_type_key for resource, _, _ in hardware})
+            hardware_by_profile = {}
+            for resource, binding, _ in hardware:
+                profile_id = self._hardware_profile(source.source_type, resource, binding)
+                if profile_id:
+                    hardware_by_profile.setdefault(profile_id, set()).add(resource.resource_type_key)
         profiles = list(self._profile_catalog.list_for_databases(tuple(databases))) if databases else []
-        if hardware_types:
-            profiles.append(self._profile_catalog.resolve_resource("host-overview", hardware_types).summary())
+        for profile_id in ("host-overview", "container-overview"):
+            hardware_types = tuple(sorted(hardware_by_profile.get(profile_id, ())))
+            if hardware_types:
+                profiles.append(self._profile_catalog.resolve_resource(profile_id, hardware_types).summary())
         return tuple(profiles)
 
     async def list_target_profiles(self, *, scope, target_id: UUID):
@@ -394,7 +410,7 @@ class MonitoringApplicationService:
         window_override: MonitoringWindow | None = None,
         reduce_observed_statuses: bool = True,
     ) -> MonitoringView:
-        if request.profile_id == "host-overview":
+        if request.profile_id in {"host-overview", "container-overview"}:
             return await self._get_hardware_view(scope=scope, source_id=source_id, request=request, now=now, window_override=window_override)
         generated_at = (now or datetime.now(UTC)).astimezone(UTC)
         requested = set(request.instance_ids)
@@ -451,7 +467,7 @@ class MonitoringApplicationService:
                 len(bindings),
                 alert_ingress_ready=(
                     bool(requested)
-                    and requested.issubset(alert_ingress_targets)
+                    and requested.issubset(_database_ingress(source, bindings, alert_ingress_targets))
                 ),
             )
             self._validate_query_gate(source_summary, profile, targets)
@@ -584,18 +600,27 @@ class MonitoringApplicationService:
             capability_gaps=source.capability_gaps,
         )
 
+    @staticmethod
+    def _hardware_profile(source_type, resource, binding):
+        scope = (binding.source_locator_json or {}).get("resource_scope")
+        if resource.resource_type_key == "CONTAINER" and source_type in {"PROMETHEUS", "ZABBIX"}:
+            return "container-overview" if scope == "CONTAINER" else None
+        if source_type in {"PROMETHEUS", "OEM"} and scope == "HOST":
+            return "host-overview"
+        return None
+
     async def _get_hardware_view(self, *, scope, source_id, request, now=None, window_override=None):
         """每次请求重新检查系统归属，不复用撤销关联前的硬件缓存。"""
         generated_at = now or datetime.now(UTC)
         window = window_override or resolve_monitoring_window(request.window, now=generated_at)
         async with self._uow_factory() as uow:
             source = await self._source(uow, scope.domain_id, source_id)
-            if source.source_type not in {"PROMETHEUS", "OEM"}:
+            if source.source_type not in {"PROMETHEUS", "ZABBIX", "OEM"}:
                 raise resource_not_found("Hardware Monitoring Source")
             rows = await self._hardware_rows(uow=uow, scope=scope, source_id=source_id)
             by_resource = {}
             for resource, binding, system in rows:
-                if resource.resource_id in request.instance_ids:
+                if resource.resource_id in request.instance_ids and self._hardware_profile(source.source_type, resource, binding) == request.profile_id:
                     by_resource.setdefault(resource.resource_id, (resource, binding, system))
             if set(by_resource) != set(request.instance_ids):
                 raise resource_not_found("Monitoring Resource")

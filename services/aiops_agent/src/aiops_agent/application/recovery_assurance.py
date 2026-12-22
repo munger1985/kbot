@@ -28,6 +28,16 @@ async def build_recovery_assurance_snapshot(
     resource_id = resource.resource_id if resource is not None else target.target_id
     profile = await recovery_repository.get_active_profile(resource_id=resource_id, **scope)
     drills = await recovery_repository.list_recent_drills(resource_id=resource_id, limit=100, **scope)
+    systems = (
+        await business_system_repository.recovery_objectives_for_resource(resource_id=resource_id, **scope)
+        if resource is not None else []
+    )
+    objectives = [
+        {"business_system_id": str(row.business_system_id), "display_name": row.display_name,
+         "rto_seconds": int(row.rto_seconds) if row.rto_seconds is not None else None,
+         "rpo_seconds": int(row.rpo_seconds) if row.rpo_seconds is not None else None}
+        for row in systems
+    ]
     latest_attempt = drills[0] if drills else None
     drill_required = bool(profile and profile.drill_required)
     required_rank = _ASSURANCE_RANK.get(
@@ -70,13 +80,11 @@ async def build_recovery_assurance_snapshot(
     )
     uncovered_sources = sorted(set(required_sources) - set(covered_sources))
     gaps: list[dict[str, object]] = []
-    if profile is None:
-        gaps.extend(
-            (
-                {"code": "RPO_NOT_CONFIGURED", "detail": "Target 未配置业务 RPO"},
-                {"code": "RTO_NOT_CONFIGURED", "detail": "Target 未配置业务 RTO"},
-            )
-        )
+    for metric in ("rpo", "rto"):
+        missing = [obj["business_system_id"] for obj in objectives if obj[f"{metric}_seconds"] is None]
+        if not objectives or missing:
+            gaps.append({"code": f"{metric.upper()}_NOT_CONFIGURED", "detail": f"关联业务系统未设置 {metric.upper()}",
+                         "business_system_ids": missing})
     if profile is None or (drill_required and not restore_demonstrated):
         gaps.append(
             {
@@ -90,30 +98,26 @@ async def build_recovery_assurance_snapshot(
         gaps.append(
             {
                 "code": "POLICY_CHANGED_SINCE_DRILL",
-                "detail": "恢复目标版本在最近合格成功演练后已变更",
+                "detail": "人工演练策略在最近合格成功演练后已变更",
             }
         )
     if drill_required and latest_attempt and latest_attempt.result == "FAIL":
         gaps.append({"code": "LATEST_DRILL_FAILED", "detail": "最近一次恢复演练失败"})
     if drill_required and latest_success:
-        if latest_success.achieved_rpo_seconds is None:
-            gaps.append({"code": "RPO_MEASUREMENT_MISSING", "detail": "合格演练缺少实测 RPO"})
-        elif int(latest_success.achieved_rpo_seconds) > int(profile.rpo_seconds):
-            gaps.append({
-                "code": "RPO_TARGET_BREACHED",
-                "detail": "恢复演练实测 RPO 超出业务目标",
-                "target_seconds": int(profile.rpo_seconds),
-                "achieved_seconds": int(latest_success.achieved_rpo_seconds),
-            })
-        if latest_success.achieved_rto_seconds is None:
-            gaps.append({"code": "RTO_MEASUREMENT_MISSING", "detail": "合格演练缺少实测 RTO"})
-        elif int(latest_success.achieved_rto_seconds) > int(profile.rto_seconds):
-            gaps.append({
-                "code": "RTO_TARGET_BREACHED",
-                "detail": "恢复演练实测 RTO 超出业务目标",
-                "target_seconds": int(profile.rto_seconds),
-                "achieved_seconds": int(latest_success.achieved_rto_seconds),
-            })
+        for metric in ("rpo", "rto"):
+            achieved = getattr(latest_success, f"achieved_{metric}_seconds")
+            if achieved is None:
+                gaps.append({"code": f"{metric.upper()}_MEASUREMENT_MISSING", "detail": f"合格演练缺少实测 {metric.upper()}"})
+                continue
+            for obj in objectives:
+                expected = obj[f"{metric}_seconds"]
+                if expected is not None and achieved > expected:
+                    gaps.append({
+                        "code": f"{metric.upper()}_TARGET_BREACHED",
+                        "detail": f"实测 {metric.upper()} 超过 {obj['display_name']} 的恢复目标",
+                        "business_system_id": obj["business_system_id"],
+                        "target_seconds": expected, "achieved_seconds": int(achieved),
+                    })
     if uncovered_sources:
         gaps.append({
             "code": "BACKUP_SOURCE_NOT_VERIFIED",
@@ -140,6 +144,8 @@ async def build_recovery_assurance_snapshot(
         if {"RPO_MEASUREMENT_MISSING", "RTO_MEASUREMENT_MISSING"} & gap_codes
         else "BACKUP_SOURCE_UNVERIFIED"
         if "BACKUP_SOURCE_NOT_VERIFIED" in gap_codes
+        else "TARGET_NOT_CONFIGURED"
+        if {"RPO_NOT_CONFIGURED", "RTO_NOT_CONFIGURED"} & gap_codes
         else "DEMONSTRATED_COMPLIANT"
     )
     return {
@@ -150,6 +156,7 @@ async def build_recovery_assurance_snapshot(
         "captured_at": captured_at.isoformat(),
         "assurance_status": assurance_status,
         "profile": recovery_profile_view(profile).model_dump(mode="json") if profile else None,
+        "system_objectives": objectives,
         "latest_attempt": (
             recovery_drill_view(latest_attempt).model_dump(mode="json")
             if latest_attempt

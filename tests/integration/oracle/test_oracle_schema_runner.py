@@ -89,7 +89,7 @@ class OracleSchemaRunnerTest(unittest.TestCase):
                 """
                 [services]
                 model_serving = false
-                knowledge_core = true
+                knowledge_retrieval_app = true
                 agent_runtime = false
                 aiops_agent = false
                 """,
@@ -100,10 +100,10 @@ class OracleSchemaRunnerTest(unittest.TestCase):
             statements = load_schema_statements(selection.ordered)
 
         self.assertEqual(("platform_core",), selection.required)
-        self.assertEqual(("knowledge_core",), selection.enabled)
+        self.assertEqual(("knowledge_retrieval_app",), selection.enabled)
         sql = "\n".join(statement.sql for statement in statements)
         self.assertIn("CREATE TABLE KBOT_PLATFORM_DOMAIN", sql)
-        self.assertIn("CREATE TABLE KBOT_KC_COLLECTION", sql)
+        self.assertIn("CREATE TABLE KBOT_KR_KNOWLEDGE_LIBRARY", sql)
         self.assertNotIn("CREATE TABLE KBOT_AI_MODEL", sql)
         self.assertNotIn("CREATE TABLE KBOT_AGENT_DEFINITION", sql)
         self.assertNotIn("CREATE TABLE KBOT_OPS_TARGET", sql)

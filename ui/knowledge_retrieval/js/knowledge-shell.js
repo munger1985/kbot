@@ -166,7 +166,6 @@
         <button class="business-nav-group-toggle" type="button" aria-expanded="${open}" aria-controls="knowledge-nav-${key}">
           <span class="business-nav-group-icon">${icon(groupIcon)}</span>
           <span class="business-nav-group-copy"><strong>${escapeHtml(title)}</strong></span>
-          <span class="business-nav-group-count" aria-label="${visible.length} 个功能">${visible.length}</span>
           <span class="business-nav-group-chevron">${icon("chevron")}</span>
         </button>
         <div id="knowledge-nav-${key}" class="nav-group-items"${open ? "" : " hidden"}>${links}</div>

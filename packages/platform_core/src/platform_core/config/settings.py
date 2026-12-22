@@ -393,9 +393,10 @@ def load_settings(
     unknown_aiops = set(aiops) - {
         "agent_execution_enabled",
         "mutation_enabled",
-        "oracle_local_backups",
-        "file_local_backups",
+        "native_backup",
+        "network_backup",
         "local_drills",
+        "worker",
     }
     if unknown_aiops:
         names = "、".join(sorted(unknown_aiops))
@@ -403,9 +404,16 @@ def load_settings(
     for name in ("agent_execution_enabled", "mutation_enabled"):
         if name in aiops and not isinstance(aiops[name], bool):
             raise ValueError(f"[aiops].{name} 必须是布尔值")
-    for name in ("oracle_local_backups", "file_local_backups", "local_drills"):
+    for name in ("native_backup", "network_backup", "local_drills"):
         if not isinstance(aiops.get(name, {}), dict):
             raise ValueError(f"[aiops].{name} 必须是对象")
+    aiops_worker = aiops.get("worker", {})
+    if not isinstance(aiops_worker, dict):
+        raise ValueError("[aiops].worker 必须是对象")
+    unknown_worker = set(aiops_worker) - {"worker_id", "protection_backup_only", "service_host"}
+    if unknown_worker:
+        names = "、".join(sorted(unknown_worker))
+        raise ValueError(f"[aiops.worker] 包含未知字段：{names}")
     resource_dir = Path(
         os.getenv("KBOT_RESOURCE_DIR")
         or Path.cwd() / "resources"
@@ -471,8 +479,9 @@ def load_settings(
             },
             "aiops_agent": {
                 "knowledge": {"storage_root": str(data_dir / "aiops" / "knowledge")},
-                "oracle_local_backups": aiops.get("oracle_local_backups", {}),
-                "file_local_backups": aiops.get("file_local_backups", {}),
+                "worker": aiops_worker,
+                "native_backup": aiops.get("native_backup", {}),
+                "network_backup": aiops.get("network_backup", {}),
                 "local_drills": aiops.get("local_drills", {}),
                 "runtime": {},
                 "executor": {

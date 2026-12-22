@@ -1,60 +1,61 @@
-"""数据保护权限说明和经验目标，不作现场预检结论。"""
+"""数据保护权限说明，不作现场预检结论。"""
 
-from platform_core.contracts.aiops.data_protection import (
-    ProtectionAdvice, ProtectionCheck, ProtectionPlanSettings,
-)
+from platform_core.contracts.aiops.data_protection import ProtectionCheck, ProtectionPlanSettings
 
 
 TOOLS = {"ORACLE": "RMAN", "POSTGRESQL": "PGBACKREST", "MYSQL": "XTRABACKUP"}
 BACKUP_DATABASE_HELP = {
+    "RMAN_SCRIPT": "以 Oracle 服务端非 root OS SYSBACKUP 用户执行生成的脚本。源库需 ARCHIVELOG 和 SPFILE；仅 PDB 还需本地 Undo。",
+    "RMAN_SSH": "受限入口以 Oracle 服务端非 root OS SYSBACKUP 用户运行。源库需 ARCHIVELOG 和 SPFILE；仅 PDB 还需本地 Undo。",
+    "RMAN_REMOTE": "使用专用 SYSBACKUP 身份；目标为 PDB 时，填写 CDB Service Name 或 SID。源库需 ARCHIVELOG 和 SPFILE；仅备份 PDB 还需本地 Undo。",
+    "PG_BASEBACKUP": "通过目标的 TCP 地址备份整实例。由 DBA 为专用账号授予 REPLICATION，按 AIOps 实际来源配置 pg_hba.conf 的物理复制规则；不需要 SUPERUSER。",
+    "MYSQLDUMP": "仅导出目标中登记的业务库，使用 InnoDB 一致性快照。由 DBA 为 AIOps 实际来源授予目标库的 SELECT、SHOW VIEW、TRIGGER、EVENT 及例程定义读取权限。",
     "RMAN": "首版定时备份需 DBA 授权本机 OS 用户以 SYSBACKUP 登录，不能只填远程数据库账号；整库在线备份需 ARCHIVELOG 和 SPFILE。",
     "PGBACKREST": "专用账号须经本机 socket 连接 postgres，读取实例设置，并可执行 pg_control_system、pg_backup_start/stop、pg_switch_wal 和 pg_create_restore_point。要求开启 WAL 归档；pg_monitor 不等于备份权限。",
     "XTRABACKUP": "本机全备需专用账号直接授予 PROCESS、RELOAD、LOCK TABLES 和 REPLICATION CLIENT；MySQL 8 另需 BACKUP_ADMIN，读取 performance_schema 下的 log_status、replication_group_members；8.4 另需读取 keyring_component_status。REPLICATION CLIENT 不等于 Binlog 流读取权。",
 }
 BACKUP_HOST_HELP = {
-    "RMAN": "AIOps API 和 Worker 需以该 OS 用户运行，并能执行登记 Oracle Home 内的 SQL*Plus 和 RMAN。",
-    "PGBACKREST": "AIOps API 和 Worker 需能访问登记的本机 socket、读取源数据文件，运行 pgBackRest 2.55.0 或更新版本；使用既有本机 stanza 的 repo1。",
-    "XTRABACKUP": "AIOps API 和 Worker 需能访问登记的本机 socket、读取 datadir，运行与 MySQL 代际匹配的 XtraBackup 与 innochecksum。",
+    "RMAN_SCRIPT": "使用 Oracle 服务端自带的 SQL*Plus 和 RMAN；执行后导入结果文件，不在 AIOps 配置 Oracle Home。",
+    "RMAN_SSH": "由 DBA 部署固定入口并限制 SSH 公钥用途。AIOps 固定校验 SSH 主机公钥，凭据只用于调用此入口。",
+    "RMAN_REMOTE": "由平台统一运行 SQL*Plus 和 RMAN 19c，不登记源端 Worker。产物写在 Oracle 服务端已授权的 DIRECTORY 对应路径。",
+    "PG_BASEBACKUP": "由平台执行端运行与 Target 同大版本的 PostgreSQL 客户端及 pg_verifybackup，无需登记源端 Worker。",
+    "MYSQLDUMP": "由平台执行端运行与 Target 对应版本的 MySQL 客户端，无需访问源数据目录或登记源端 Worker。",
+    "RMAN": "设置执行 Worker 和源实例标识。Worker 须以此 OS 用户运行，并能调用 SQL*Plus 和 RMAN。",
+    "PGBACKREST": "设置执行 Worker、源目录和套接字。Worker 运行 pgBackRest 2.55.0 或更新版本，使用所选 stanza 的 repo1。",
+    "XTRABACKUP": "设置执行 Worker、源目录和套接字。Worker 运行与 MySQL 代际匹配的 XtraBackup 与 innochecksum。",
 }
 RESTORE_DATABASE_HELP = {
+    "RMAN_SCRIPT": "手动导入的结果只用于查看备份运行，不作为已独立验证的自动恢复演练证据。",
+    "RMAN_SSH": "服务端 SSH 备份的产物尚未接入自动恢复演练。",
+    "RMAN_REMOTE": "远程 RMAN 产物暂不接入自动恢复演练；现有演练不会自动套用本机路径。",
+    "PG_BASEBACKUP": "远程整实例备份尚未接入自动恢复演练，不会套用 pgBackRest 恢复模板。",
+    "MYSQLDUMP": "远程单库逻辑备份尚未接入自动恢复演练，不会套用 XtraBackup 物理恢复模板。",
     "RMAN": "仅接受独立 NOMOUNT 辅助实例密码文件内的 SYSBACKUP，能在本机执行辅助恢复及读取状态；不使用源库身份。",
     "PGBACKREST": "恢复后使用备份内已有的验证角色，通过本机 socket 和 SCRAM 认证连接验证库，读取恢复状态、执行 pg_control_checkpoint() 并读取已选验证表。",
     "XTRABACKUP": "恢复后使用备份内已有的验证账号，通过本机 socket 登录；需要查看实例状态、验证库目录和已选验证表，不使用生产复制权限。",
 }
-EXPERIENCE = {
-    "CRITICAL": (900, 60), "HIGH": (3600, 300), "MEDIUM": (14400, 3600),
-    "LOWER": (28800, 14400), "LOW": (86400, 86400),
-}
-TOPOLOGY_NOTES = {
-    "UNKNOWN": "主备关系未确认，不能判断保护能力。",
-    "SINGLE": "单库需核对备份间隔与连续日志；只有周期备份不能承诺分钟级 RPO。",
-    "ASYNC_REPLICA": "异步主备需核对传输和回放延迟，不能认为零丢失。",
-    "SYNC_REPLICA": "同步切换不等于空库重建，不能替代备份恢复演练。",
-}
-
-
-def protection_advice(settings: ProtectionPlanSettings) -> ProtectionAdvice:
-    rto, rpo = EXPERIENCE.get(settings.importance, (None, None))
-    return ProtectionAdvice(
-        rto_seconds=rto, rpo_seconds=rpo,
-        explanation="经验建议，不是服务承诺或实测。" + TOPOLOGY_NOTES[settings.topology],
-    )
-
-
 def configuration_checks(
     settings: ProtectionPlanSettings, *, has_backup_identity: bool, has_restore_identity: bool,
+    db_version: str | None = None,
 ) -> tuple[ProtectionCheck, ...]:
     """未绑定现场脚本/预检时不得把填写完成显示成可执行。"""
+    managed_repository = settings.tool in ("PG_BASEBACKUP", "MYSQLDUMP") and not settings.backup_directory
+    backup_database = BACKUP_DATABASE_HELP[settings.tool]
+    if settings.tool == "MYSQLDUMP" and db_version == "5.7":
+        backup_database += " MySQL 5.7 通过 mysql.proc 读取例程定义。"
+    elif settings.tool == "MYSQLDUMP" and db_version == "8.4":
+        backup_database += " MySQL 8.4 使用专用账号的 SHOW_ROUTINE 权限，不使用 mysql.proc。"
     return (
         ProtectionCheck(area="DATABASE", operation="BACKUP",
-                        status="UNVERIFIED" if has_backup_identity else "MISSING",
-                        guidance=BACKUP_DATABASE_HELP[settings.tool]),
+                        status="UNVERIFIED" if has_backup_identity or settings.tool == "RMAN_SCRIPT" else "MISSING",
+                        guidance=backup_database),
         ProtectionCheck(area="HOST", operation="BACKUP",
-                        status="UNVERIFIED",
+                        status="UNVERIFIED" if settings.backup_execution else "MISSING",
                         guidance=BACKUP_HOST_HELP[settings.tool]),
         ProtectionCheck(area="STORAGE", operation="BACKUP",
-                        status="UNVERIFIED" if (settings.storage_key if settings.tool == "PGBACKREST" else settings.backup_directory) else "MISSING",
-                        guidance="核对备份仓库、批准范围内的写入与校验权限、保留和空间。"),
+                        status="UNVERIFIED" if managed_repository or settings.storage_key or settings.backup_directory else "MISSING",
+                        guidance=("AIOps 使用平台备份仓库，保存计划后通过预检核对可写空间。" if managed_repository
+                                  else "核对备份仓库、批准范围内的写入与校验权限、保留和空间。")),
         ProtectionCheck(area="NETWORK_TOOL", operation="BACKUP", status="UNVERIFIED",
                         guidance="确认现有执行通道与数据库、工具版本及仓库可达性。"),
         ProtectionCheck(area="DATABASE", operation="DRILL",

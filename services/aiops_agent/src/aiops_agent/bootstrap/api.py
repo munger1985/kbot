@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 from aiops_agent.adapters.agent_catalog import AIOpsAgentValidator
+from aiops_agent.adapters.oracle_backup_target import oracle_backup_target_identity
+from aiops_agent.adapters.oracle_ssh_backup import probe_host_ssh
 from aiops_agent.actions import (
     ActionRegistry,
     create_mutation_grant_codec,
@@ -115,7 +117,6 @@ from platform_core.security import (
 
 
 from aiops_agent.application.data_protection_jobs import ProtectionBackend
-from aiops_agent.bootstrap.data_protection import local_protection_backend
 
 
 def create_aiops_api(
@@ -281,13 +282,8 @@ def create_aiops_api(
             secret_store=secret_store,
             max_response_bytes=resolved.monitoring.max_response_bytes,
         )
-        effective_protection_backend = protection_backend
-        if effective_protection_backend is None:
-            effective_protection_backend = local_protection_backend(
-                settings=resolved, uow_factory=runtime.uow_factory,
-                credentials=managed_credential_service,
-            )
         app.state.configuration_service = AIOpsConfigurationService(
+            oracle_backup_target_observer=oracle_backup_target_identity,
             uow_factory=runtime.uow_factory,
             cursor_codec=cursor_codec,
             secret_store=secret_store,
@@ -295,7 +291,8 @@ def create_aiops_api(
             management=resolved.management,
             credential_cipher=credential_cipher,
             managed_credential_service=managed_credential_service,
-            protection_backend=effective_protection_backend,
+            protection_backend=protection_backend,
+            host_ssh_tester=probe_host_ssh,
             local_drill_resource_ids=frozenset(resolved.local_drills) if protection_backend is None else frozenset(),
             target_connection_tester=partial(
                 test_target_connection,

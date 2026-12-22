@@ -42,8 +42,14 @@ from platform_core.contracts.aiops.effect import (
     EffectPlanCommand,
     EffectVerificationView,
 )
+from platform_core.contracts.aiops.host_ssh import (
+    HostSshConnectionResult, HostSshConnectionTest, HostSshKeyPreview, HostSshKeyReplacement,
+    HostSshProfileCatalog, HostSshProfileInput, OracleSshProfileBind,
+)
 from platform_core.contracts.aiops.data_protection import (
-    ProtectionBackupScheduleChange, ProtectionDrillScheduleChange, ProtectionPlanSave, ProtectionPlanView,
+    OracleBackupScript, OracleBackupScriptRequest, OracleScriptBackupReport, ProtectionBackupSave, ProtectionBackupScheduleChange,
+    OracleSshCatalog, OracleSshProfileBinding,
+    ProtectionDrillScheduleChange, ProtectionPlanSave, ProtectionPlanView,
 )
 from platform_core.contracts.aiops import (
     ResponsibilityGroupCreate,
@@ -192,7 +198,10 @@ def _route_permissions() -> dict[str, str]:
             "list_proposals", "get_proposal", "cancel_ops_run",
             "stream_ops_run_events", "list_targets",
             "get_recovery_profile", "list_recovery_drills",
-            "get_data_protection",
+            "get_data_protection", "save_data_protection_backup", "prepare_oracle_backup_script", "import_oracle_backup_report",
+            "get_oracle_ssh_catalog", "bind_oracle_ssh_profile",
+            "get_managed_resource_ssh", "save_managed_resource_ssh", "test_managed_resource_ssh",
+            "preview_managed_resource_ssh_key", "replace_managed_resource_ssh_key",
             "list_business_systems", "get_business_system",
             "list_managed_resources", "get_business_system_topology", "get_host_topology",
         },
@@ -1359,6 +1368,57 @@ async def patch_business_system(business_system_id: UUID, body: BusinessSystemIn
     return _validated(BusinessSystemResourceGraphDetail, payload, response)
 
 
+@router.get("/managed-resources/{resource_id}/ssh", response_model=HostSshProfileCatalog)
+async def get_managed_resource_ssh(resource_id: UUID, request: Request, response: Response) -> HostSshProfileCatalog:
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = await _client(request).get_managed_resource_ssh(resource_id, auth_context=request.state.auth_context)
+    return HostSshProfileCatalog.model_validate(payload)
+
+
+@router.put(
+    "/managed-resources/{resource_id}/ssh", response_model=HostSshProfileCatalog, openapi_extra={"x-sensitive-input": True},
+)
+async def save_managed_resource_ssh(resource_id: UUID, body: HostSshProfileInput, request: Request, response: Response) -> HostSshProfileCatalog:
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = await _client(request).save_managed_resource_ssh(
+        resource_id, body.model_dump(mode="json"), auth_context=request.state.auth_context,
+    )
+    return HostSshProfileCatalog.model_validate(payload)
+
+
+@router.post("/managed-resources/{resource_id}/ssh/test-connection", response_model=HostSshConnectionResult)
+async def test_managed_resource_ssh(
+    resource_id: UUID, body: HostSshConnectionTest, request: Request, response: Response,
+) -> HostSshConnectionResult:
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = await _client(request).test_managed_resource_ssh(
+        resource_id, body.model_dump(mode="json"), auth_context=request.state.auth_context,
+    )
+    return HostSshConnectionResult.model_validate(payload)
+
+
+@router.post("/managed-resources/{resource_id}/ssh/host-key-preview", response_model=HostSshKeyPreview)
+async def preview_managed_resource_ssh_key(
+    resource_id: UUID, body: HostSshConnectionTest, request: Request, response: Response,
+) -> HostSshKeyPreview:
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = await _client(request).preview_managed_resource_ssh_key(
+        resource_id, body.model_dump(mode="json"), auth_context=request.state.auth_context,
+    )
+    return HostSshKeyPreview.model_validate(payload)
+
+
+@router.post("/managed-resources/{resource_id}/ssh/host-key-replacement", response_model=HostSshConnectionResult)
+async def replace_managed_resource_ssh_key(
+    resource_id: UUID, body: HostSshKeyReplacement, request: Request, response: Response,
+) -> HostSshConnectionResult:
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = await _client(request).replace_managed_resource_ssh_key(
+        resource_id, body.model_dump(mode="json"), auth_context=request.state.auth_context,
+    )
+    return HostSshConnectionResult.model_validate(payload)
+
+
 @router.get("/managed-resources", response_model=tuple[ManagedResourceView, ...])
 async def list_managed_resources(request: Request, resource_type_key: str | None = Query(default=None), limit: int = Query(default=50, ge=1, le=200)) -> tuple[ManagedResourceView, ...]:
     payload = await _client(request).list_managed_resources(resource_type_key=resource_type_key, limit=limit, auth_context=request.state.auth_context)
@@ -1456,6 +1516,10 @@ async def abandon_business_system_draft(draft_id: UUID, request: Request, if_mat
 
 
 async def _command_business_system(business_system_id: UUID, command: str, body: BusinessSystemLifecycleCommand, request: Request, response: Response, if_match: IfMatch, idempotency_key: IdempotencyKey) -> BusinessSystemResourceGraphDetail:
+    if body.restore_schedules and "aiops:plan_manage" not in request.state.aiops_access_snapshot.permissions:
+        raise HTTPException(status_code=403, detail={
+            "code": "APP_PERMISSION_DENIED", "message": "恢复计划需要巡检计划管理权限",
+        })
     payload = await _client(request).command_business_system(business_system_id, command, body.model_dump(mode="json", exclude_unset=True), if_match=if_match, idempotency_key=idempotency_key, auth_context=request.state.auth_context)
     return _validated(BusinessSystemResourceGraphDetail, payload, response)
 
@@ -1726,6 +1790,32 @@ async def get_data_protection(resource_id: UUID, request: Request) -> Protection
     return ProtectionPlanView.model_validate(payload)
 
 
+@router.get(
+    "/data-protection/resources/{resource_id}/oracle-ssh", response_model=OracleSshCatalog,
+)
+async def get_oracle_ssh_catalog(
+    resource_id: UUID, request: Request, response: Response,
+) -> OracleSshCatalog:
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = await _client(request).get_oracle_ssh_catalog(
+        resource_id, auth_context=request.state.auth_context,
+    )
+    return OracleSshCatalog.model_validate(payload)
+
+
+@router.post(
+    "/data-protection/resources/{resource_id}/oracle-ssh/bindings", response_model=OracleSshProfileBinding, status_code=201,
+)
+async def bind_oracle_ssh_profile(
+    resource_id: UUID, body: OracleSshProfileBind, request: Request, response: Response,
+) -> OracleSshProfileBinding:
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = await _client(request).bind_oracle_ssh_profile(
+        resource_id, body.model_dump(mode="json"), auth_context=request.state.auth_context,
+    )
+    return OracleSshProfileBinding.model_validate(payload)
+
+
 @router.put(
     "/data-protection/resources/{resource_id}", response_model=ProtectionPlanView,
     openapi_extra={"x-sensitive-input": True},
@@ -1739,11 +1829,45 @@ async def save_data_protection(
     return ProtectionPlanView.model_validate(payload)
 
 
+@router.put(
+    "/data-protection/resources/{resource_id}/backup", response_model=ProtectionPlanView,
+    openapi_extra={"x-sensitive-input": True},
+)
+async def save_data_protection_backup(
+    resource_id: UUID, body: ProtectionBackupSave, request: Request,
+) -> ProtectionPlanView:
+    payload = await _client(request).save_data_protection_backup(
+        resource_id, body.model_dump(mode="json"), auth_context=request.state.auth_context,
+    )
+    return ProtectionPlanView.model_validate(payload)
+
+
 @router.put("/data-protection/resources/{resource_id}/backup-schedule", response_model=ProtectionPlanView)
 async def change_data_protection_backup_schedule(
     resource_id: UUID, body: ProtectionBackupScheduleChange, request: Request,
 ) -> ProtectionPlanView:
     payload = await _client(request).change_data_protection_backup_schedule(
+        resource_id, body.model_dump(mode="json"), auth_context=request.state.auth_context,
+    )
+    return ProtectionPlanView.model_validate(payload)
+
+
+@router.post("/data-protection/resources/{resource_id}/oracle-backup-script", response_model=OracleBackupScript)
+async def prepare_oracle_backup_script(
+    resource_id: UUID, body: OracleBackupScriptRequest, request: Request, response: Response,
+) -> OracleBackupScript:
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = await _client(request).prepare_oracle_backup_script(
+        resource_id, body.model_dump(mode="json"), auth_context=request.state.auth_context,
+    )
+    return OracleBackupScript.model_validate(payload)
+
+
+@router.post("/data-protection/resources/{resource_id}/oracle-backup-report", response_model=ProtectionPlanView)
+async def import_oracle_backup_report(
+    resource_id: UUID, body: OracleScriptBackupReport, request: Request,
+) -> ProtectionPlanView:
+    payload = await _client(request).import_oracle_backup_report(
         resource_id, body.model_dump(mode="json"), auth_context=request.state.auth_context,
     )
     return ProtectionPlanView.model_validate(payload)

@@ -27,6 +27,21 @@
 14. `014_ops_knowledge_ingestion.sql`：应用自有知识入库及相关对象。
 15. `015_ops_exadata.sql`：Exadata 整机确认成员快照与独立只读诊断报告；不改数据库任务。
 
+`011_ops_recovery.sql` 为保护运行到保护计划的外键提供普通非唯一索引
+`IX_OPS_PROT_RUN_RESOURCE (RESOURCE_ID)`。原始 4.2 离线安装在 DDL 执行完后，
+可能因缺少该索引停在 `SCHEMA_VALIDATION`；已确认缺失的现场可由同一 Schema
+所有者单独执行以下语句，不重建表、不清库，也不修改业务数据：
+
+```sql
+CREATE INDEX IX_OPS_PROT_RUN_RESOURCE
+    ON KBOT_OPS_PROTECTION_RUN (RESOURCE_ID);
+```
+
+Oracle DDL 自动提交。补索引不代表完整安装已完成；必须重新通过 Schema 校验，
+再继续尚未完成的 Prompt、平台/App 基础数据和随机初始账号初始化。
+不要重跑要求空库的初始化入口，不要手动把安装状态改成成功，
+也不要为了修复此索引执行下文的全量重建脚本。
+
 仅在完整且匹配的 Schema 59 基线上，可于停机备份后执行
 `../operations/apply_aiops_schema_60.sql`，新增上述两表并更新版本视图，不回填既有绑定。
 脚本在创建前检查版本，但版本号不能代替完整 Schema 验收；旧 Schema 57 或其他漂移环境
@@ -70,6 +85,17 @@ Run Script（F5）执行。不要使用 Run Statement（Ctrl+Enter）。重建�
 部署/验收脚本中校验；应用启动、readiness 和业务请求不得探测自身 Schema，
 不得执行 DDL、补列或调用 `create_all()`。APEX 只能读取 `KBOT_V_OPS_*`，
 所有状态迁移仍通过 API Command 完成。
+
+Schema 63 在 `KBOT_OPS_BUSINESS_SYSTEM` 增加可空的 `RTO_SECONDS` 和 `RPO_SECONDS`。
+从 Schema 62 更新时，备份并停止 AIOps 写入后，由 DBA 执行
+[`apply_aiops_schema_63.sql`](../operations/apply_aiops_schema_63.sql)。
+升级不复制旧库级目标，也不更改保护计划或已生成的报告；业务目标在系统表单重新填写。
+
+Schema 64 移除恢复档案中的两列旧目标，档案和演练实测值保留。从 63 升级使用
+[`apply_aiops_schema_64.sql`](../operations/apply_aiops_schema_64.sql)，不回填。
+
+Schema 65 新增备份 Worker 授权注册与心跳租约表。从 64 升级使用
+[`apply_aiops_schema_65.sql`](../operations/apply_aiops_schema_65.sql)，不删除现有保护计划、历史或产物。
 
 从 Schema 45 升级时执行 `../operations/apply_aiops_schema_46.sql`。该脚本创建受控标签表，
 为知识版本增加标签分析结果，并把知识范围关联到稳定标签 ID；执行前必须先备份并停止 AIOps 写入服务。

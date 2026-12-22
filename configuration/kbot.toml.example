@@ -26,6 +26,11 @@ username = "kbot"
 [aiops]
 agent_execution_enabled = false
 mutation_enabled = false
+
+# 可选：平台 Worker 为远程 Oracle TCPS 配置证书信任。
+# [aiops.network_backup]
+# oracle_tns_admin = "/opt/oracle/network/admin"
+
 # 只有向 KBot 以外的系统开放模型 API 时才增加。
 # [[model_api_keys]]
 # key_id = "model-client"

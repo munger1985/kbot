@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
@@ -14,11 +14,12 @@ import pytest
 from aiops_agent.adapters import native_drill
 from aiops_agent.adapters.local_drill import LocalDrillBackend
 from aiops_agent.application.data_protection_execution import BackupArtifact, DrillRejected, DrillRequest, execute_isolated_drill
-from aiops_agent.application.data_protection_jobs import ProtectionWork
+from aiops_agent.application.data_protection_jobs import ProtectionWork, _snapshot_binding
 from aiops_agent.application.data_protection_restore import restore_preset
 from aiops_agent.bootstrap import data_protection, worker
 from aiops_agent.config import (
-    AIOpsLocalMySQLDrillConfig, AIOpsLocalOracleDrillConfig, AIOpsLocalPostgreSQLDrillConfig, AIOpsSettings,
+    AIOpsLocalMySQLDrillConfig, AIOpsLocalOracleDrillConfig, AIOpsLocalPostgreSQLDrillConfig,
+    NativeBackupEnvironment, AIOpsSettings,
 )
 from platform_core.config import load_settings
 from platform_core.contracts.aiops.data_protection import ProtectionPlanSettings
@@ -247,7 +248,7 @@ async def _prepare(state):
     work = ProtectionWork(
         state.run_id, state.resource_id, state.scope, "DRILL", now, now + timedelta(hours=1),
         {"settings": state.settings.model_dump(mode="json"),
-         "approval": {"binding": {**asdict(approved), "target_id": str(approved.target_id)}}},
+         "approval": {"binding": _snapshot_binding(approved)}},
         artifact,
     )
     runner = await state.backend.drill_runner(work)
@@ -378,23 +379,35 @@ async def test_local_worker_refuses_unsafe_or_changed_context(exercise, conditio
     assert not list((state.stage / "stage").iterdir())
 
 
-def test_only_registered_worker_assembles_drills(exercise, monkeypatch):
+@pytest.mark.asyncio
+async def test_only_registered_worker_assembles_drills(exercise, monkeypatch):
     state = exercise("RMAN", "19c")
-    settings = SimpleNamespace(oracle_local_backups={}, file_local_backups={}, local_drills={state.resource_id: state.config})
+    settings = SimpleNamespace(local_drills={state.resource_id: state.config},
+                               worker=SimpleNamespace(worker_id="drill-local", protection_backup_only=False))
     monkeypatch.setattr(data_protection, "machine_id", lambda: None)
-    assert data_protection.local_protection_backend(settings=settings, uow_factory=None, credentials=None, worker=True) is None
+    assert await data_protection.local_protection_backend(settings=settings, uow_factory=None, credentials=None) is None
     monkeypatch.setattr(data_protection, "machine_id", lambda: _MACHINE)
-    assert data_protection.local_protection_backend(settings=settings, uow_factory=None, credentials=None) is None
-    backend = data_protection.local_protection_backend(settings=settings, uow_factory=None, credentials=None, worker=True)
+    backend = await data_protection.local_protection_backend(settings=settings, uow_factory=None, credentials=None)
     assert backend.drill_resource_ids == {state.resource_id} and not backend.backup_resource_ids
 
 
 @pytest.mark.asyncio
-async def test_registered_drill_host_does_not_start_general_worker_components(exercise, monkeypatch):
+@pytest.mark.parametrize("backup_only", [False, True])
+async def test_registered_protection_host_does_not_start_general_worker_components(exercise, monkeypatch, backup_only):
+    from aiops_agent.application.backup_workers import BackupWorkerLease
+
     state = exercise("RMAN", "19c")
+    lease = BackupWorkerLease(uuid7(), uuid7(), state.scope, "test-digest")
+    update = AsyncMock(return_value=True)
+    monkeypatch.setattr(data_protection, "registration_digest", lambda: lease.digest)
+    monkeypatch.setattr(data_protection, "acquire_backup_worker", AsyncMock(return_value=lease))
+    monkeypatch.setattr(data_protection, "update_backup_worker", update)
     settings = SimpleNamespace(
-        oracle_local_backups={}, file_local_backups={}, local_drills={state.resource_id: state.config},
-        worker=SimpleNamespace(service_name="test-worker", service_version="test", claim_interval_seconds=2),
+        native_backup=NativeBackupEnvironment(oracle={"oracle_home": "/opt/oracle", "backup_root": "/backup"}),
+        local_drills={} if backup_only else {state.resource_id: state.config},
+        worker=SimpleNamespace(service_name="test-worker", worker_id="local-protection",
+                               protection_backup_only=backup_only,
+                               service_version="test", claim_interval_seconds=2),
     )
     runtime = SimpleNamespace(
         uow_factory=object(), start=AsyncMock(), close=AsyncMock(),
@@ -403,13 +416,17 @@ async def test_registered_drill_host_does_not_start_general_worker_components(ex
     running, stopped = asyncio.Event(), asyncio.Event()
 
     def unexpected(*args, **kwargs):
-        pytest.fail("独立演练机不应装配通用 Worker")
+        pytest.fail("专用保护执行位置不应装配通用 Worker")
 
     class FakeProtectionWorker:
-        def __init__(self, *, uow_factory, backend, interval_seconds):
+        def __init__(self, *, uow_factory, backend, interval_seconds, operations):
             assert uow_factory is runtime.uow_factory
-            assert backend.drill_resource_ids == {state.resource_id}
-            assert backend.backup_resource_ids == frozenset()
+            assert backend.drill_resource_ids == (set() if backup_only else {state.resource_id})
+            if backup_only:
+                assert backend.backup_worker_id == str(lease.worker_id)
+            else:
+                assert not backend.backup_resource_ids
+            assert operations == (("BACKUP",) if backup_only else ("DRILL", "REPORT"))
             assert interval_seconds == 2
 
         async def run_forever(self):
@@ -434,6 +451,10 @@ async def test_registered_drill_host_does_not_start_general_worker_components(ex
         await asyncio.wait_for(running.wait(), timeout=1)
         assert await app.state.ready_check() == {"database": "ok", "component:data-protection": "ok"}
     assert stopped.is_set()
+    if backup_only:
+        update.assert_awaited_once_with(uow_factory=runtime.uow_factory, lease=lease, release=True)
+    else:
+        update.assert_not_awaited()
     runtime.start.assert_awaited_once()
     runtime.close.assert_awaited_once()
 

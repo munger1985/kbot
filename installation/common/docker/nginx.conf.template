@@ -26,7 +26,7 @@ server {
         proxy_read_timeout 600s;
     }
 
-    location ~ ^/notifications/open/([0-9a-fA-F-]{36})$ {
+    location ~ "^/notifications/open/([0-9a-fA-F-]{36})$" {
         return 302 /ui/aiops/notification-open.html?entry=$1;
     }
 

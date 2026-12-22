@@ -50,5 +50,22 @@ class ManagedCredentialRepository:
             statement = statement.with_for_update()
         return (await self._session.execute(statement)).scalar_one_or_none()
 
+    async def list_active_by_prefix(
+        self,
+        *,
+        domain_id: int,
+        namespace: str,
+        credential_kind: str,
+        external_prefix: str,
+    ) -> list[ManagedCredentialEntity]:
+        statement = select(ManagedCredentialEntity).where(
+            ManagedCredentialEntity.domain_id == domain_id,
+            ManagedCredentialEntity.namespace == namespace,
+            ManagedCredentialEntity.credential_kind == credential_kind,
+            ManagedCredentialEntity.external_key.startswith(external_prefix, autoescape=True),
+            ManagedCredentialEntity.status == "ACTIVE",
+        )
+        return list((await self._session.scalars(statement)).all())
+
 
 __all__ = ["ManagedCredentialRepository"]

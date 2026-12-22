@@ -282,6 +282,9 @@ class ZabbixAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
     async def discover_instances(
         self, request: InstanceDiscoveryRequest
     ) -> InstanceDiscoveryResult:
+        if request.container_only:
+            from .docker_containers import discover_zabbix
+            return await discover_zabbix(self, request)
         params = {
             "output": ["hostid", "host", "name"],
             "selectTags": ["tag", "value"],
@@ -536,18 +539,24 @@ class ZabbixAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
         observations = []
         gaps = []
         try:
+            container = request.source_locator if request.source_locator.get("resource_scope") == "CONTAINER" else None
+            if container is not None:
+                from .docker_containers import require_locator
+                require_locator("ZABBIX", request.source_locator_key, container)
             hosts, _ = await self._rpc(
                 "host.get",
                 {
                     "output": ["hostid", "host"],
-                    "filter": {"host": [request.source_locator_key]},
+                    **({"hostids": [container["hostid"]], "monitored_hosts": True} if container is not None
+                        else {"filter": {"host": [request.source_locator_key]}}),
                 },
                 max_bytes=request.max_response_bytes,
             )
             exact = [
                 item
                 for item in hosts
-                if item.get("host") == request.source_locator_key
+                if (str(item.get("hostid")) == container["hostid"] if container is not None
+                    else item.get("host") == request.source_locator_key)
             ]
             if len(exact) != 1:
                 raise DiagnosticSourceAdapterError(
@@ -560,6 +569,10 @@ class ZabbixAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
                 )
             host_id = exact[0]["hostid"]
             for definition in request.metric_definitions:
+                if (container is not None) != (definition.resource_scope == "CONTAINER"):
+                    gaps.append(self._gap(request, metric_code=definition.metric_code,
+                        code="METRIC_RESOURCE_SCOPE_MISMATCH", detail="指标不属于容器资源"))
+                    continue
                 provider = definition.providers.get("ZABBIX")
                 if provider is None or provider.exact_item_key is None:
                     gaps.append(
@@ -571,19 +584,27 @@ class ZabbixAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
                         )
                     )
                     continue
+                item_key = provider.exact_item_key
+                extra_fields = []
+                if container is not None:
+                    from .docker_containers import zabbix_container_metric_key
+                    item_key = zabbix_container_metric_key(item_key, container["container_name"])
+                    extra_fields = ["hostid", "status", "state"]
                 items, _ = await self._rpc(
                     "item.get",
                     {
-                        "output": ["itemid", "key_", "value_type", "units"],
+                        "output": ["itemid", "key_", "value_type", "units", *extra_fields],
                         "hostids": [host_id],
-                        "filter": {"key_": [provider.exact_item_key]},
+                        "filter": {"key_": [item_key]},
                     },
                     max_bytes=request.max_response_bytes,
                 )
                 exact_items = [
                     item
                     for item in items
-                    if item.get("key_") == provider.exact_item_key
+                    if item.get("key_") == item_key and (container is None or (
+                        str(item.get("hostid")) == str(host_id) and str(item.get("status")) == "0"
+                        and str(item.get("state")) == "0"))
                 ]
                 if not exact_items:
                     gaps.append(
@@ -638,7 +659,7 @@ class ZabbixAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
                         "time_from": int(request.window_start.timestamp()),
                         "time_till": int(request.window_end.timestamp()),
                         "sortfield": "clock",
-                        "sortorder": "ASC",
+                        "sortorder": "DESC" if container is not None else "ASC",
                         "limit": definition.max_points + 1,
                     },
                     max_bytes=request.max_response_bytes,
@@ -653,6 +674,13 @@ class ZabbixAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
                         )
                     )
                     continue
+                if container is not None and any(str(row.get("itemid")) != str(item["itemid"]) for row in history):
+                    gaps.append(self._gap(request, metric_code=definition.metric_code,
+                        code="SOURCE_TARGET_MISMATCH", detail="返回的历史采样不属于绑定容器"))
+                    continue
+                truncated = len(history) > definition.max_points
+                if container is not None:
+                    history = list(reversed(history[:definition.max_points]))
                 observations.append(
                     self._observation(
                         request=request,
@@ -676,7 +704,7 @@ class ZabbixAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
                             request.requested_step_seconds,
                             definition.min_step_seconds,
                         ),
-                        truncated=len(history) > definition.max_points,
+                        truncated=truncated,
                     )
                 )
         except (DiagnosticSourceAdapterError, TypeError, ValueError, KeyError) as exc:

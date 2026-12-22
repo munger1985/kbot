@@ -341,6 +341,56 @@ class SignalEventIntakeService:
             f"{source_id}|{basis}|{body_hash}".encode("utf-8")
         ).hexdigest()
 
+    async def intake_oem(self, *, snapshot, event: NormalizedSignalEvent, trace_id: str):
+        """只接受内部 OEM 读取结果。锁定来源后复核映射，跨副本串行去重。"""
+        async with self._uow_factory() as uow:
+            source = await uow.diagnostic_sources.get_scoped(
+                diagnostic_source_id=snapshot.source_id, domain_id=snapshot.domain_id, lock=True,
+            )
+            if (source is None or source.status != "ENABLED" or source.source_type != "OEM"
+                    or source.row_version != snapshot.source_version
+                    or event.source_locator_key != snapshot.locator):
+                return
+            binding = await uow.targets.get_source_binding_by_locator(
+                diagnostic_source_id=snapshot.source_id,
+                source_locator_key=event.source_locator_key, lock=True,
+            )
+            if (binding is None or binding.resource_source_binding_id != snapshot.binding_id
+                    or binding.target_id != snapshot.target_id or binding.row_version != snapshot.binding_version
+                    or not await uow.diagnostic_sources.oem_database_bindings(binding_id=snapshot.binding_id)):
+                return
+            latest = await uow.situations.latest_oem_signal(
+                binding_id=snapshot.binding_id, event_class=event.event_type,
+            )
+            if latest is not None and (
+                latest.occurred_at > event.occurred_at
+                or (latest.occurred_at == event.occurred_at and latest.normalized_status == "RESOLVED")
+                or (latest.source_status == event.event_status
+                    and _SEVERITY_RANK[latest.severity] >= _SEVERITY_RANK[event.severity])
+            ):
+                return
+            if latest is None and event.event_status == "RESOLVED":
+                return
+            system = f"DIAGNOSTIC_SOURCE:{snapshot.source_id}"
+            if await uow.inbox.get_by_message(source_system=system, message_key=event.source_event_key, lock=True):
+                return
+            now = await uow.runs.database_now()
+            payload = event.model_dump(mode="json")
+            inbox = InboxEntity(
+                inbox_id=uuid7(), source_system=system, message_key=event.source_event_key,
+                message_type="OEM_INCIDENT.v1", payload_json=payload, payload_hash=sha256_json(payload),
+                status="PROCESSING", received_at=now, row_version=1,
+            )
+            await uow.inbox.add(inbox)
+            result = await self._process_event(
+                uow=uow, source=source, inbox=inbox, event=event,
+                received_at=now, trace_id=trace_id, now=now,
+            )
+            if result is not None:
+                inbox.status = "PROCESSED"
+                inbox.processed_at = now
+                await uow.commit()
+
     async def _process_event(
         self,
         *,
@@ -456,7 +506,7 @@ class SignalEventIntakeService:
                 domain_id=int(source.domain_id),
                 target_id=target.target_id,
                 situation_type=correlation.canonical_event_class,
-                title=event.summary,
+                title=self._situation_title(event),
                 summary=event.summary,
                 status="OPEN",
                 severity=str(event.severity),
@@ -647,6 +697,13 @@ class SignalEventIntakeService:
         )
 
     @staticmethod
+    def _situation_title(event):
+        # 标题会进入自动诊断指令；OEM 原文只作为告警证据保存。
+        if event.normalizer_version == "oem.incident.v1":
+            return f"OEM Incident {event.fingerprint_basis}（{event.severity}）"
+        return event.summary
+
+    @staticmethod
     def _merge_situation(situation, event: NormalizedSignalEvent) -> None:
         situation.last_observed_at = max(
             situation.last_observed_at, event.occurred_at
@@ -655,7 +712,7 @@ class SignalEventIntakeService:
             situation.severity
         ]:
             situation.severity = str(event.severity)
-            situation.title = event.summary
+            situation.title = SignalEventIntakeService._situation_title(event)
             situation.summary = event.summary
         situation.event_count = int(situation.event_count) + 1
 

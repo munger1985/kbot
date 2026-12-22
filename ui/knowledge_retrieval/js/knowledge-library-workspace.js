@@ -552,7 +552,7 @@
     const badge = (value, tone = "") => `<span class="status-pill ${tone}">${esc(value)}</span>`;
     return `<div class="knowledge-directory-layout">${renderDirectoryLibraries(libraries)}<section class="table-card knowledge-sheet">
       <header class="knowledge-current-library"><div><small>当前知识库</small><h2>${esc(library()?.display_name || "尚未选择")}</h2></div>${files ? button("add-file","＋ 上传资料","","primary-button", !canUpload(library())) :
-        `<div class="knowledge-directory-filter-actions"><button type="button" class="secondary-button" data-action="progress-help" aria-haspopup="dialog"><span aria-hidden="true">ⓘ</span> 进度说明</button>
+        `<div class="knowledge-directory-filter-actions"><button type="button" class="secondary-button" data-action="progress-help" aria-haspopup="dialog"><span class="help-icon" aria-hidden="true"></span> 进度说明</button>
         ${canIndex("MANAGE") ? button("index-refresh", state.indexTasks ? "刷新索引任务" : "索引重建") : ""}</div>`}</header>
       ${processing && state.indexTasks ? renderIndexTasks() : ""}
       ${renderDirectoryFilters()}
@@ -825,7 +825,7 @@
           <label class="control-field form-span"><span class="field-label">知识库名称</span>${input("name", state.name, 'maxlength="256" required autofocus placeholder="例如：产品资料知识库"')}</label>
           <label class="control-field form-span"><span class="field-label">说明</span><textarea name="description" rows="5" maxlength="1000" placeholder="说明知识范围或适用团队">${esc(state.description)}</textarea></label>
         </section><section class="drawer-form-section"><header><span>02</span><div><strong>解析模型</strong><small>仅绑定本库模型，审批资料时才选择解析方案。</small></div>
-          <button type="button" class="icon-button" data-knowledge-parse-help aria-haspopup="dialog" aria-expanded="false" aria-label="查看解析方案说明">?</button></header>
+          <button type="button" class="icon-button" data-knowledge-parse-help aria-haspopup="dialog" aria-expanded="false" aria-label="查看解析方案说明"><span class="help-icon" aria-hidden="true"></span></button></header>
           ${modelFields(parseRoles)}
         </section><section class="drawer-form-section"><header><span>03</span><div><strong>索引与检索模型</strong><small>不配置文本 Embedding，新资料不支持文本语义检索，仍可按关键词检索。模型不影响解析选档，变更也不会改写旧索引。</small></div></header>
           ${modelFields(indexRoles)}

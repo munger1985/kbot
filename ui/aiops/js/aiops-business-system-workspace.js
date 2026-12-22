@@ -4,6 +4,8 @@
   const api = "/api/v1/apps/aiops";
   const shell = globalThis.KBotAIOpsShell;
   const hardware = globalThis.KBotAIOpsHardware;
+  const backupGraph = globalThis.KBotAIOpsBackupGraph;
+  const deployment = globalThis.KBotAIOpsDeployment;
   const request = (path, options) => KBotAIOpsAuth.request(`${api}${path}`, options);
   const esc = shell.escape;
   const panel = document.getElementById("workspace-panel");
@@ -12,7 +14,7 @@
   const creating = systemId === "new";
   let workspaceReadOnly = !creating && searchParams.get("view") === "readonly";
 
-  const steps = ["BUSINESS_INFO", "SYSTEM_COMPOSITION", "TOPOLOGY_CONFIRMATION"];
+  const steps = ["BUSINESS_INFO", "SYSTEM_COMPOSITION"];
   const layers = [
     ["ACCESS", "接入层", "负载均衡、网关与反向代理"],
     ["APPLICATION", "应用层", "应用服务及其专属计算资源"],
@@ -28,24 +30,20 @@
     ["ORACLE_LISTENER", "Oracle Listener", "数据平台", true], ["CACHE", "缓存", "数据平台", false],
     ["PHYSICAL_SERVER", "物理服务器", "计算资源", true],
     ["VIRTUAL_MACHINE", "虚拟机", "计算资源", true], ["CONTAINER", "容器", "计算资源", true], ["KUBERNETES_CLUSTER", "容器集群", "计算资源", false],
-    ["APPLICATION_SERVICE", "应用服务", "应用与服务", false], ["APPLICATION_SERVER", "应用服务器", "中间件", false],
+    ["APPLICATION_SERVICE", "应用服务", "应用与服务", true], ["APPLICATION_SERVER", "应用服务器", "中间件", false],
     ["MESSAGE_QUEUE", "消息队列", "中间件", false], ["LOAD_BALANCER", "负载均衡", "网络设施", false],
     ["NETWORK_DEVICE", "网络设备", "网络设施", true], ["STORAGE", "存储设备", "存储设施", true],
   ];
-  const catalogTypesByLayer = {
-    ACCESS: ["LOAD_BALANCER", "NETWORK_DEVICE"],
-    APPLICATION: ["APPLICATION_SERVICE"],
-    MIDDLEWARE: ["APPLICATION_SERVER", "MESSAGE_QUEUE"],
-    DATA: ["DATABASE", "ORACLE_ASM", "ORACLE_RAC", "ORACLE_LISTENER", "CACHE"],
-    INFRASTRUCTURE: ["EXADATA", "PHYSICAL_SERVER", "VIRTUAL_MACHINE", "CONTAINER", "KUBERNETES_CLUSTER", "NETWORK_DEVICE", "STORAGE"],
-  };
+  const catalogTypes = deployment.resourcePickerTypes;
+  const graphFilters = [["all","全部关系"],["focus","当前资源"],["production","仅生产"],["backup","仅备份"]];
+  const deploymentLayers = [["SOFTWARE","软件"],["RUNTIME","运行环境"],["INFRASTRUCTURE","基础设施"]];
   const versions = { ORACLE: ["19c", "26ai"], MYSQL: ["5.7", "8.0", "8.4"], POSTGRESQL: ["16", "17", "18"] };
   const oracleScopeOptions = [["NON_CDB", "非 CDB"], ["CDB_ROOT", "CDB"], ["PDB", "PDB"]];
   const relationTypes = [
     ["ORACLE_RAC", "组成 Oracle RAC"], ["DATA_GUARD", "Data Guard 保护"],
     ["OGG", "Oracle GoldenGate 复制"],
     ["DEBEZIUM_CDC", "Debezium CDC"], ["FLINK_CDC", "Flink CDC"], ["DATAX", "DataX 批量同步"],
-    ["MYSQL_REPLICATION", "MySQL 主从复制"],
+    ["MYSQL_REPLICATION", "MySQL 主从复制"], ["MYSQL_GROUP_REPLICATION", "MySQL Group Replication"],
     ["POSTGRES_STREAMING", "PostgreSQL 流复制"], ["RUNS_ON", "运行于"],
     ["USES_EXADATA", "使用 Exadata"], ["USES_STORAGE", "使用存储"], ["DEPENDS_ON", "依赖"], ["LOAD_BALANCES", "负载均衡到"],
   ];
@@ -58,11 +56,12 @@
   let draftRevision = 0;
   let resourceDrawerOpen = false;
   let resourceDrawerMode = "CATALOG";
+  let selectionClearedByRemoval = false;
   let snapshotState = null;
   let snapshotGeneration = 0;
   let detail = null;
   let groups = [];
-  let sources = [];
+  let sourceDirectory = [], sources = [];
   let resources = [];
   let relations = [];
   let dismissedInferenceKeys = [];
@@ -70,9 +69,12 @@
   let activeLayer = "DATA";
   let activeResourceId = "";
   let activeRelationId = "";
-  let catalogType = "DATABASE";
+  let backupLinks = Object.create(null), backupLinksBusy = false, backupGeneration = 0, loadedBackupCatalog = "", loadingBackupCatalog = "";
+  let backupOnly = false, resourceQuery = "", graphFilter = "all";
+  let drawerBaseline = null;
+  let catalogType = catalogTypes[0];
   let pendingLeaveHref = "";
-  let system = { display_name: "", environment: "PROD", importance_level: 3, responsibility_group_id: "", description: "" };
+  let system = { display_name: "", environment: "PROD", importance_level: 3, responsibility_group_id: "", description: "", rto_seconds: null, rpo_seconds: null };
   let lastTimestamp = -1;
   let sequence = 0;
 
@@ -116,9 +118,25 @@
     shell.toast(value.validation_issues.map((item) => item.message).join("；"));
   }
   function sourceFor(item) { return sources.find((source) => source.source_id === item.database?.source_id); }
+  function monitoringSourceLabel(sourceId) {
+    const source = sourceDirectory.find(row => row.source_id === sourceId);
+    if (!source) return "原监控源（不可用）";
+    return source.status === "ENABLED" ? source.display_name : `${source.display_name}（已停用或不可用）`;
+  }
+  function isMonitorGuid(value) {
+    return /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(value);
+  }
+  function monitoringTargetLabel(binding) {
+    const locator = binding.source_locator || {};
+    const name = [locator.target_name, locator.host, binding.source_locator_key]
+      .map(value => typeof value === "string" ? value.trim() : "")
+      .find(value => value && !isMonitorGuid(value));
+    return name || "监控目标名称不可用";
+  }
   function usesDiscovery(item) { return ["PROMETHEUS", "ZABBIX", "OEM"].includes(sourceFor(item)?.source_type || ""); }
   function databaseCandidateLabel(item, candidate) {
-    return sourceFor(item)?.source_type === "OEM" ? candidate.display_name : `${candidate.display_name} · ${candidate.locator_key}`;
+    return sourceFor(item)?.source_type === "OEM" || candidate.candidate_ref.startsWith("saved:")
+      ? candidate.display_name : `${candidate.display_name} · ${candidate.locator_key}`;
   }
   function isRacResource(item) { return item?.database?.deployment_type === "RAC" && Boolean(item.rac_group_id); }
   function racMembers(item) {
@@ -227,6 +245,7 @@
       if (!isInferredRelation(item) || isManagedRacRelation(item))
           return;
       item.origin = 'MANUAL';
+      item.confirmation_status = 'CONFIRMED';
       item.attributes = { ...item.attributes, auto_inferred: false, inference_override: true };
   }
   function removeRelation(item) {
@@ -291,11 +310,12 @@
           if (primaries.length !== 1 || !standbys.length)
               continue;
           for (const standby of standbys) {
+          if (dbType === "MYSQL" && deployment.mysqlGroup(standby.members[0], relations) && deployment.mysqlGroup(standby.members[0], relations) === deployment.mysqlGroup(primaries[0].members[0], relations)) continue;
               const sourceUnit = { unit_id: primaries[0].key, resources: primaries[0].members, db_type: dbType, display_name: primaries[0].name, db_role: primaries[0].role || 'UNKNOWN', is_rac: primaries[0].members.length > 1 };
               const targetUnit = { unit_id: standby.key, resources: standby.members, db_type: dbType, display_name: standby.name, db_role: standby.role || 'UNKNOWN', is_rac: standby.members.length > 1 };
               const inferenceKey = `DATABASE_ROLE:${dbType}:${primaries[0].key}:${standby.key}`;
               desired.set(inferenceKey, {
-                  draft_relation_id: '', origin: 'DISCOVERY', relation_type_key: definition.relationType,
+                  draft_relation_id: '', origin: 'DISCOVERY', confirmation_status: "SUGGESTED", relation_type_key: definition.relationType,
                   display_name: `${definition.label} · ${sourceUnit.display_name} → ${targetUnit.display_name}`,
                   responsibility_group_id: '', participants: buildRelationParticipants(definition.relationType, sourceUnit, targetUnit),
                   attributes: { auto_inferred: true, inference_rule: 'DATABASE_ROLE', inference_key: inferenceKey, database_type: dbType },
@@ -311,11 +331,16 @@
       let changed = false;
       const retained = [];
       for (const relation of relations) {
-          const inferenceKey = typeof relation.attributes.inference_key === 'string' ? relation.attributes.inference_key : '';
           if (!isInferredRelation(relation) || relation.attributes.inference_rule !== 'DATABASE_ROLE') {
               retained.push(relation);
               continue;
           }
+          // 已保存的推导键含旧草稿 ID；用当前关系端点匹配，保留原关系及确认状态。
+          const source = databaseUnit(relationSourceUnitId(relation));
+          const from = source?.resources[0];
+          const to = databaseUnit(relationTargetUnitId(relation))?.resources[0];
+          const inferenceKey = source && from && to
+              ? `DATABASE_ROLE:${source.db_type}:${from.rac_group_id || from.draft_resource_id}:${to.rac_group_id || to.draft_resource_id}` : '';
           const next = desired.get(inferenceKey);
           if (!next) {
               changed = true;
@@ -323,7 +348,7 @@
           }
           desired.delete(inferenceKey);
           const nextParticipants = JSON.stringify(next.participants);
-          if (relation.display_name !== next.display_name || relation.relation_type_key !== next.relation_type_key || JSON.stringify(relation.participants) !== nextParticipants) {
+          if (relationInferenceKey(relation) !== inferenceKey || relation.display_name !== next.display_name || relation.relation_type_key !== next.relation_type_key || JSON.stringify(relation.participants) !== nextParticipants) {
               relation.display_name = next.display_name;
               relation.relation_type_key = next.relation_type_key;
               relation.participants = next.participants;
@@ -354,30 +379,18 @@
     relation.display_name = item.rac_cluster_name?.trim() || "";
     relation.participants = racMembers(item).map((member, index) => ({ draft_resource_id: member.draft_resource_id, participant_role: "MEMBER", display_order: index }));
   }
-  function syncRacNames(item) {
-    const name = item.rac_cluster_name || "";
-    racMembers(item).forEach((member) => {
-      member.rac_cluster_name = name;
-      if (!member.system_resource_id) member.display_name = name.trim() ? `${name.trim()} · 节点 ${member.database?.rac_node_number}` : "";
-      member.saved = Boolean(member.system_resource_id);
-    });
-    updateRacRelation(item);
+  function clusterMembers(relation) {
+    return resources.filter(row => row.rac_group_id === relation.draft_relation_id);
+  }
+  function renameRacCluster(relation, name) {
+    relation.display_name = name;
+    for (const member of clusterMembers(relation)) member.rac_cluster_name = name;
+    syncInferredDatabaseRelations();
     mark();
   }
-  function syncRacResourceField(item, field) {
-    racMembers(item).forEach((member) => {
-      member[field] = item[field];
-      member.saved = Boolean(member.system_resource_id);
-    });
-    mark();
-  }
-  function syncRacDatabaseField(item, field) {
-    if (!item.database) return;
-    racMembers(item).forEach((member) => {
-      if (!member.database) return;
-      member.database[field] = item.database[field];
-      member.saved = Boolean(member.system_resource_id);
-    });
+  function changeRacRole(relation, role) {
+    for (const member of clusterMembers(relation)) if (member.database) member.database.db_role = role;
+    syncInferredDatabaseRelations();
     mark();
   }
   function selectOptions(items, selected, labels = null) {
@@ -429,11 +442,12 @@
       responsibility_group_id: "", location_name: source.location_name, display_order: resources.length, saved: false,
       database: {
         ...database, deployment_type: "RAC", rac_node_number: nodeNumber,
-        host: "", database: "", locator_key: "", candidate_ref: "", candidate_locator_key: "",
-        candidates: [...database.candidates], discovering: false,
+        host: "", database: "", username: "", password: "", source_id: "", locator_key: "", candidate_ref: "", candidate_locator_key: "",
+        candidates: [], discovering: false, discovery_revision: 0, original_binding: undefined, monitoring_bindings: [], target_row_version: undefined,
+        connectivity_status: "UNKNOWN", monitoring_ready: false, workload_snapshot_policy: undefined,
       },
     };
-    item.display_name = item.rac_cluster_name?.trim() ? `${item.rac_cluster_name.trim()} · 节点 ${nodeNumber}` : "";
+    item.display_name = item.rac_cluster_name?.trim() ? `${item.rac_cluster_name.trim()} · 节点 ${nodeNumber}` : `RAC 节点 ${nodeNumber}`;
     return item;
   }
 
@@ -449,62 +463,225 @@
       relations.push({ draft_relation_id: relationId, origin: "DISCOVERY", relation_type_key: "ORACLE_RAC", display_name: item.rac_cluster_name || "", responsibility_group_id: "", participants: [], attributes: { auto_inferred: true, inference_rule: "RAC_DEPLOYMENT" } });
     }
     if (racMembers(item).length < 2) resources.push(newRacNode(item, 2));
-    syncRacNames(item);
+    if (!item.display_name.trim()) item.display_name = "RAC 节点 1";
     updateRacRelation(item);
   }
 
-  function addRacNode(item) {
-    ensureRacGroup(item);
-    const nextNumber = Math.max(...racMembers(item).map((member) => Number(member.database?.rac_node_number || 0))) + 1;
-    resources.push(newRacNode(item, nextNumber));
-    syncRacNames(item);
+  function addRacNode(relation) {
+    const item = clusterMembers(relation)[0];
+    if (isPublishedView() || !item?.database) return;
+    const before = racMembers(item);
+    const used = new Set(before.map(member => member.database?.rac_node_number));
+    const nextNumber = Array.from({length:1024}, (_, i) => i + 1).find(number => !used.has(number));
+    if (!nextNumber) { shell.toast("没有可用的 RAC 节点编号。"); return; }
+    const node = newRacNode(item, nextNumber);
+    resources.push(node);
     updateRacRelation(item);
-  }
-
-  function removeRacNode(item, node) {
-    const members = racMembers(item);
-    if (members.length <= 2) { shell.toast("Oracle RAC 至少需要两个节点。"); return; }
-    resources = resources.filter((row) => row !== node);
-    if (activeResourceId === node.draft_resource_id) activeResourceId = members.find((row) => row !== node)?.draft_resource_id || "";
-    updateRacRelation(item);
+    extendRacLinks(before, node);
+    syncInferredDatabaseRelations();
     mark();
   }
 
-  function closeResourceDrawer() {
+  function extendRacLinks(before, added) {
+    const ids = new Set(before.map(member => member.draft_resource_id));
+    for (const relation of relations) {
+      const roles = relationEndpointRoles[relation.relation_type_key];
+      if (!roles) continue;
+      for (const role of [roles.source, roles.target]) {
+        if (!before.every(member => relation.participants.some(p => p.draft_resource_id === member.draft_resource_id && p.participant_role === role))) continue;
+        const last = relation.participants.map(p => p.participant_role === role && ids.has(p.draft_resource_id)).lastIndexOf(true);
+        relation.participants = [...relation.participants.slice(0, last + 1),
+          {draft_resource_id:added.draft_resource_id, participant_role:role}, ...relation.participants.slice(last + 1)]
+          .map((participant, index) => ({...participant, display_order:index}));
+      }
+    }
+  }
+
+  function closeResourceDrawer(accept = false) {
     if (snapshotState?.mutating) { shell.toast("采集配置操作正在进行，请稍候。"); return; }
     snapshotGeneration += 1;
     snapshotState = null;
+    if (drawerBaseline && !accept) {
+      ({resources, relations, dismissedInferenceKeys, dirty} = drawerBaseline);
+      connectionTestStates.clear();
+    }
+    drawerBaseline = null;
     resourceDrawerOpen = false;
     const drawer = document.getElementById("business-resource-drawer");
     if (drawer?.open) drawer.close();
     drawer?.replaceChildren();
+    if (step === 1) renderComposition(true);
   }
 
   function removeResource(item) {
-    const removed = new Set(racMembers(item).map((member) => member.draft_resource_id));
+    if (isPublishedView() || snapshotState?.mutating) return;
+    if (item.rac_group_id) {
+      const before = racMembers(item);
+      if (before.length <= 2) { shell.toast("Oracle RAC 至少保留两个节点。整组移除请使用拓扑中的 RAC 集群入口。"); return; }
+      const after = before.filter(member => member !== item);
+      const cluster = managedRacRelation(item);
+      if (cluster) cluster.participants = after.map((member, index) => ({draft_resource_id:member.draft_resource_id, participant_role:"MEMBER", display_order:index}));
+    }
+    removeResourcesFromDraft(new Set([item.draft_resource_id]));
+  }
+
+  function removeResourcesFromDraft(removed) {
     removed.forEach((resourceId) => connectionTestStates.delete(resourceId));
     resources = resources.filter((row) => !removed.has(row.draft_resource_id));
-    relations = relations.filter((relation) => relation.draft_relation_id !== item.rac_group_id && !relation.participants.some((participant) => removed.has(participant.draft_resource_id)));
+    relations = deployment.dropResourceRelations(relations, removed);
     syncInferredDatabaseRelations();
-    activeResourceId = resources.find((row) => row.architecture_layer_key === activeLayer)?.draft_resource_id || resources[0]?.draft_resource_id || "";
-    closeResourceDrawer(); mark(); renderComposition();
+    if (removed.has(activeResourceId)) { selectionClearedByRemoval = true; activeResourceId = ""; }
+    activeRelationId = "";
+    closeResourceDrawer(true); mark(); renderComposition();
+  }
+
+  async function removeRacCluster(relation) {
+    if (isPublishedView() || currentRelation() !== relation || snapshotState?.mutating) return;
+    const members = clusterMembers(relation).map(member => member.draft_resource_id);
+    if (!await shell.confirmAction({title:"移除整个 RAC 集群？", message:`将从业务系统草稿移除「${relation.display_name || "未命名 RAC"}」的全部 ${members.length} 个节点及相关拓扑关系。发布前不会改动业务系统，也不会删除真实数据库。`, confirmLabel:"移除整个集群", tone:"danger"})) return;
+    if (isPublishedView() || currentRelation() !== relation || !resourceDrawerOpen) return;
+    removeResourcesFromDraft(new Set(members));
   }
 
   function openResourceCatalog() {
-    const layerCatalog = resourceCatalog.filter((item) => catalogTypesByLayer[activeLayer].includes(item[0]));
-    catalogType = layerCatalog.find((item) => item[3])?.[0] || layerCatalog[0]?.[0] || "";
+    catalogType = catalogTypes[0];
     resourceDrawerMode = "CATALOG";
     resourceDrawerOpen = true;
     renderComposition();
   }
 
   function openResourceEditor(resourceId) {
+    startResourceChanges();
     activeResourceId = resourceId;
     resourceDrawerMode = "EDITOR";
     resourceDrawerOpen = true;
     snapshotState = null;
     renderComposition();
     if (currentResource()?.database) void loadSnapshotPolicy();
+  }
+
+  const backupIds = () => backupGraph.backupAssetIds(resources, backupLinks);
+  const graphDatabases = () => resources.filter(item => item.database);
+
+  function treeResources() {
+    const ids = backupIds(), query = resourceQuery.trim().toLowerCase();
+    return resources.filter(item => (!backupOnly || ids.has(item.draft_resource_id)) &&
+      `${item.display_name} ${typeName(item.resource_type_key)} ${layerName(item.architecture_layer_key)}`.toLowerCase().includes(query));
+  }
+  function chooseResource(item) {
+    selectionClearedByRemoval = false;
+    activeResourceId = item.draft_resource_id;
+    activeRelationId = "";
+    activeLayer = item.architecture_layer_key;
+  }
+  function showResourceInTree(item) {
+    if (backupOnly && !backupIds().has(item.draft_resource_id)) backupOnly = false;
+    if (!treeResources().includes(item)) resourceQuery = "";
+    chooseResource(item);
+    step = 1;
+    render();
+    panel.querySelector("[data-resource][aria-pressed=true]")?.focus({preventScroll:true});
+  }
+  function openResourceDetails(item) {
+    chooseResource(item); resourceDrawerMode = "DETAILS"; resourceDrawerOpen = true; renderComposition();
+  }
+  function openRelation(id) {
+    const relation = relations.find(row => row.draft_relation_id === id);
+    if (relation && isManagedRacRelation(relation)) startResourceChanges();
+    activeRelationId = id; resourceDrawerMode = "RELATION"; resourceDrawerOpen = true; renderComposition();
+  }
+  function changeCarrier(item, id) {
+    const old = resources.find(row => row.draft_resource_id === deployment.connectedIds(item, relations, "RUNS_ON")[0]);
+    const carrier = resources.find(row => row.draft_resource_id === id);
+    const previousHost = item.database?.host;
+    if (carrier) deployment.applyCarrierDefault(item, carrier, resources, relations, old);
+    relations = deployment.setConnections(item, relations, "RUNS_ON", id ? [id] : [], resources, uuid7);
+    if (item.database && item.database.host !== previousHost) {
+      connectionTestStates.delete(currentResource()?.draft_resource_id);
+      item.saved = false;
+    }
+    mark();
+  }
+  function toggleWiring(item, type, id, checked) {
+    const ids = deployment.connectedIds(item, relations, type);
+    relations = deployment.setConnections(item, relations, type, checked ? [...ids, id] : ids.filter(value => value !== id), resources, uuid7);
+    mark();
+  }
+  function databasePeerOptions(item) {
+    const unit = databaseUnitForResource(item.draft_resource_id);
+    if (!unit || !["PRIMARY","STANDBY"].includes(unit.db_role)) return [];
+    const peerRole = unit.db_role === "PRIMARY" ? "STANDBY" : "PRIMARY";
+    const group = deployment.mysqlGroup(item, relations);
+    return databaseUnits().filter(peer => peer.db_type === unit.db_type && peer.db_role === peerRole
+      && (!group || deployment.mysqlGroup(peer.resources[0], relations) !== group));
+  }
+  function chooseDatabasePeer(item, field) {
+    const unit = databaseUnitForResource(item.draft_resource_id);
+    const peer = databasePeerOptions(item).find(row => row.unit_id === field.value);
+    field.value = "";
+    if (!unit || !peer) return;
+    const type = unit.db_type === "ORACLE" ? "DATA_GUARD" : unit.db_type === "MYSQL" ? "MYSQL_REPLICATION" : "POSTGRES_STREAMING";
+    const [source,target] = unit.db_role === "PRIMARY" ? [unit,peer] : [peer,unit];
+    const existing = relations.find(row => row.relation_type_key === type && relationSourceUnitId(row) === source.unit_id && relationTargetUnitId(row) === target.unit_id);
+    if (existing) { existing.confirmation_status = "CONFIRMED"; makeRelationManual(existing); }
+    else relations.push({
+      draft_relation_id:uuid7(), relation_type_key:type, origin:"MANUAL", confirmation_status:"CONFIRMED",
+      display_name:generatedRelationName(type, source, target), responsibility_group_id:"",
+      participants:buildRelationParticipants(type, source, target), attributes:relationDatabaseAttributes(source, target),
+    });
+    mark(); renderComposition(true); shell.toast("主备关系已加入系统草稿。");
+  }
+  function databasePeerHtml(item) {
+    const role = item.database?.db_role;
+    if (isRacResource(item) || !["PRIMARY","STANDBY"].includes(role)) return "";
+    const peers = databasePeerOptions(item);
+    const entry = peers.length ? `<label><span>${role === "PRIMARY" ? "关联备库 / 从库" : "关联主库"}</span><select id="deployment-db-peer">${selectOptions([["","选择已登记数据库"], ...peers.map(peer => [peer.unit_id, peer.display_name])], "")}</select></label>`
+      : "<p>暂无已登记的同引擎对端。可先完成当前数据库，再添加另一端。</p>";
+    return `<section class="deployment-wiring"><h3>主备关系</h3>${entry}</section>`;
+  }
+  function wiring(item, options = {}) {
+    return deployment.wiringHtml(item, resources, relations, typeName, {readOnly: isPublishedView(), ...options});
+  }
+  function startResourceChanges() {
+    if (!drawerBaseline && !isPublishedView()) drawerBaseline = structuredClone({resources, relations, dismissedInferenceKeys, dirty});
+  }
+  function beginAdd(type) {
+    if (!catalogTypes.includes(type) || isPublishedView()) return;
+    startResourceChanges();
+    const item = type === "DATABASE" ? emptyDatabaseResource() : hardware.create(type, "INFRASTRUCTURE", system.responsibility_group_id, uuid7);
+    item.architecture_layer_key = item.database || hardware.serviceTypes.has(type) ? "DATA" : type === "APPLICATION_SERVICE" ? "APPLICATION" : "INFRASTRUCTURE";
+    item.display_order = resources.length;
+    resources.push(item);
+    selectionClearedByRemoval = false;
+    activeResourceId = item.draft_resource_id;
+    resourceDrawerMode = "EDITOR";
+    mark(); renderComposition();
+  }
+  function bindWiring(drawer) {
+    if (isPublishedView()) return;
+    drawer.querySelectorAll("[data-deployment-wiring]").forEach(input => input.onchange = () => {
+      const item = resources.find(row => row.draft_resource_id === input.dataset.wiringItem);
+      if (!item) return;
+      if (input.dataset.deploymentWiring === "RUNS_ON") changeCarrier(item, input.value);
+      else toggleWiring(item, input.dataset.deploymentWiring, input.value, input.checked);
+      const body = drawer.querySelector(".admin-drawer-body"), scroll = body?.scrollTop || 0;
+      const key = input.dataset.deploymentWiring, itemId = input.dataset.wiringItem, value = input.value;
+      renderComposition();
+      const next = drawer.querySelector(".admin-drawer-body");
+      if (next) next.scrollTop = scroll;
+      [...drawer.querySelectorAll("[data-deployment-wiring]")].find(el => el.dataset.deploymentWiring === key && el.dataset.wiringItem === itemId && el.value === value)?.focus({preventScroll:true});
+    });
+  }
+  const backupCatalogKey = () => systemId + ":" + graphDatabases().filter(item => item.system_resource_id).map(item => item.resource_id).join(",");
+  async function refreshBackupLinks() {
+    const key = backupCatalogKey(), generation = ++backupGeneration;
+    loadingBackupCatalog = key; backupLinksBusy = true;
+    const links = await backupGraph.loadBackupLinks(resources, request);
+    if (generation !== backupGeneration) return;
+    backupLinksBusy = false; loadingBackupCatalog = "";
+    if (key !== backupCatalogKey()) return;
+    backupLinks = links; loadedBackupCatalog = key;
+    if (step === 1) renderComposition(true);
   }
 
   function snapshotTargetId(item) {
@@ -644,24 +821,29 @@
       <header><div><p class="eyebrow">STEP 1</p><h2>业务信息</h2></div></header>
       <div class="form-section"><div class="section-copy"><h3>基本信息</h3><p>名称面向业务人员和运维人员共同识别。</p></div><div class="form-grid"><label class="span-8"><span>业务系统名称</span><input name="display_name" value="${esc(system.display_name)}" placeholder="例如：MES 生产系统" ${disabled}></label><label class="span-4"><span>运行环境</span><select name="environment" ${disabled}>${selectOptions([["PROD", "生产"], ["STG", "预发布"], ["DEV", "开发"]], system.environment)}</select></label></div></div>
       <div class="form-section"><div class="section-copy"><h3>责任与影响</h3><p>业务责任组处理整体影响，资源可在下一步指定技术责任组。</p></div><div class="form-grid"><label class="span-6"><span>业务责任组</span><select name="responsibility_group_id" ${disabled}>${groupOptions(system.responsibility_group_id, "请选择")}</select></label><label class="span-6"><span>重要级</span><select name="importance_level" ${disabled}>${selectOptions([["1", "L1 低"], ["2", "L2 一般"], ["3", "L3 重要"], ["4", "L4 关键"], ["5", "L5 核心"]], String(system.importance_level))}</select></label></div></div>
+      <div class="form-section">
+        <div class="section-copy"><h3>恢复目标</h3><p>高可用和数据保护共用这组业务目标。留空表示未设置。</p></div>
+        <div class="form-grid">
+          <label class="span-6"><span>RTO（秒）</span><input name="rto_seconds" type="number" min="1" max="31536000" step="1" value="${esc(system.rto_seconds ?? "")}" placeholder="最多允许中断多久" ${disabled}></label>
+          <label class="span-6"><span>RPO（秒）</span><input name="rpo_seconds" type="number" min="0" max="31536000" step="1" value="${esc(system.rpo_seconds ?? "")}" placeholder="最多允许丢失多久的数据" ${disabled}></label>
+        </div>
+      </div>
       <div class="form-section"><div class="section-copy"><h3>运维说明</h3><p>记录服务范围、影响窗口或跨团队协作背景。</p></div><label class="description-field"><span>说明（可选）</span><textarea name="description" rows="5" maxlength="1000" ${disabled}>${esc(system.description)}</textarea></label></div>
     </section>`;
     if (isPublishedView()) return;
     panel.querySelectorAll("[name]").forEach((input) => {
       input.addEventListener(input.tagName === "SELECT" ? "change" : "input", () => {
-        system[input.name] = input.name === "importance_level" ? Number(input.value) : input.value;
+        system[input.name] = input.type === "number" ? (input.value === "" ? null : Number(input.value))
+          : input.name === "importance_level" ? Number(input.value) : input.value;
         mark();
       });
     });
   }
 
   function catalogHtml() {
-    const groupsByName = new Map();
-    const layerCatalog = resourceCatalog.filter((item) => catalogTypesByLayer[activeLayer].includes(item[0]));
-    layerCatalog.forEach((item) => { if (!groupsByName.has(item[2])) groupsByName.set(item[2], []); groupsByName.get(item[2]).push(item); });
-    const options = [...groupsByName.entries()].map(([name, items]) => `<optgroup label="${esc(name)}">${items.map((item) => `<option value="${esc(item[0])}" ${catalogType === item[0] ? "selected" : ""}>${esc(item[1])}${item[3] ? "" : "（后续开放）"}</option>`).join("")}</optgroup>`).join("");
-    const enabled = layerCatalog.find((item) => item[0] === catalogType)?.[3];
-    return `<header class="admin-drawer-header"><div><p class="eyebrow">${esc(layerName(activeLayer))}</p><h2>添加资源</h2><p>选择要接入当前架构层的运维资源类型。</p></div><button id="close-resource-drawer" class="icon-button" type="button" aria-label="关闭添加资源">×</button></header><div class="admin-drawer-body resource-drawer-body"><label class="resource-type-field"><span>资源类型</span><select id="catalog-type">${options}</select></label><article class="resource-type-summary"><span class="resource-icon">${catalogType === "DATABASE" ? "DB" : "R"}</span><div><strong>${esc(typeName(catalogType))}</strong><p>${enabled ? "数据库与主机分别绑定监控源，并通过明确关系关联。" : "该资源类型将在后续版本开放。"}</p></div></article></div><footer class="admin-drawer-footer"><button id="cancel-resource-drawer" class="secondary-button" type="button">取消</button><button id="confirm-add-resource" class="primary-button" type="button">配置${esc(typeName(catalogType))}</button></footer>`;
+    return `<header class="admin-drawer-header"><div><h2>添加资源</h2><p>选择资源类型，再填写配置。</p></div><button id="close-resource-drawer" class="icon-button" type="button" aria-label="关闭添加资源">×</button></header>
+      <div class="admin-drawer-body resource-drawer-body resource-picker-body">${deployment.resourcePickerHtml(typeName, catalogType)}</div>
+      <footer class="admin-drawer-footer resource-picker-footer"><span class="resource-picker-selection">已选择 <strong>${esc(typeName(catalogType))}</strong></span><button id="cancel-resource-drawer" class="secondary-button" type="button">取消</button><button id="confirm-add-resource" class="primary-button" type="button">配置${esc(typeName(catalogType))}</button></footer>`;
   }
 
   function readonlyResourceHtml(item) {
@@ -701,58 +883,163 @@
     if (!item) return `<aside class="resource-guidance"><h3>选择资源查看详情</h3><p>大型系统仍以列表为主；拓扑确认页只加载当前焦点范围。</p></aside>`;
     const database = item.database;
     const editing = Boolean(item.system_resource_id);
-    const rac = isRacResource(item) && !editing;
+    const rac = isRacResource(item);
     const connectionTestState = connectionTestStates.get(item.draft_resource_id);
     const connectionTestMessage = connectionTestState?.message || (editing ? "修改将在保存业务系统时提交" : item.saved ? "数据库连接已测试" : "连接测试为可选项，不影响保存");
     const connectionTestTone = connectionTestState?.status === "SUCCEEDED" ? "good" : connectionTestState?.status === "FAILED" ? "bad" : "";
     const connectionTestRunning = connectionTestState?.status === "CHECKING";
-    const baseFields = `<div class="editor-grid"><label class="span-6"><span>${rac ? "RAC 名称" : "数据库名称"}</span><input name="${rac ? "rac_cluster_name" : "resource_name"}" value="${esc(rac ? item.rac_cluster_name : item.display_name)}"></label><label class="span-6"><span>技术责任组</span><select name="owner_group_id">${groupOptions(item.owner_group_id, "请选择")}</select></label><label class="span-all"><span>位置（可选）</span><input name="location_name" value="${esc(item.location_name)}" placeholder="机房、地域或可用区"></label></div>`;
-    const databaseFields = database ? `<div class="editor-grid database-grid"><label class="span-3"><span>数据库引擎</span><select name="db_type" ${editing || rac ? "disabled" : ""}>${selectOptions([["ORACLE", "Oracle"], ["MYSQL", "MySQL"], ["POSTGRESQL", "PostgreSQL"]], database.db_type)}</select></label><label class="span-3"><span>数据库版本</span><select name="version_code">${selectOptions(versions[database.db_type], database.version_code)}</select></label><label class="span-3"><span>数据库环境</span><select name="db_environment">${selectOptions([["PROD", "生产"], ["STG", "预发布"], ["DEV", "开发"]], database.environment)}</select></label><label class="span-3"><span>部署形态</span><select name="deployment_type" ${database.db_type !== "ORACLE" || editing ? "disabled" : ""}>${selectOptions([["SINGLE_INSTANCE", "单实例"], ["RAC", "RAC（多节点）"]], database.deployment_type)}</select></label><label class="span-3"><span>数据库角色</span><select name="db_role">${selectOptions([["UNKNOWN", "待识别"], ["PRIMARY", "主库"], ["STANDBY", "备库"]], database.db_role)}</select></label></div>` : "";
+    const baseFields = `<div class="editor-grid">${isRacResource(item) ? `<p class="span-all rac-guidance">当前仅配置此节点。集群名称、角色和成员请在拓扑关系列表的「RAC 集群」中维护。</p>` : ""}<label class="span-6"><span>数据库名称</span><input name="resource_name" value="${esc(item.display_name)}"></label><label class="span-6"><span>技术责任组</span><select name="owner_group_id">${groupOptions(item.owner_group_id, "请选择")}</select></label><label class="span-all"><span>位置（可选）</span><input name="location_name" value="${esc(item.location_name)}" placeholder="机房、地域或可用区"></label></div>`;
+    const databaseFields = database ? `<div class="editor-grid database-grid"><label class="span-3"><span>数据库引擎</span><select name="db_type" ${editing || rac ? "disabled" : ""}>${selectOptions([["ORACLE", "Oracle"], ["MYSQL", "MySQL"], ["POSTGRESQL", "PostgreSQL"]], database.db_type)}</select></label><label class="span-3"><span>数据库版本</span><select name="version_code">${selectOptions(versions[database.db_type], database.version_code)}</select></label><label class="span-3"><span>数据库环境</span><select name="db_environment">${selectOptions([["PROD", "生产"], ["STG", "预发布"], ["DEV", "开发"]], database.environment)}</select></label><label class="span-3"><span>部署形态</span><select name="deployment_type" ${database.db_type !== "ORACLE" || editing || rac ? "disabled" : ""}>${selectOptions([["SINGLE_INSTANCE", "单实例"], ["RAC", "RAC（多节点）"]], database.deployment_type)}</select></label><label class="span-3"><span>数据库角色</span><select name="db_role" ${rac ? "disabled" : ""}>${selectOptions([["UNKNOWN", "待识别"], ["PRIMARY", "主库"], ["STANDBY", "备库"]], database.db_role)}</select></label></div>` : "";
     let connection = "";
-    if (database && !rac) {
+    if (database) {
       const discovery = usesDiscovery(item);
       const oracle = database.db_type === "ORACLE";
       const pdb = oracle && database.oracle_scope === "PDB";
       const endpointFields = `<label><span>数据库地址</span><input name="host" value="${esc(database.host)}" placeholder="主机名或 IP"></label><label><span>端口</span><input name="port" value="${esc(database.port)}" type="number"></label><label><span>${oracle ? "Service Name" : "Database"}</span><input name="database" value="${esc(database.database)}"></label>${oracle ? `<label><span>容器范围</span><select name="oracle_scope">${selectOptions(oracleScopeOptions, database.oracle_scope)}</select></label>` : ""}`;
       const accessFields = `${pdb ? `<label><span>PDB 名称</span><input name="oracle_pdb_name" value="${esc(database.oracle_pdb_name)}"></label>` : ""}<label><span>诊断用户名</span><input name="username" value="${esc(database.username)}" autocomplete="off"></label><label><span>诊断密码</span><input name="password" placeholder="${editing ? "留空保留原密码" : ""}" value="${esc(database.password)}" type="password" autocomplete="new-password"></label>`;
-      const monitoringFields = `<label><span>监控源（必选）</span><select name="source_id" required><option value="">请选择</option>${database.source_id && !sourceFor(item) ? `<option value="${esc(database.source_id)}" selected>原监控源（已停用或不可用）</option>` : ""}${sources.map((row) => `<option value="${esc(row.source_id)}" ${row.source_id === database.source_id ? "selected" : ""}>${esc(row.display_name)} · ${esc(row.source_type)}</option>`).join("")}</select></label>${!discovery ? `<label><span>监控定位键</span><input name="locator_key" value="${esc(database.locator_key)}" placeholder="与监控 Label 完全一致"></label>` : `<label><span>数据库候选</span><select name="candidate_ref" ${database.discovering ? "disabled" : ""}><option value="">请选择</option>${database.candidates.map((row) => `<option value="${esc(row.candidate_ref)}" ${row.candidate_ref === database.candidate_ref ? "selected" : ""}>${esc(databaseCandidateLabel(item, row))}</option>`).join("")}</select></label>`}`;
-      const bindingChoice = editing ? `<label><span>编辑哪条监控映射</span><select name="editing_binding_id"><option value="">新增映射（保留现有映射）</option>${(database.monitoring_bindings || []).map(binding => `<option value="${esc(binding.binding_id)}" ${binding.binding_id === database.original_binding?.binding_id ? "selected" : ""}>${esc(sources.find(source => source.source_id === binding.source_id)?.display_name || binding.source_id)} · ${esc(binding.source_locator_key)}</option>`).join("")}</select></label><small>仅修改所选映射，其他监控源保持不变；数据库引擎、部署形态与 RAC 节点编号不可直接修改。</small>` : "";
-      connection = `<div class="connection-layout"><section class="connection-field-group"><p>连接端点</p><div class="connection-row connection-endpoint-row ${oracle ? "oracle" : ""}">${endpointFields}</div>${!oracle ? `<div class="connection-row"><label>TLS<select name="tls_enabled"><option value="true" ${database.tls_enabled ? "selected" : ""}>启用</option><option value="false" ${!database.tls_enabled ? "selected" : ""}>不启用</option></select></label>${database.db_type === "POSTGRESQL" && database.tls_enabled ? `<label>TLS Profile（可选）<input name="tls_profile_ref" value="${esc(database.tls_profile_ref || "")}" placeholder="已配置的 TLS Profile 标识"></label>` : ""}</div>` : ""}</section><section class="connection-field-group"><p>数据库访问</p><div class="connection-row connection-access-row ${pdb ? "pdb" : ""}">${accessFields}</div></section><section class="connection-field-group"><p>监控映射</p>${bindingChoice}${discovery ? `<button id="rediscover-databases" type="button" class="secondary-button" ${database.discovering ? "disabled" : ""}>重新发现数据库</button>` : ""}<div class="connection-row connection-monitoring-row ${discovery ? "discovery" : ""}">${monitoringFields}</div>${database.discovering ? `<p class="discovery-status">正在从监控源发现数据库…</p>` : ""}</section></div>`;
+      const unavailableMapping = !sourceFor(item) && database.original_binding?.source_id === database.source_id
+        ? `<label><span>当前监控目标</span><input readonly value="${esc(monitoringTargetLabel(database.original_binding))}"></label>` : "";
+      const monitoringFields = `<label><span>监控源（必选）</span><select name="source_id" required><option value="">请选择</option>${database.source_id && !sourceFor(item) ? `<option value="${esc(database.source_id)}" selected>${esc(monitoringSourceLabel(database.source_id))}</option>` : ""}${sources.map((row) => `<option value="${esc(row.source_id)}" ${row.source_id === database.source_id ? "selected" : ""}>${esc(row.display_name)} · ${esc(row.source_type)}</option>`).join("")}</select></label>${unavailableMapping || (!discovery ? `<label><span>监控定位键</span><input name="locator_key" value="${esc(database.locator_key)}" placeholder="与监控 Label 完全一致"></label>` : `<label><span>数据库候选</span><select name="candidate_ref" ${database.discovering ? "disabled" : ""}><option value="">请选择</option>${database.candidates.map((row) => `<option value="${esc(row.candidate_ref)}" ${row.candidate_ref === database.candidate_ref ? "selected" : ""}>${esc(databaseCandidateLabel(item, row))}</option>`).join("")}</select></label>`)}`;
+      const bindingChoice = editing ? `<label><span>编辑哪条监控映射</span><select name="editing_binding_id"><option value="">新增映射（保留现有映射）</option>${(database.monitoring_bindings || []).map(binding => `<option value="${esc(binding.binding_id)}" ${binding.binding_id === database.original_binding?.binding_id ? "selected" : ""}>${esc(monitoringSourceLabel(binding.source_id))} · ${esc(monitoringTargetLabel(binding))}</option>`).join("")}</select></label><small>仅修改所选映射，其他监控源保持不变；数据库引擎、部署形态与 RAC 节点编号不可直接修改。</small>` : "";
+      connection = `<div class="connection-layout"><section class="connection-field-group"><p>连接端点</p><div class="connection-row connection-endpoint-row ${oracle ? "oracle" : ""}">${endpointFields}</div></section>${!oracle ? `<section class="connection-field-group"><div class="connection-row"><label>TLS<select name="tls_enabled"><option value="true" ${database.tls_enabled ? "selected" : ""}>启用</option><option value="false" ${!database.tls_enabled ? "selected" : ""}>不启用</option></select></label>${database.db_type === "POSTGRESQL" && database.tls_enabled ? `<label>TLS Profile（可选）<input name="tls_profile_ref" value="${esc(database.tls_profile_ref || "")}" placeholder="已配置的 TLS Profile 标识"></label>` : ""}</div></section>` : ""}<section class="connection-field-group"><p>数据库访问</p><div class="connection-row connection-access-row ${pdb ? "pdb" : ""}">${accessFields}</div></section><section class="connection-field-group"><p>监控映射</p>${bindingChoice}${discovery ? `<button id="rediscover-databases" type="button" class="secondary-button" ${database.discovering ? "disabled" : ""}>重新发现数据库</button>` : ""}<div class="connection-row connection-monitoring-row ${discovery ? "discovery" : ""}">${monitoringFields}</div>${database.discovering ? `<p class="discovery-status">正在从监控源发现数据库…</p>` : ""}</section></div>`;
     }
-    if (item.mode === "NEW" && database && rac) {
-      const discovery = usesDiscovery(item);
-      const nodeCards = racMembers(item).map((node) => {
-        const nodeDatabase = node.database;
-        const nodeId = esc(node.draft_resource_id);
-        const monitoring = discovery
-          ? `<label class="span-6"><span>数据库监控 Target</span><select data-rac-node="${nodeId}" data-rac-field="candidate_ref" ${nodeDatabase.discovering ? "disabled" : ""}><option value="">请选择</option>${nodeDatabase.candidates.map((row) => `<option value="${esc(row.candidate_ref)}" ${row.candidate_ref === nodeDatabase.candidate_ref ? "selected" : ""}>${esc(databaseCandidateLabel(node, row))}</option>`).join("")}</select></label>`
-          : `<label class="span-all"><span>监控定位键</span><input data-rac-node="${nodeId}" data-rac-field="locator_key" value="${esc(nodeDatabase.locator_key)}"></label>`;
-        return `<article class="rac-node-card"><header><div><strong>RAC 节点 ${esc(nodeDatabase.rac_node_number)}</strong><small>${esc(node.display_name || "待命名节点")}</small></div>${racMembers(item).length > 2 ? `<button type="button" class="danger-link" data-remove-rac-node="${nodeId}">移除节点</button>` : ""}</header><div class="editor-grid"><label class="span-2"><span>节点编号</span><input type="number" min="1" max="1024" required data-rac-node="${nodeId}" data-rac-field="rac_node_number" value="${esc(nodeDatabase.rac_node_number)}"></label><label class="span-4"><span>Host</span><input data-rac-node="${nodeId}" data-rac-field="host" value="${esc(nodeDatabase.host)}" placeholder="节点主机名或 IP"></label><label class="span-6"><span>Service Name</span><input data-rac-node="${nodeId}" data-rac-field="database" value="${esc(nodeDatabase.database)}"></label>${monitoring}</div></article>`;
-      }).join("");
-      connection = `<div class="editor-grid connection-grid rac-editor"><p class="span-all rac-guidance">公共凭据与监控源只填写一次；每个节点分别配置 Host、Service Name、数据库监控 Target；承载主机在独立硬件资源中配置。</p><label class="span-3"><span>端口</span><input name="port" value="${esc(database.port)}" type="number"></label><label class="span-3"><span>容器范围</span><select name="oracle_scope">${selectOptions(oracleScopeOptions, database.oracle_scope)}</select></label>${database.oracle_scope === "PDB" ? `<label class="span-6"><span>PDB 名称</span><input name="oracle_pdb_name" value="${esc(database.oracle_pdb_name)}"></label>` : ""}<label class="span-6"><span>诊断用户名（所有节点共用）</span><input name="username" value="${esc(database.username)}" autocomplete="off"></label><label class="span-6"><span>诊断密码（所有节点共用）</span><input name="password" value="${esc(database.password)}" type="password" autocomplete="new-password"></label><label class="span-all"><span>监控源（所有节点共用）</span><select name="source_id" required><option value="">请选择</option>${sources.map((row) => `<option value="${esc(row.source_id)}" ${row.source_id === database.source_id ? "selected" : ""}>${esc(row.display_name)} · ${esc(row.source_type)}</option>`).join("")}</select></label>${database.discovering ? `<p class="span-all discovery-status">正在从监控源发现数据库…</p>` : ""}<section class="span-all rac-node-list">${nodeCards}<button id="add-rac-node" class="secondary-button rac-add-node" type="button">＋ 增加 RAC 节点</button></section></div>`;
-    }
-    return `<header class="admin-drawer-header"><div><p class="eyebrow">${esc(layerName(item.architecture_layer_key))} · ${esc(typeName(item.resource_type_key))}</p><h2>${esc(item.display_name || "配置数据库")}</h2><p>${editing ? "编辑资源配置" : "配置连接与监控映射，可按需测试连接"}</p></div><button id="close-resource-drawer" class="icon-button" type="button" aria-label="关闭资源配置">×</button></header><form id="resource-editor" class="resource-editor resource-drawer-form"><div class="admin-drawer-body resource-drawer-body">${baseFields}${editing && isRacResource(item) ? `<label>RAC 名称<input name="rac_cluster_name" value="${esc(item.rac_cluster_name || "")}"></label>` : ""}${databaseFields}${editing && database?.deployment_type === "RAC" ? `<label>RAC 节点编号<input value="${esc(database.rac_node_number)}" disabled></label>` : ""}${connection}${item.database ? snapshotHtml(item) : ""}</div><footer class="admin-drawer-footer resource-drawer-editor-footer"><span id="resource-connection-result" data-tone="${connectionTestTone}">${esc(connectionTestMessage)}</span><div class="resource-drawer-editor-actions"><button id="remove-resource" class="danger-button" type="button">移除资源</button><button id="finish-resource-drawer" class="secondary-button" type="button">完成</button>${`<button id="validate-resource" class="primary-button" type="submit" ${saving || connectionTestRunning ? "disabled" : ""}>${connectionTestRunning ? "正在测试…" : "测试连接"}</button>`}</div></footer></form>`;
+    return `<header class="admin-drawer-header"><div><p class="eyebrow">${esc(layerName(item.architecture_layer_key))} · ${esc(typeName(item.resource_type_key))}</p><h2>${esc(item.display_name || "配置数据库")}</h2><p>${editing ? "编辑资源配置" : "配置连接与监控映射，可按需测试连接"}</p></div><button id="close-resource-drawer" class="icon-button" type="button" aria-label="关闭资源配置">×</button></header><form id="resource-editor" class="resource-editor resource-drawer-form"><div class="admin-drawer-body resource-drawer-body">${baseFields}<div>${wiring(item)}</div>${databaseFields}${database?.deployment_type === "RAC" ? `<label>RAC 节点编号<input type="number" min="1" max="1024" name="rac_node_number" value="${esc(database.rac_node_number)}" ${editing ? "disabled" : ""}></label>` : ""}${connection}${databasePeerHtml(item)}${deployment.mysqlGroupHtml(item, resources, relations)}${item.database ? snapshotHtml(item) : ""}</div><footer class="admin-drawer-footer resource-drawer-editor-footer"><span id="resource-connection-result" data-tone="${connectionTestTone}">${esc(connectionTestMessage)}</span><div class="resource-drawer-editor-actions"><button id="remove-resource" class="danger-button" type="button">${rac ? "移除此节点" : "移除资源"}</button><button id="finish-resource-drawer" class="secondary-button" type="button">完成</button>${`<button id="validate-resource" class="primary-button" type="submit" ${saving || connectionTestRunning ? "disabled" : ""}>${connectionTestRunning ? "正在测试…" : "测试连接"}</button>`}</div></footer></form>`;
   }
 
-  function renderComposition() {
-    const visible = resources.filter((item) => item.architecture_layer_key === activeLayer);
-    const cards = visible.map((item) => `<article class="resource-card-shell"><button type="button" data-resource="${esc(item.draft_resource_id)}" class="resource-card"><header><div class="resource-card-kind"><span class="resource-icon">${item.resource_type_key === "DATABASE" ? "DB" : "R"}</span><small title="${esc(typeName(item.resource_type_key))}">${esc(typeName(item.resource_type_key))}</small></div><em class="${item.saved ? "ready" : ""}">${item.database ? (item.saved ? "连接已测试" : "连接未测试") : (item.hardware?.source_id ? "主机监控已配置" : "资产资源")}</em></header><div class="resource-card-summary"><h3 title="${esc(item.display_name || "未命名数据库")}">${esc(item.display_name || "未命名数据库")}</h3><p>${item.database ? `${esc(item.database.db_type)} ${esc(item.database.version_code)} · ${item.database.deployment_type === "RAC" ? `RAC 节点 ${esc(item.database.rac_node_number)}` : "单实例"} · ${item.database.db_role === "PRIMARY" ? "主库" : item.database.db_role === "STANDBY" ? "备库" : "角色待识别"}` : ""}</p></div><dl><div><dt>技术责任组</dt><dd title="${esc(groupName(item.owner_group_id))}">${esc(groupName(item.owner_group_id))}</dd></div><div><dt>位置</dt><dd title="${esc(item.location_name || "未填写")}">${esc(item.location_name || "未填写")}</dd></div></dl><footer><span>${item.system_resource_id ? "已接入资源" : ""}</span><strong>${isPublishedView() ? "查看 →" : "编辑 →"}</strong></footer></button>${!isPublishedView() && !item.system_resource_id ? `<button type="button" data-delete-resource="${esc(item.draft_resource_id)}" class="resource-card-delete" aria-label="删除 ${esc(item.display_name || "未命名数据库")}">删除</button>` : ""}</article>`).join("");
-    const addCard = isPublishedView() ? "" : `<button id="add-resource-card" class="resource-add-card" type="button" aria-label="＋ 添加资源"><span>＋</span><strong>添加资源</strong><small>接入当前架构层</small></button>`;
-    const content = ["DATA", "INFRASTRUCTURE", "ACCESS"].includes(activeLayer) ? `<div class="resource-card-grid">${cards}${addCard}</div>` : `<div class="layer-coming-soon"><span aria-hidden="true">◇</span><h3>功能未完成</h3><p>敬请期待</p></div>`;
-    panel.innerHTML = `<section class="composition-layout"><aside class="layer-nav" role="tablist" aria-label="系统构成"><header><p class="eyebrow">STEP 2</p><h2>系统构成</h2></header>${layers.map((layer) => `<button type="button" role="tab" aria-selected="${activeLayer === layer[0]}" data-layer="${layer[0]}" class="${activeLayer === layer[0] ? "active" : ""}"><span><strong>${layer[1]}</strong><small>${layer[2]}</small></span><em>${resources.filter((item) => item.architecture_layer_key === layer[0]).length}</em></button>`).join("")}</aside><section class="resource-panel" role="tabpanel"><header><div><p class="eyebrow">${esc(activeLayer)}</p><h2>${esc(layerName(activeLayer))}</h2><p>${["DATA", "INFRASTRUCTURE", "ACCESS"].includes(activeLayer) ? `已配置 ${visible.length} 个运维资源` : "功能未完成，敬请期待"}</p></div></header>${content}</section></section>`;
-    renderResourceDrawer();
+  const backupStorageFor = link => link?.storageId
+    ? resources.find(r => r.resource_type_key === "STORAGE" && r.resource_id === link.storageId) : null;
+  const backupStorageFallback = link => link.storageId ? "不在当前业务系统" : "未关联存储资产";
+
+  function backupPlanSummaryHtml(item) {
+    if (!item.database) return "";
+    const link = backupLinks[item.resource_id], row = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+    const host = link?.hostId ? resources.find(r => r.resource_id === link.hostId) : null;
+    const storage = backupStorageFor(link);
+    const summary = !item.system_resource_id ? "<p>资源接入后可配置备份。</p>"
+      : backupLinksBusy && !link ? '<p role="status">正在读取备份配置…</p>'
+      : link?.state === "unavailable" ? '<p>无法读取备份配置。</p>'
+      : link?.state === "configured" ? `<dl>${row("执行方式", esc(link.method))}${row("执行位置", esc(host?.display_name || link.execution))}${row("备份存储", esc(storage?.display_name || backupStorageFallback(link)))}${row("写入目的地", `<code>${esc(link.destination || "尚未配置")}</code>`)}${row("备份状态", esc(link.status))}</dl>`
+        : "<p>尚未配置备份。</p>";
+    const config = detail?.status === "ENABLED" && link?.canEdit && link?.oracleSshAvailable
+      ? '<div class="resource-tree-actions"><button id="configure-oracle-ssh-backup" type="button" class="secondary-button">配置 Oracle SSH 备份</button></div>' : "";
+    return `<section class="resource-tree-section"><h3>数据保护</h3>${summary}${config}</section>`;
+  }
+
+  function renderComposition(preserveDrawer = false) {
+    const visible = treeResources();
+    if (!resourceDrawerOpen && !currentResource() && !selectionClearedByRemoval && !(backupOnly && backupLinksBusy)) {
+      const preferred = visible.find(item => item.database) || visible[0];
+      if (preferred) chooseResource(preferred); else activeResourceId = "";
+    }
+    const groupHtml = deploymentLayers.map(([key, title]) => {
+      const members = visible.filter(row => deployment.deploymentTier(row) === key);
+      return members.length ? `<ul class="resource-tree-group" aria-labelledby="tree-layer-${esc(key)}"><li><h3 id="tree-layer-${esc(key)}">${esc(title)}</h3></li>${members.map(row => `<li><button type="button" class="resource-tree-item" data-resource="${esc(row.draft_resource_id)}" aria-pressed="${row.draft_resource_id === activeResourceId}"><strong>${esc(row.display_name || "未命名资源")}</strong><small>${esc(typeName(row.resource_type_key))}</small></button></li>`).join("")}</ul>` : "";
+    }).join("");
+    const add = isPublishedView() ? "" : `<div class="resource-tree-add"><button data-open-resource-catalog class="secondary-button" type="button" aria-label="＋ 添加资源">＋ 添加资源</button></div>`;
+    const incomplete = backupOnly && Object.values(backupLinks).some(link => link.state === "unavailable" || link.hostLookupFailed);
+    const feedback = backupOnly && backupLinksBusy ? '<p role="status" class="resource-tree-note">正在读取备份链路…</p>' : !visible.length ? `<p class="resource-tree-note">${backupOnly && !resourceQuery ? "没有可显示的备份链路" : "没有匹配的资源"}</p>` : "";
+    const body = deploymentBoardHtml();
+    const oldTree = panel.querySelector(".resource-tree"), scroll = oldTree?.scrollTop || 0;
+    const oldGraph = panel.querySelector(".deployment-workspace"), left = oldGraph?.querySelector(".deployment-scroll")?.scrollLeft || 0;
+    const graphTop = oldGraph?.scrollTop || 0, relationsOpen = oldGraph?.querySelector(".deployment-relations")?.open;
+    const focus = panel.contains(document.activeElement) ? document.activeElement : null;
+    const caret = focus?.id === "resource-tree-search" ? focus.selectionStart : null;
+    panel.innerHTML = `<section class="composition-layout"><aside class="layer-nav resource-tree" aria-label="系统资源"><header><h2>系统资源</h2><div class="resource-tree-switch" role="group" aria-label="资源筛选"><button type="button" class="workspace-filter-button" data-purpose="all" aria-pressed="${!backupOnly}">全部资源</button><button type="button" class="workspace-filter-button" data-purpose="backup" aria-pressed="${backupOnly}">仅备份链路</button></div><input id="resource-tree-search" type="search" aria-label="搜索资源" placeholder="搜索名称或类型" value="${esc(resourceQuery)}"></header>${feedback}${groupHtml}${incomplete ? '<p class="resource-tree-note">部分备份链路无法读取。<button type="button" class="secondary-button" data-backup-retry>重试</button></p>' : ""}${add}</aside>${body}</section>`;
+    panel.querySelector(".resource-tree").scrollTop = scroll;
+    panel.querySelector(".deployment-workspace").scrollTop = graphTop;
+    const graphScroll = panel.querySelector(".deployment-scroll");
+    if (graphScroll) graphScroll.scrollLeft = left;
+    const relationList = panel.querySelector(".deployment-relations");
+    if (relationList && relationsOpen) relationList.open = true;
+    if (focus?.id === "resource-tree-search") {
+      const input = panel.querySelector("#resource-tree-search");
+      input.focus({preventScroll:true});
+      if (caret !== null) input.setSelectionRange(caret,caret);
+    } else if (focus?.dataset.resource) {
+      [...panel.querySelectorAll("[data-resource]")].find(button => button.dataset.resource === focus.dataset.resource)?.focus({preventScroll:true});
+    } else if (focus?.dataset.purpose) {
+      panel.querySelector(`[data-purpose="${focus.dataset.purpose}"]`)?.focus({preventScroll:true});
+    }
     bindComposition();
+    if (!preserveDrawer) { renderResourceDrawer(); bindResourceDrawer(); }
   }
 
+  function monitoringSourceType(item) { return sources.find(source => source.source_id === item.hardware?.source_id)?.source_type; }
+  function containerPickerResults(item, model) {
+    if (!model.groups.length) return '<p role="status">没有匹配的容器。<button type="button" class="secondary-button" data-clear-container-filter>清除筛选</button></p>';
+    return model.groups.map(group => `<details data-container-group="${esc(group.key)}" ${group.open ? "open" : ""}>
+      <summary>${esc(group.title)} <span>${group.rows.length}</span></summary>
+      ${group.rows.map(row => `<label class="container-picker-row">
+        <input type="radio" name="container-monitor-candidate" value="${esc(row.candidate.candidate_ref)}"
+          ${row.candidate.candidate_ref === item.hardware.candidate_ref ? "checked" : ""} ${item.hardware.discovering ? "disabled" : ""}>
+        <span><strong>${esc(row.name)}</strong>${row.engine || row.image ? `<small>${esc([row.engine, row.image].filter(Boolean).join(" · "))}</small>` : ""}
+        ${row.host || row.shortId ? `<small>${esc([row.host, row.shortId].filter(Boolean).join(" · "))}</small>` : ""}
+        ${row.recommended ? "<small>推荐：同宿主机，数据库类型匹配</small>" : ""}</span></label>`).join("")}</details>`).join("");
+  }
+  function containerPickerSelection(model) {
+    return model.selected ? `已选：<strong>${esc(model.selected.name)}</strong>${model.selected.host ? `<span> · ${esc(model.selected.host)}</span>` : ""}` : "";
+  }
+  function containerPickerHtml(item) {
+    const state = item.hardware, filter = state.container_filter;
+    if (!state.candidates.length) return "";
+    const model = hardware.containerPicker(item, resources, relations);
+    const hostOptions = [["", "所有宿主机"], ...(model.hasPreferred ? [["auto", "拓扑宿主机 · " + model.carrierName]] : []), ...model.hostOptions];
+    return `<div class="container-picker" role="group" aria-label="容器候选" aria-busy="${state.discovering}">
+      <p class="container-picker-selected" ${model.selected ? "" : "hidden"}>${containerPickerSelection(model)}</p>
+      <div class="container-picker-fields"><label><span>搜索容器</span><input id="container-candidate-search" type="search" aria-label="搜索容器" value="${esc(filter.query)}" placeholder="${monitoringSourceType(item) === "ZABBIX" ? "名称或宿主机" : "名称、镜像或短 ID"}"></label>
+      ${model.hostOptions.length ? `<label><span>候选宿主机</span><select id="container-candidate-host" aria-label="候选宿主机">${hostOptions.map(([value, name]) => `<option value="${esc(value)}" ${value === model.scope ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>` : ""}</div>
+      ${model.canFilterDatabase ? `<div class="container-picker-filters" role="group" aria-label="容器类型筛选">
+        <button type="button" class="workspace-filter-button" data-container-filter="all" aria-pressed="${!filter.databaseOnly}">全部容器</button>
+        <button type="button" class="workspace-filter-button" data-container-filter="db" aria-pressed="${filter.databaseOnly}">仅看数据库候选</button></div>` : ""}
+      <div class="container-picker-results">${containerPickerResults(item, model)}</div></div>`;
+  }
+  function bindContainerPicker(drawer, item) {
+    const picker = drawer.querySelector(".container-picker");
+    if (!picker) return;
+    const filter = item.hardware.container_filter, results = picker.querySelector(".container-picker-results");
+    const search = picker.querySelector("#container-candidate-search"), host = picker.querySelector("#container-candidate-host");
+    const refresh = () => {
+      const model = hardware.containerPicker(item, resources, relations);
+      results.innerHTML = containerPickerResults(item, model);
+      if (host) host.value = model.scope;
+      picker.querySelectorAll("[data-container-filter]").forEach(button => button.setAttribute("aria-pressed", String((button.dataset.containerFilter === "db") === filter.databaseOnly)));
+    };
+    search.oninput = () => { filter.query = search.value; refresh(); };
+    if (host) host.onchange = () => { filter.host = host.value; refresh(); };
+    picker.onclick = ({ target }) => {
+      const filterButton = target.closest("[data-container-filter]");
+      if (filterButton) { filter.databaseOnly = filterButton.dataset.containerFilter === "db"; refresh(); }
+      if (target.closest("[data-clear-container-filter]")) {
+        Object.assign(filter, { query: "", host: "", databaseOnly: false });
+        search.value = ""; refresh(); search.focus();
+      }
+    };
+    results.onchange = ({ target }) => {
+      if (target.name !== "container-monitor-candidate") return;
+      const candidate = item.hardware.candidates.find(row => row.candidate_ref === target.value);
+      if (!candidate) return;
+      item.hardware.candidate_ref = candidate.candidate_ref;
+      item.hardware.locator_key = candidate.locator_key;
+      const selected = picker.querySelector(".container-picker-selected");
+      selected.innerHTML = containerPickerSelection(hardware.containerPicker(item, resources, relations));
+      selected.hidden = false;
+      mark();
+    };
+  }
   function hardwareEditorHtml(item) {
     item.hardware ||= hardware.draft();
     item.attributes ||= {};
     const state = item.hardware, readonly = isPublishedView(), selected = new Set(hardware.linked(item, relations));
     const fields = [["address", "管理地址"], ["platform_name", "操作系统 / 平台"], ["platform_version", "平台版本"], ["manufacturer", "厂商"], ["model", "型号"], ["serial_number", "序列号"]];
+    if (hardware.sshHostTypes.has(item.resource_type_key)) {
+      fields.push(["ssh_address", "SSH 地址"], ["ssh_port", "SSH 端口"]);
+    }
     const exadata = item.resource_type_key === "EXADATA";
     const service = hardware.serviceTypes.has(item.resource_type_key);
+    const container = item.resource_type_key === "CONTAINER", sourceType = monitoringSourceType(item);
+    const docker = container && sourceType !== "OEM";
     const monitored = service || exadata || hardware.hostTypes.has(item.resource_type_key);
-    return `<header class="admin-drawer-header"><div><p class="eyebrow">${esc(typeName(item.resource_type_key))}</p><h2>${esc(item.display_name || "配置硬件资源")}</h2><p>${service ? "服务资源的权限跟随业务系统；来源与指标映射独立保存。" : "资源权限跟随业务系统；主机监控绑定独立保存。"}</p></div><button id="close-resource-drawer" class="icon-button" type="button" aria-label="关闭资源配置">×</button></header><div class="admin-drawer-body resource-drawer-body"><fieldset class="hardware-resource-editor" ${readonly ? "disabled" : ""}><div class="editor-grid"><label><span>资源名称</span><input data-hardware-field="display_name" value="${esc(item.display_name)}"></label><label><span>技术责任组</span><select data-hardware-field="owner_group_id">${groupOptions(item.owner_group_id, "请选择")}</select></label><label><span>位置</span><input data-hardware-field="location_name" value="${esc(item.location_name)}"></label>${fields.map(([key, label]) => `<label><span>${label}</span><input data-hardware-attribute="${key}" value="${esc(item.attributes[key] || "")}"></label>`).join("")}</div>${monitored ? `<section><h3>${service ? "ASM / RAC / Listener 服务监控绑定" : exadata ? "Exadata OEM 整机与成员确认" : "主机监控绑定"}</h3><p>${service ? "明确绑定 OEM、Prometheus 或 Zabbix 服务身份；指标缺失不跨来源补数。" : exadata ? "OEM 整机独立绑定；请确认成员并显式关联数据库，不根据名称推断。" : "Prometheus / OEM 主机独立绑定；明确关联数据库，不根据名称推断承载关系。"}</p><label>监控源<select id="hardware-source"><option value="">暂不配置</option>${sources.filter(row => ["PROMETHEUS", "OEM", ...(service ? ["ZABBIX"] : [])].includes(row.source_type) && (!["CONTAINER", "EXADATA"].includes(item.resource_type_key) || row.source_type === "OEM")).map(row => `<option value="${esc(row.source_id)}" ${row.source_id === state.source_id ? "selected" : ""}>${esc(row.display_name)}</option>`).join("")}</select></label><button ${service ? "hidden" : ""} id="hardware-discover" class="secondary-button" type="button" ${!state.source_id || state.discovering ? "disabled" : ""}>${state.discovering ? "正在发现…" : exadata ? "发现 Exadata 整机" : "发现主机"}</button><label ${service ? "hidden" : ""}>${exadata ? "Exadata 整机（oracle_dbmachine）" : "主机候选"}<select id="hardware-candidate"><option value="">请选择</option>${state.candidates.map(row => `<option value="${esc(row.candidate_ref)}" ${row.candidate_ref === state.candidate_ref ? "selected" : ""}>${esc(row.display_name || row.locator_key)}</option>`).join("")}</select></label>${service ? `<label>服务绑定配置（JSON）<textarea id="service-source-binding" rows="14" spellcheck="false">${esc(state.source_binding_text)}</textarea></label><p>填写 source_locator_key、source_locator.resource_scope 和 mapping_overrides.oracle_service_metrics。OEM 需 target_id / target_type；Prometheus 使用精确 labels；Zabbix 使用 host。不接受查询语言或脚本。</p>` : ""}${exadata ? `<label>可选：OEM 子组件清单（JSON 数组）<textarea id="exadata-component-manifest" rows="7" spellcheck="false">${esc(state.component_manifest_text)}</textarea></label><p>每项包含 target_id、target_type、display_name、parent_target_id、evidence_ref。先选择整机，再重新发现复核。归属由管理员确认，OEM 接口仅复核身份。</p><p>保存即确认以下 OEM 成员；成员变化后须重新发现。不是按名称推测。</p><ul>${(state.candidates.find(row => row.candidate_ref === state.candidate_ref)?.members || []).map(row => `<li>${esc(row.target_type)} · ${esc(row.display_name)}</li>`).join("")}</ul>` : ""}</section>` : "<p>本阶段仅维护此类硬件的资产与拓扑，暂不提供专用指标采集。</p>"}<section><h3>${service ? "依赖此服务的数据库 / 容器" : monitored ? "运行于此资源的数据库 / 容器" : "使用此设备的数据库"}</h3><p>勾选后建立明确的拓扑关系，不根据 IP 或名称猜测。</p>${hardware.workloads(item, resources).map(row => `<label><input type="checkbox" data-hardware-workload="${esc(row.draft_resource_id)}" ${selected.has(row.draft_resource_id) ? "checked" : ""}> ${esc(row.display_name || "未命名资源")}</label>`).join("") || "<p>暂无可关联资源，可先添加数据库或容器。</p>"}</section></fieldset></div><footer class="admin-drawer-footer"><span id="hardware-error"></span>${readonly ? "" : '<button id="hardware-remove" class="danger-button" type="button">移除资源</button>'}<button id="finish-resource-drawer" class="primary-button" type="button">完成</button></footer>`;
+    return `<header class="admin-drawer-header"><div><p class="eyebrow">${esc(typeName(item.resource_type_key))}</p><h2>${esc(item.display_name || "配置硬件资源")}</h2><p>${service ? "服务资源的权限跟随业务系统；来源与指标映射独立保存。" : "资源权限跟随业务系统；监控绑定独立保存。"}</p></div><button id="close-resource-drawer" class="icon-button" type="button" aria-label="关闭资源配置">×</button></header><div class="admin-drawer-body resource-drawer-body"><fieldset class="hardware-resource-editor" ${readonly ? "disabled" : ""}>${["CONTAINER","VIRTUAL_MACHINE","APPLICATION_SERVICE"].includes(item.resource_type_key) ? wiring(item) : ""}<div class="editor-grid"><label><span>资源名称</span><input data-hardware-field="display_name" value="${esc(item.display_name)}"></label><label><span>技术责任组</span><select data-hardware-field="owner_group_id">${groupOptions(item.owner_group_id, "请选择")}</select></label><label><span>位置</span><input data-hardware-field="location_name" value="${esc(item.location_name)}"></label>${fields.map(([key, label]) => `<label><span>${label}</span><input data-hardware-attribute="${key}" ${item.resource_id && key.startsWith("ssh_") ? "disabled" : ""} value="${esc(item.attributes[key] || "")}"></label>`).join("")}</div>${monitored ? `<section><h3>${service ? "ASM / RAC / Listener 服务监控绑定" : exadata ? "Exadata OEM 整机与成员确认" : container ? "容器监控绑定" : "主机监控绑定"}</h3><p>${service ? "明确绑定 OEM、Prometheus 或 Zabbix 服务身份；指标缺失不跨来源补数。" : exadata ? "OEM 整机独立绑定；请确认成员并显式关联数据库，不根据名称推断。" : container ? "选择容器的独立监控目标，不沿用宿主机监控。没有容器级采集时可暂不配置。" : "Prometheus / OEM 主机独立绑定；明确关联数据库，不根据名称推断承载关系。"}</p><label>监控源<select id="hardware-source"><option value="">暂不配置</option>${sources.filter(row => exadata ? row.source_type === "OEM" : (service || container ? ["PROMETHEUS", "OEM", "ZABBIX"] : ["PROMETHEUS", "OEM"]).includes(row.source_type)).map(row => `<option value="${esc(row.source_id)}" ${row.source_id === state.source_id ? "selected" : ""}>${esc(row.display_name)}</option>`).join("")}</select></label><button ${service ? "hidden" : ""} id="hardware-discover" class="secondary-button" type="button" ${!state.source_id || state.discovering ? "disabled" : ""}>${state.discovering ? "正在发现…" : exadata ? "发现 Exadata 整机" : docker ? "发现容器" : "发现主机"}</button>${docker ? containerPickerHtml(item) : `<label ${service ? "hidden" : ""}>${exadata ? "Exadata 整机（oracle_dbmachine）" : "主机候选"}<select id="hardware-candidate"><option value="">请选择</option>${state.candidates.map(row => `<option value="${esc(row.candidate_ref)}" ${row.candidate_ref === state.candidate_ref ? "selected" : ""}>${esc(row.display_name || row.locator_key)}</option>`).join("")}</select></label>`}${docker && state.discovered && !state.candidates.length ? `<p role="status">${sourceType === "ZABBIX" ? "未发现容器。请在 Zabbix 确认 Agent 2 Docker 模板已发现容器并生成可用监控项。" : "未发现容器。请确认 Prometheus 已采集 cAdvisor 的容器指标。"}</p>` : ""}${service ? `<label>服务绑定配置（JSON）<textarea id="service-source-binding" rows="14" spellcheck="false">${esc(state.source_binding_text)}</textarea></label><p>填写 source_locator_key、source_locator.resource_scope 和 mapping_overrides.oracle_service_metrics。OEM 需 target_id / target_type；Prometheus 使用精确 labels；Zabbix 使用 host。不接受查询语言或脚本。</p>` : ""}${exadata ? `<label>可选：OEM 子组件清单（JSON 数组）<textarea id="exadata-component-manifest" rows="7" spellcheck="false">${esc(state.component_manifest_text)}</textarea></label><p>每项包含 target_id、target_type、display_name、parent_target_id、evidence_ref。先选择整机，再重新发现复核。归属由管理员确认，OEM 接口仅复核身份。</p><p>保存即确认以下 OEM 成员；成员变化后须重新发现。不是按名称推测。</p><ul>${(state.candidates.find(row => row.candidate_ref === state.candidate_ref)?.members || []).map(row => `<li>${esc(row.target_type)} · ${esc(row.display_name)}</li>`).join("")}</ul>` : ""}</section>` : "<p>本阶段只登记此资源的属性与拓扑关系。</p>"}${service || exadata ? `<section><h3>${service ? "依赖此服务的数据库 / 容器" : monitored ? "运行于此资源的数据库 / 容器" : "使用此设备的数据库"}</h3><p>勾选后建立明确的拓扑关系，不根据 IP 或名称猜测。</p>${hardware.workloads(item, resources).map(row => `<label><input type="checkbox" data-hardware-workload="${esc(row.draft_resource_id)}" ${selected.has(row.draft_resource_id) ? "checked" : ""}> ${esc(row.display_name || "未命名资源")}</label>`).join("") || "<p>暂无可关联资源，可先添加数据库或容器。</p>"}</section>` : ""}</fieldset></div><footer class="admin-drawer-footer"><span id="hardware-error"></span>${readonly ? "" : '<button id="hardware-remove" class="danger-button" type="button">移除资源</button>'}<button id="finish-resource-drawer" class="primary-button" type="button">完成</button></footer>`;
   }
 
   function bindHardwareEditor(item) {
@@ -769,20 +1056,22 @@
     const manifest = document.getElementById("exadata-component-manifest");
     if (manifest) manifest.oninput = () => { item.hardware.component_manifest_text = manifest.value; mark(); };
     const source = document.getElementById("hardware-source");
-    if (source) source.onchange = () => { Object.assign(item.hardware, { component_manifest_text: "[]", confirmed_manifest: [], source_id: source.value, candidate_ref: "", locator_key: "", candidates: [], revision: item.hardware.revision + 1, discovering: false }); mark(); renderComposition(); };
+    if (source) source.onchange = () => { Object.assign(item.hardware, { component_manifest_text: "[]", confirmed_manifest: [], source_id: source.value, candidate_ref: "", locator_key: "", candidates: [], container_filter: { query: "", host: "auto", databaseOnly: false }, revision: item.hardware.revision + 1, discovering: false, discovered: false }); mark(); renderComposition(); };
+    bindContainerPicker(drawer, item);
     const candidate = document.getElementById("hardware-candidate");
     if (candidate) candidate.onchange = () => { item.hardware.candidate_ref = candidate.value; item.hardware.locator_key = item.hardware.candidates.find(row => row.candidate_ref === candidate.value)?.locator_key || ""; mark(); if (item.resource_type_key === "EXADATA") renderComposition(); };
     const discover = document.getElementById("hardware-discover");
     if (discover) discover.onclick = async () => {
-      const operation = hardware.discover(item, request); renderComposition();
-      try { await operation; mark(); } catch (error) { shell.toast(error.message || "主机发现失败"); }
+      const operation = hardware.discover(item, request, { sourceType: monitoringSourceType(item) }); renderComposition();
+      try { await operation; mark(); } catch (error) { shell.toast(error.message || (item.resource_type_key === "CONTAINER" ? "容器监控发现失败" : "主机发现失败")); }
       if (currentResource() === item) renderComposition();
     };
     document.getElementById("hardware-remove").onclick = () => removeResource(item);
     document.getElementById("finish-resource-drawer").onclick = () => {
       const message = hardware.error(item);
       if (message) { document.getElementById("hardware-error").textContent = message; return; }
-      item.saved = true; closeResourceDrawer(); renderComposition();
+      if (item.resource_type_key === "CONTAINER" && !deployment.carrierHost(item, resources, relations)) { document.getElementById("hardware-error").textContent = "请选择容器所在的主机。"; return; }
+      item.saved = true; closeResourceDrawer(true);
     };
   }
 
@@ -793,44 +1082,122 @@
       drawer.innerHTML = "";
       return;
     }
-    drawer.innerHTML = resourceDrawerMode === "CATALOG" ? catalogHtml() : isPublishedView() ? readonlyResourceHtml(currentResource()) : resourceEditorHtml(currentResource());
-    if (!drawer.open) drawer.showModal();
+    drawer.innerHTML = resourceDrawerMode === "CATALOG" ? catalogHtml()
+      : resourceDrawerMode === "RELATION" ? relationDrawerHtml(currentRelation())
+      : resourceDrawerMode === "DETAILS" ? resourceDetailsHtml(currentResource())
+      : isPublishedView() ? readonlyResourceHtml(currentResource()) : resourceEditorHtml(currentResource());
+    const drawerBody = drawer.querySelector(".admin-drawer-body");
+    if (drawerBody) drawerBody.scrollTop = 0;
+    if (!drawer.open) {
+      drawer.showModal();
+      drawer.querySelector(".resource-picker input:checked")?.focus({preventScroll:true});
+    }
   }
 
   function bindComposition() {
-    panel.querySelectorAll("[data-layer]").forEach((button) => button.onclick = () => { closeResourceDrawer(); activeLayer = button.dataset.layer; activeResourceId = ""; renderComposition(); });
-    panel.querySelectorAll("[data-resource]").forEach((button) => button.onclick = () => openResourceEditor(button.dataset.resource));
-    panel.querySelectorAll("[data-delete-resource]").forEach((button) => button.onclick = () => {
-      const item = resources.find((row) => row.draft_resource_id === button.dataset.deleteResource);
-      if (item && !item.system_resource_id && !isPublishedView()) removeResource(item);
-    });
-    const addResource = document.getElementById("add-resource-card");
-    if (addResource) addResource.onclick = openResourceCatalog;
-    bindResourceDrawer();
+    panel.onclick = event => {
+      const filter = event.target.closest("[data-purpose],[data-graph-filter]");
+      if (filter?.dataset.purpose) { backupOnly = filter.dataset.purpose === "backup"; renderComposition(true); return; }
+      if (filter?.dataset.graphFilter) { graphFilter = filter.dataset.graphFilter; renderComposition(true); panel.querySelector(`[data-graph-filter="${graphFilter}"]`)?.focus(); return; }
+      const resourceId = event.target.closest("[data-resource],[data-deployment-resource]");
+      const item = resources.find(row => row.draft_resource_id === (resourceId?.dataset.resource || resourceId?.dataset.deploymentResource));
+      if (item) { openResourceDetails(item); return; }
+      const relation = event.target.closest("[data-deployment-relation]");
+      if (relation) { openRelation(relation.dataset.deploymentRelation); return; }
+      if (event.target.closest("[data-backup-retry]")) { if (!backupLinksBusy) { void refreshBackupLinks(); renderComposition(true); } return; }
+      if (event.target.closest("[data-restore-relation]")) { restoreDismissedRelations(); renderComposition(true); return; }
+      if (event.target.closest("[data-add-database-relation]")) { addRelation(); return; }
+      if (event.target.closest("[data-open-resource-catalog]")) openResourceCatalog();
+    };
+    const search = panel.querySelector("#resource-tree-search");
+    const applySearch = event => {
+      if (event.isComposing) return;
+      resourceQuery = event.target.value; renderComposition(true);
+    };
+    search.oninput = applySearch; search.oncompositionend = applySearch;
+  }
+
+  function bindDetails(drawer) {
+    const item = currentResource();
+    if (!item) return;
+    drawer.querySelector("#edit-tree-resource").onclick = () => openResourceEditor(activeResourceId);
+    const hostSsh = drawer.querySelector("#configure-host-ssh");
+    if (hostSsh) hostSsh.onclick = () => {
+      closeResourceDrawer();
+      if (item.resource_id) void globalThis.KBotOpenHostSshConfig(item, request, ({endpoint, resource_row_version}) => {
+        item.attributes = {...item.attributes, ssh_address:endpoint.ssh_host, ssh_port:endpoint.ssh_port};
+        item.resource_row_version = resource_row_version;
+        void refreshBackupLinks(); shell.toast("主机 SSH 配置已保存。");
+      });
+    };
+    const sshConfig = drawer.querySelector("#configure-oracle-ssh-backup");
+    if (sshConfig) sshConfig.onclick = () => {
+      closeResourceDrawer();
+      if (item.resource_id) void globalThis.KBotOpenOracleSshConfig(item, request, () => {
+        void refreshBackupLinks(); shell.toast("SSH 备份配置已保存。可前往数据保护安排周期并预检。");
+      });
+    };
+  }
+
+  function bindRelation(drawer) {
+    const relation = currentRelation();
+    if (!relation || isPublishedView()) return;
+    if (isManagedRacRelation(relation)) {
+      drawer.querySelector("#rac-cluster-name").oninput = event => renameRacCluster(relation, event.target.value);
+      drawer.querySelector("#rac-cluster-role").onchange = event => changeRacRole(relation, event.target.value);
+      drawer.querySelector("#add-rac-node").onclick = () => { addRacNode(relation); renderComposition(); };
+      drawer.querySelector("#remove-rac-cluster").onclick = () => void removeRacCluster(relation);
+      return;
+    }
+    const remove = drawer.querySelector("#remove-relation");
+    if (remove) remove.onclick = () => { removeRelation(relation); closeResourceDrawer(); };
+    const restore = drawer.querySelector("#restore-inferred-relation");
+    if (restore) restore.onclick = () => { restoreInferredRelation(relation); renderComposition(); };
+    const confirm = drawer.querySelector("#confirm-deployment-relation");
+    if (confirm) confirm.onclick = () => { relation.confirmation_status = "CONFIRMED"; mark(); closeResourceDrawer(); };
+    drawer.querySelectorAll("[data-relation-endpoint]").forEach(select => { select.onchange = event => { changeRelationEndpoint(relation, select.dataset.relationEndpoint, event); renderComposition(); }; });
+    const type = drawer.querySelector("#relation-type");
+    if (type) type.onchange = event => { changeRelationType(relation, event); renderComposition(); };
   }
 
   function bindResourceDrawer() {
+    if (!resourceDrawerOpen) return;
     const drawer = document.getElementById("business-resource-drawer");
     drawer.onclose = () => { if (!drawer.open) closeResourceDrawer(); };
     drawer.oncancel = event => { event.preventDefault();closeResourceDrawer(); };
     const close = document.getElementById("close-resource-drawer");
-    if (close) close.onclick = closeResourceDrawer;
+    if (close) close.onclick = () => closeResourceDrawer();
     const cancel = document.getElementById("cancel-resource-drawer");
-    if (cancel) cancel.onclick = closeResourceDrawer;
+    if (cancel) cancel.onclick = () => closeResourceDrawer();
     const finish = document.getElementById("finish-resource-drawer");
-    if (finish) finish.onclick = closeResourceDrawer;
-    const catalog = document.getElementById("catalog-type");
-    if (catalog) catalog.onchange = () => { catalogType = catalog.value; renderResourceDrawer(); bindResourceDrawer(); };
-    const confirmAdd = document.getElementById("confirm-add-resource");
-    if (confirmAdd) confirmAdd.onclick = () => {
-      const selected = resourceCatalog.find((item) => item[0] === catalogType);
-      if (!selected?.[3]) { shell.toast(`${selected?.[1] || "该资源类型"}将在后续版本开放接入。`); return; }
-      const item = catalogType === "DATABASE" ? emptyDatabaseResource() : hardware.create(catalogType, activeLayer, system.responsibility_group_id, uuid7);
-      item.architecture_layer_key = activeLayer;
-      resources.push(item); activeResourceId = item.draft_resource_id; resourceDrawerMode = "EDITOR"; mark(); renderComposition();
+    if (finish) finish.onclick = () => {
+      const item = currentResource();
+      if (!isPublishedView() && item?.database && !item.display_name.trim() && !item.rac_cluster_name?.trim()) { shell.toast("请填写数据库名称。"); return; }
+      closeResourceDrawer(true);
     };
+    const confirmAdd = document.getElementById("confirm-add-resource");
+    if (confirmAdd) {
+      drawer.querySelector(".resource-picker").onchange = ({target}) => {
+        if (!(target instanceof HTMLInputElement) || !target.checked || !catalogTypes.includes(target.value)) return;
+        catalogType = target.value;
+        const label = typeName(catalogType);
+        drawer.querySelector(".resource-picker-selection strong").textContent = label;
+        confirmAdd.textContent = "配置" + label;
+      };
+      confirmAdd.onclick = () => beginAdd(catalogType);
+    }
+    if (resourceDrawerMode === "DETAILS") { bindDetails(drawer); return; }
+    if (resourceDrawerMode === "RELATION") { bindRelation(drawer); return; }
     const item = currentResource();
     if (resourceDrawerMode !== "EDITOR" || !item) return;
+    bindWiring(drawer);
+    const dbPeer = drawer.querySelector("#deployment-db-peer");
+    if (dbPeer) dbPeer.onchange = () => chooseDatabasePeer(item, dbPeer);
+    drawer.querySelectorAll("[data-deployment-mysql-member]").forEach(input => input.onchange = () => {
+      const ids = [...drawer.querySelectorAll("[data-deployment-mysql-member]:checked")].map(el => el.dataset.deploymentMysqlMember);
+      relations = deployment.setMysqlGroup(item, ids, resources, relations, uuid7);
+      syncInferredDatabaseRelations(); mark(); renderComposition(true);
+    });
     if (!item.database) { bindHardwareEditor(item); return; }
     if (snapshotState?.draft && !isPublishedView()) drawer.querySelectorAll("[data-snapshot-field]").forEach((input) => input.addEventListener(input.type === "checkbox" ? "change" : "input", () => {
       snapshotState.draft[input.dataset.snapshotField] = input.type === "checkbox" ? input.checked : input.value === "" ? "" : Number(input.value);
@@ -848,24 +1215,6 @@
     const editor = document.getElementById("resource-editor");
     if (!editor) return;
     editor.querySelectorAll("[name]").forEach((input) => input.addEventListener(input.tagName === "SELECT" ? "change" : "input", () => updateResourceField(item, input)));
-    editor.querySelectorAll("[data-rac-node][data-rac-field]").forEach((input) => input.addEventListener(input.tagName === "SELECT" ? "change" : "input", () => {
-      const node = resources.find((row) => row.draft_resource_id === input.dataset.racNode);
-      if (!node?.database) return;
-      connectionTestStates.delete(item.draft_resource_id);
-      node.database[input.dataset.racField] = input.dataset.racField === "rac_node_number" ? Number(input.value) : input.value;
-      if (input.dataset.racField === "candidate_ref") node.database.candidate_locator_key = node.database.candidates.find((row) => row.candidate_ref === input.value)?.locator_key || "";
-      node.saved = false;
-      if (input.dataset.racField === "rac_node_number") syncRacNames(item);
-      else mark();
-    }));
-    const addNode = document.getElementById("add-rac-node");
-    if (addNode) addNode.onclick = () => { addRacNode(item); renderComposition(); };
-    editor.querySelectorAll("[data-remove-rac-node]").forEach((button) => button.onclick = () => {
-      const node = resources.find((row) => row.draft_resource_id === button.dataset.removeRacNode);
-      if (!node) return;
-      removeRacNode(item, node);
-      renderComposition();
-    });
     document.getElementById("remove-resource").onclick = () => removeResource(item);
     editor.onsubmit = (event) => { event.preventDefault(); void validateResource(item); };
   }
@@ -874,18 +1223,9 @@
     const name = input.name;
     if (name === "editing_binding_id") { selectMonitoringBinding(item, input.value); mark(); renderComposition(); return; }
     connectionTestStates.delete(item.draft_resource_id);
-    if (name === "rac_cluster_name") {
-      item.rac_cluster_name = input.value;
-      syncRacNames(item);
-      return;
-    }
     if (["resource_name", "owner_group_id", "location_name"].includes(name)) {
       const key = { resource_name: "display_name" }[name] || name;
       item[key] = input.value;
-      if (isRacResource(item) && name !== "resource_name") {
-        syncRacResourceField(item, key);
-        return;
-      }
       if (name === "resource_name" && !item.system_resource_id) item.saved = false;
       mark();
       return;
@@ -896,6 +1236,14 @@
     if (name === "db_type") {
       item.database.discovery_revision += 1;
       Object.assign(item.database, { candidate_ref: "", candidate_locator_key: "", candidates: [], discovering: false });
+      if (item.database.db_type !== "MYSQL") {
+        const group = deployment.mysqlGroup(item, relations);
+        if (group) {
+          const remaining = group.participants.filter(p => p.draft_resource_id !== item.draft_resource_id);
+          if (remaining.length > 1) group.participants = remaining;
+          else relations = relations.filter(row => row !== group);
+        }
+      }
       item.database.version_code = versions[item.database.db_type][0];
       item.database.port = item.database.db_type === "ORACLE" ? 1521 : item.database.db_type === "MYSQL" ? 3306 : 5432;
       if (item.database.db_type !== "ORACLE") {
@@ -910,29 +1258,15 @@
     }
     if (name === "deployment_type") {
       if (item.database.deployment_type === "RAC") ensureRacGroup(item);
-      else {
-        const groupId = item.rac_group_id;
-        const nameBefore = item.rac_cluster_name || item.display_name.replace(/\s*·\s*节点\s*\d+$/, "");
-        if (groupId) {
-          resources = resources.filter((row) => row === item || row.rac_group_id !== groupId);
-          relations = relations.filter((relation) => relation.draft_relation_id !== groupId);
-        }
-        item.rac_group_id = undefined;
-        item.rac_cluster_name = undefined;
-        item.display_name = nameBefore;
-        item.database.rac_node_number = null;
-      }
+      else if (item.rac_group_id) item.database.deployment_type = "RAC";
+      else item.database.rac_node_number = null;
       syncInferredDatabaseRelations();
       item.saved = Boolean(item.system_resource_id); mark(); renderComposition(); return;
     }
     if (name === "source_id") {
-      (item.system_resource_id ? [item] : racMembers(item)).forEach((member) => {
-        if (!member.database) return;
-        member.database.source_id = item.database.source_id;
-        member.database.discovery_revision += 1;
-        Object.assign(member.database, { locator_key: "", candidate_ref: "", candidate_locator_key: "", candidates: [] });
-        member.saved = Boolean(member.system_resource_id);
-      });
+      item.database.discovery_revision += 1;
+      Object.assign(item.database, { locator_key: "", candidate_ref: "", candidate_locator_key: "", candidates: [], discovering: false });
+      item.saved = Boolean(item.system_resource_id);
       mark(); renderComposition();
       if (item.database.source_id && usesDiscovery(item)) void discover(item);
       return;
@@ -940,8 +1274,7 @@
     if (name === "candidate_ref") {
       item.database.candidate_locator_key = item.database.candidates.find((row) => row.candidate_ref === input.value)?.locator_key || "";
     }
-    if (isRacResource(item) && !item.system_resource_id) syncRacDatabaseField(item, key);
-    if (name === "db_role") syncInferredDatabaseRelations();
+    if (name === "db_role") { syncInferredDatabaseRelations(); mark(); renderComposition(); return; }
     if (name === "tls_enabled" || name === "oracle_scope") { item.saved = false; mark(); renderComposition(); return; }
     item.saved = Boolean(item.system_resource_id);
     if (["host", "port", "database", "oracle_pdb_name", "username", "password", "locator_key", "candidate_ref", "tls_profile_ref"].includes(name)) item.saved = false;
@@ -996,7 +1329,7 @@
 
   async function discover(item, options = {}) {
     if (!item.database?.source_id) { shell.toast("请先选择监控源。"); return; }
-    const members = item.system_resource_id ? [item] : racMembers(item);
+    const members = [item];
     const selections = new Map(members.map((member) => [member.draft_resource_id, selectedDiscoveryLocators(member.database)]));
     const sourceId = item.database.source_id;
     const dbType = item.database.db_type;
@@ -1021,7 +1354,7 @@
 
   async function refreshDiscoveryReferences() {
     await Promise.all(resources.filter(item => !item.database && item.hardware?.source_id && (item.mode === "NEW" || hardware.changed(item))).map(async item => {
-      await hardware.discover(item, request, { requireSelection: item.resource_type_key === "EXADATA" });
+      await hardware.discover(item, request, { requireSelection: item.resource_type_key === "EXADATA", sourceType: monitoringSourceType(item) });
       if (!item.hardware.candidate_ref) throw new Error(`${item.display_name} 的${item.resource_type_key === "EXADATA" ? "Exadata 整机" : "主机"}候选已失效，请重新发现。`);
     }));
     const groups = new Map();
@@ -1054,9 +1387,8 @@
   function monitoringDraft(database) {
     const bindings = [...(database.monitoring_bindings || [])].sort((a, b) => (a.role === "PRIMARY" ? 0 : 1) - (b.role === "PRIMARY" ? 0 : 1) || a.priority - b.priority || a.binding_id.localeCompare(b.binding_id));
     const binding = bindings[0] || null;
-    const locator = binding?.source_locator || {};
     const reference = binding ? "saved:" + binding.binding_id : "";
-    return { monitoring_bindings: bindings, original_binding: binding, source_id: binding?.source_id || "", locator_key: binding?.source_locator_key || "", candidate_locator_key: binding?.source_locator_key || "", candidate_ref: reference, candidates: binding ? [{ candidate_ref: reference, locator_key: binding.source_locator_key, display_name: "当前绑定" }] : [] };
+    return { monitoring_bindings: bindings, original_binding: binding, source_id: binding?.source_id || "", locator_key: binding?.source_locator_key || "", candidate_locator_key: binding?.source_locator_key || "", candidate_ref: reference, candidates: binding ? [{ candidate_ref: reference, locator_key: binding.source_locator_key, display_name: monitoringTargetLabel(binding) }] : [] };
   }
   function selectMonitoringBinding(item, bindingId) {
     const database = item.database;
@@ -1107,36 +1439,31 @@
   function resourceConfigurationError(item) {
     if (!item.database) return hardware.error(item);
     if (item.system_resource_id) return existingConfigurationError(item);
-    const members = isRacResource(item) ? racMembers(item) : [item];
     const database = item.database;
-    const source = sourceFor(item);
-    if (!database) return `${item.display_name || "未命名资源"}：缺少数据库配置。`;
-    for (const member of members) {
-      const label = isRacResource(item) ? `RAC 节点 ${member.database?.rac_node_number || "?"}` : (member.display_name || "未命名数据库");
-      if (!member.display_name.trim()) return `${label}：请填写数据库名称。`;
-      if (!member.owner_group_id) return `${label}：请选择技术责任组。`;
-      if (!member.database?.host.trim()) return `${label}：请填写 Host。`;
-      if (!member.database.database.trim()) return `${label}：请填写 ${database.db_type === "ORACLE" ? "Service Name" : "Database"}。`;
-    }
-    if (!database.username) return `${item.display_name || "数据库"}：请填写诊断用户名。`;
-    if (!database.password) return `${item.display_name || "数据库"}：请填写诊断密码。`;
-    if (!source) return `${item.display_name || "数据库"}：请选择监控源。`;
-    if (isRacResource(item) && members.length < 2) return "Oracle RAC 至少需要两个节点。";
+    const label = item.display_name || "未命名数据库";
+    if (!item.display_name.trim()) return `${label}：请填写数据库名称。`;
+    if (!item.owner_group_id) return `${label}：请选择技术责任组。`;
+    if (!database.host.trim()) return `${label}：请填写 Host。`;
+    if (!database.database.trim()) return `${label}：请填写 ${database.db_type === "ORACLE" ? "Service Name" : "Database"}。`;
+    if (!database.username) return `${label}：请填写诊断用户名。`;
+    if (!database.password) return `${label}：请填写诊断密码。`;
+    if (!sourceFor(item)) return `${label}：请选择监控源。`;
     if (database.db_type === "ORACLE" && database.oracle_scope === "PDB" && !database.oracle_pdb_name.trim()) return "PDB 接入必须填写 PDB 名称。";
-    if (members.some((member) => member.database?.deployment_type === "RAC" && (!member.database.rac_node_number || member.database.rac_node_number < 1))) return "每个 RAC 节点都必须填写有效的节点编号。";
-    for (const member of members) {
-      const label = isRacResource(item) ? `RAC 节点 ${member.database?.rac_node_number || "?"}` : (member.display_name || "未命名数据库");
-      if (usesDiscovery(member) && !member.database?.candidate_ref) return `${label}：未配置数据库监控 Target。`;
-      if (!usesDiscovery(member) && !member.database?.locator_key.trim()) return `${label}：未填写监控定位键。`;
-    }
-    if (isRacResource(item)) {
-      const uniqueFields = [
-        ["节点编号", members.map((member) => member.database?.rac_node_number)],
-        ["Host", members.map((member) => member.database?.host.trim())],
-        ["Service Name", members.map((member) => member.database?.database.trim())],
-      ];
-      const duplicate = uniqueFields.find((entry) => new Set(entry[1]).size !== entry[1].length);
-      if (duplicate) return `RAC 各节点的${duplicate[0]}不能重复。`;
+    const number = database.rac_node_number;
+    if (database.deployment_type === "RAC" && (!number || !Number.isInteger(number) || number < 1 || number > 1024)) return `${label}：请填写 1～1024 范围内的 RAC 节点编号。`;
+    if (usesDiscovery(item) && !database.candidate_ref) return `${label}：未配置数据库监控 Target。`;
+    if (!usesDiscovery(item) && !database.locator_key.trim()) return `${label}：未填写监控定位键。`;
+    return null;
+  }
+
+  function racClusterError(members) {
+    if (members.length < 2) return "Oracle RAC 至少需要两个节点。";
+    if (members.every(member => member.system_resource_id)) return null;
+    for (const [label, values] of [[
+      "节点编号", members.map(member => member.database?.rac_node_number),
+    ], ["Host", members.map(member => member.database?.host.trim())], ["Service Name", members.map(member => member.database?.database.trim())]]) {
+      const configured = values.filter(Boolean);
+      if (new Set(configured).size !== configured.length) return `RAC 各节点的${label}不能重复。`;
     }
     return null;
   }
@@ -1148,7 +1475,7 @@
       renderComposition();
       return;
     }
-    const members = item.system_resource_id ? [item] : isRacResource(item) ? racMembers(item) : [item];
+    const members = [item];
     connectionTestStates.set(item.draft_resource_id, { status: "CHECKING", message: "正在测试数据库连接…" });
     saving = true; renderComposition(); updateFooter();
     try {
@@ -1165,7 +1492,7 @@
         }
       }
       members.forEach((member) => { member.saved = true; });
-      connectionTestStates.set(item.draft_resource_id, { status: "SUCCEEDED", message: isRacResource(item) ? `${members.length} 个 RAC 节点连接测试通过；正式提交前不会创建资源。` : "数据库连接测试通过；正式提交前不会创建资源。" });
+      connectionTestStates.set(item.draft_resource_id, { status: "SUCCEEDED", message: "当前数据库连接测试通过；正式提交前不会创建资源。" });
       mark();
     } catch (error) {
       connectionTestStates.set(item.draft_resource_id, { status: "FAILED", message: error.message });
@@ -1210,8 +1537,7 @@
           participants: buildRelationParticipants(relationType, sourceUnit, targetUnit), attributes: relationDatabaseAttributes(sourceUnit, targetUnit),
       };
       relations.push(item);
-      activeRelationId = item.draft_relation_id;
-      activeResourceId = '';
+      openRelation(item.draft_relation_id);
       mark();
   }
   function changeRelationType(item, event) {
@@ -1262,59 +1588,74 @@
       mark();
   }
 
-  function topologyBoardHtml() {
-    return KBotAIOpsTopology.render({systemName:system.display_name || "未命名业务系统",resources,relations,selectedResourceId:activeResourceId,selectedRelationId:activeRelationId,contextKey:systemId,loadHostTopology:creating ? undefined : resourceId => request(`/business-systems/${encodeURIComponent(systemId)}/hosts/${encodeURIComponent(resourceId)}/topology`)});
-  }
   function relationEditorHtml(relation) {
-    if (["USES_EXADATA", "RUNS_ON", "USES_STORAGE", "DEPENDS_ON"].includes(relation.relation_type_key)) return `<header><h3>${esc(relationName(relation.relation_type_key))}</h3></header><p>资源关系由“系统构成”中的硬件关联维护。</p><p>${relation.participants.map(p => esc(resources.find(r => r.draft_resource_id === p.draft_resource_id)?.display_name || "资源")).join(" → ")}</p>`;
-    const title = `<header><div><p class="eyebrow">RELATION</p><h3>${esc(relationName(relation.relation_type_key))}</h3></div>${!isPublishedView() && !isManagedRelation(relation) ? '<button id="remove-relation" class="danger-link" type="button">删除关系</button>' : ""}</header>`;
-    if (isManagedRelation(relation)) return title + `<p class="inferred-relation-note">RAC 关系不可在此修改。RAC 成员由 Step 2 的部署形态维护。</p><dl class="relation-readonly-summary"><div><dt>RAC 名称</dt><dd>${esc(relation.display_name || "未命名 RAC")}</dd></div><div><dt>成员节点</dt><dd>${relation.participants.length} 个</dd></div></dl><div class="rac-relation-members">${relation.participants.map(participant => {const item = resources.find(resource => resource.draft_resource_id === participant.draft_resource_id);return `<article><strong>${esc(item?.display_name || "未命名节点")}</strong><span>${esc(item?.database?.host || "Host 待填写")}</span></article>`;}).join("")}</div>`;
-    if (isPublishedView()) return title + `<p class="inferred-relation-note">当前业务系统正在运行，关系配置仅供查看。</p><dl class="relation-readonly-summary"><div><dt>关系类型</dt><dd>${esc(relationName(relation.relation_type_key))}</dd></div><div><dt>连接方向</dt><dd>${esc(relationEndpointSummary(relation))}</dd></div><div><dt>来源</dt><dd>${isInferredRelation(relation) ? "系统自动推导" : "人工配置"}</dd></div></dl>`;
+    if (relation.relation_type_key === "MYSQL_GROUP_REPLICATION") return `<p>此关系只登记复制组成员，不表示主从方向。成员在 MySQL 资源的编辑抽屉中维护。</p><ul>${relation.participants.map(p => `<li>${esc(resources.find(row => row.draft_resource_id === p.draft_resource_id)?.display_name || "")}</li>`).join("")}</ul>`;
+    if (!databaseRelationTypes.some(option => option.value === relation.relation_type_key) && !isManagedRelation(relation)) return `<p>承载、存储和依赖关系在相应资源的编辑抽屉中维护。</p><p>${relation.participants.map(p => esc(resources.find(r => r.draft_resource_id === p.draft_resource_id)?.display_name || "资源")).join(" → ")}</p>`;
+    if (isManagedRelation(relation)) {
+      const members = clusterMembers(relation);
+      const settings = isPublishedView() ? `<dl class="relation-readonly-summary"><div><dt>RAC 名称</dt><dd>${esc(relation.display_name || "未命名 RAC")}</dd></div></dl>`
+        : `<div class="editor-grid"><label class="span-6"><span>RAC 名称</span><input id="rac-cluster-name" value="${esc(relation.display_name)}"></label><label class="span-6"><span>集群角色</span><select id="rac-cluster-role">${selectOptions([["UNKNOWN","待识别"],["PRIMARY","主库"],["STANDBY","备库"]], members[0]?.database?.db_role)}</select></label></div>`;
+      return `<p class="inferred-relation-note">RAC 至少保留两个节点。连接、监控和责任组请在各节点中单独配置。</p>${settings}<p>成员节点 · ${members.length} 个</p>
+        <div class="rac-relation-members">${members.map(item => `<article><strong>${esc(item.display_name || "未命名节点")}</strong><span>${esc(item.database?.host || "Host 待填写")}</span></article>`).join("")}</div>
+        ${isPublishedView() ? "" : '<button id="add-rac-node" class="secondary-button rac-add-node" type="button">＋ 增加 RAC 节点</button>'}`;
+    }
+    if (isPublishedView()) return `<p class="inferred-relation-note">当前业务系统正在运行，关系配置仅供查看。</p><dl class="relation-readonly-summary"><div><dt>关系类型</dt><dd>${esc(relationName(relation.relation_type_key))}</dd></div><div><dt>连接方向</dt><dd>${esc(relationEndpointSummary(relation))}</dd></div><div><dt>来源</dt><dd>${isInferredRelation(relation) ? "系统自动推导" : "人工配置"}</dd></div></dl>`;
     const sourceId = relationSourceUnitId(relation), targetId = relationTargetUnitId(relation);
     const options = endpoint => compatibleDatabaseUnits(relation.relation_type_key,endpoint).map(unit => `<option value="${esc(unit.unit_id)}"${unit.unit_id === (endpoint === "source" ? sourceId : targetId) ? " selected" : ""}${unit.unit_id === (endpoint === "source" ? targetId : sourceId) ? " disabled" : ""}>${esc(unit.display_name)} · ${esc(unit.db_type)}</option>`).join("");
-    return title + `${isInferredRelation(relation) ? '<p class="inferred-relation-note">系统已根据 Step 2 的数据库引擎和主备角色自动推导。若判断不准确，可直接调整；首次修改后将转为人工校正。</p>' : isInferenceOverride(relation) ? '<p class="inferred-relation-note relation-override-note"><span>此关系已由自动推导转为人工校正。</span><button id="restore-inferred-relation" class="secondary-button" type="button">恢复自动推导</button></p>' : ""}<div class="relation-sentence" aria-label="数据库关系编辑"><label><span>源数据库 / RAC</span><select data-relation-endpoint="source">${options("source")}</select></label><span>通过</span><label><span>关系类型</span><select id="relation-type">${relationTypeOptions(relation).map(option => `<option value="${esc(option.value)}"${option.value === relation.relation_type_key ? " selected" : ""}>${esc(option.label)}</option>`).join("")}</select></label><span>连接到</span><label><span>目标数据库 / RAC</span><select data-relation-endpoint="target">${options("target")}</select></label></div><p class="relation-editor-help">异构同步可选择 OGG、Debezium CDC、Flink CDC 或 DataX；选择 RAC 时会自动包含全部节点。</p>`;
+    return `${isInferredRelation(relation) ? '<p class="inferred-relation-note">系统已根据数据库引擎和主备角色建议这条关系。若判断不准确，可直接调整；首次修改后将转为人工校正。</p>' : isInferenceOverride(relation) ? '<p class="inferred-relation-note relation-override-note"><span>此关系已由自动推导转为人工校正。</span><button id="restore-inferred-relation" class="secondary-button" type="button">恢复自动推导</button></p>' : ""}<div class="relation-sentence" aria-label="数据库关系编辑"><label><span>源数据库 / RAC</span><select data-relation-endpoint="source">${options("source")}</select></label><span>通过</span><label><span>关系类型</span><select id="relation-type">${relationTypeOptions(relation).map(option => `<option value="${esc(option.value)}"${option.value === relation.relation_type_key ? " selected" : ""}>${esc(option.label)}</option>`).join("")}</select></label><span>连接到</span><label><span>目标数据库 / RAC</span><select data-relation-endpoint="target">${options("target")}</select></label></div><p class="relation-editor-help">异构同步可选择 OGG、Debezium CDC、Flink CDC 或 DataX；选择 RAC 时会自动包含全部节点。</p>`;
   }
-  function resourceSummaryHtml(item) {
-    if (item && !item.database) return `<header><h3>${esc(item.display_name)}</h3></header><p>${esc(typeName(item.resource_type_key))} · ${esc(item.hardware?.locator_key || "未配置监控")}</p><p>硬件配置与关联关系在“系统构成”中维护。</p>`;
-    if (!item) return '<div class="empty-state"><h3>选择数据库或关系</h3><p>点击数据库查看已有关系，点击连线修改或删除关系。</p></div>';
-    const unit = databaseUnitForResource(item.draft_resource_id), ids = new Set(unit?.resources.map(resource => resource.draft_resource_id) || []), linked = relations.filter(relation => relation.participants.some(participant => ids.has(participant.draft_resource_id)));
-    return `<header><div><p class="eyebrow">DATABASE</p><h3>${esc(unit?.display_name)}</h3></div><span class="readonly-badge">资源只读</span></header><p class="resource-readonly-note">数据库配置只在 Step 2 维护；这里用于确认它参与的关系。</p><dl><div><dt>数据库引擎</dt><dd>${esc(unit?.db_type)} ${esc(unit?.resources[0]?.database?.version_code)}</dd></div><div><dt>部署形态</dt><dd>${unit?.is_rac ? `Oracle RAC · ${unit.resources.length} 节点` : "单实例"}</dd></div><div><dt>数据库角色</dt><dd>${esc(databaseRoleName(unit?.db_role || "UNKNOWN"))}</dd></div></dl><section class="resource-relations"><header><strong>已有关系</strong><span>${linked.length}</span></header>${linked.length ? `<div>${linked.map(relation => `<button class="" type="button" data-topology-relation="${esc(relation.draft_relation_id)}"><span><strong>${esc(relationName(relation.relation_type_key))}</strong><small>${esc(relation.relation_type_key === "ORACLE_RAC" ? `${relation.participants.length} 个 RAC 成员` : relationEndpointSummary(relation))}</small></span><em>${isManagedRelation(relation) ? "固定" : isPublishedView() ? "查看 →" : "编辑 →"}</em></button>`).join("")}</div>` : "<p>当前数据库尚未建立关系。</p>"}</section>`;
+  function deploymentBoardHtml() {
+    const topology = deployment.topologyHtml(deployment.topologyModel(resources, relations, backupLinks, graphFilter, activeResourceId, typeName, relationName), activeResourceId);
+    const incomplete = Object.values(backupLinks).some(link => link.state === "unavailable" || link.hostLookupFailed);
+    const feedback = graphFilter === "production" ? "" : backupLinksBusy ? '<p class="deployment-note" role="status">正在读取备份链路…</p>'
+      : incomplete ? '<p class="deployment-note">部分备份链路无法读取。<button type="button" class="secondary-button" data-backup-retry>重试</button></p>' : "";
+    return `<section class="deployment-workspace" aria-label="系统拓扑"><header class="deployment-toolbar">
+      <div><h2>系统拓扑</h2><p>${resources.length} 项资源 · 点击节点查看或编辑</p></div>
+      <div class="resource-tree-switch" role="group" aria-label="关系筛选">${graphFilters.map(([id,label]) => `<button type="button" class="workspace-filter-button" data-graph-filter="${id}" aria-pressed="${graphFilter === id}" ${id === "focus" && !currentResource() ? "disabled" : ""}>${label}</button>`).join("")}</div>
+      ${isPublishedView() ? "" : '<button type="button" class="primary-button" data-open-resource-catalog>＋ 添加资源</button>'}
+      ${!isPublishedView() && currentResource()?.database ? '<button type="button" class="secondary-button" data-add-database-relation>＋ 添加数据库关系</button>' : ""}
+      ${!isPublishedView() && dismissedInferenceKeys.length ? '<button type="button" class="secondary-button" data-restore-relation>恢复自动识别</button>' : ""}</header>${feedback}${topology}</section>`;
   }
-  function renderTopology() {
-    const relation = currentRelation(), resource = currentResource();
-    panel.innerHTML = `<section class="topology-step"><div class="topology-layout">${topologyBoardHtml()}<aside class="topology-properties"><div class="topology-properties-body">${relation ? relationEditorHtml(relation) : resourceSummaryHtml(resource)}</div><footer class="topology-properties-actions"><span>${isPublishedView() ? "运行中业务系统仅供查看" : resource ? "Step 3 只调整关系" : "自动关系可人工校正"}</span>${isPublishedView() ? "" : `<div>${dismissedInferenceKeys.length ? '<button id="restore-dismissed-relations" class="secondary-button" type="button">恢复自动识别</button>' : ""}${resource?.database ? '<button id="add-relation" class="primary-button" type="button">＋ 为该数据库添加关系</button>' : ""}</div>`}</footer></aside></div></section>`;
-    bindTopology();KBotAIOpsTopology.mount();
+  function resourceDetailsHtml(item) {
+    if (!item) return "";
+    const ids = new Set([item.draft_resource_id]);
+    const linked = relations.filter(relation => relation.participants.some(p => ids.has(p.draft_resource_id)));
+    return `<header class="admin-drawer-header"><div><p class="eyebrow">${esc(typeName(item.resource_type_key))} · ${deployment.capability(item)}</p><h2>${esc(item.display_name || "未命名资源")}</h2></div><button id="close-resource-drawer" type="button" class="icon-button" aria-label="关闭节点详情">×</button></header>
+      <div class="admin-drawer-body resource-drawer-body deployment-detail-body"><div class="resource-tree-detail"><section class="resource-tree-section"><h3>连接与监控</h3><dl>${item.database ? `<div><dt>数据库引擎</dt><dd>${esc(item.database.db_type)} ${esc(item.database.version_code)}</dd></div><div><dt>只读诊断</dt><dd>${esc(connectivityName(item.database.connectivity_status))}</dd></div>` : ""}<div><dt>监控映射</dt><dd>${item.database ? item.database.monitoring_ready ? "已就绪" : "未就绪" : deployment.capability(item) === "仅监控" ? "已配置" : "未配置"}</dd></div><div><dt>位置</dt><dd>${esc(item.location_name || "未填写")}</dd></div></dl></section>${!item.database && hardware.sshHostTypes.has(item.resource_type_key) ? `<section class="resource-tree-section"><h3>SSH（可选）</h3><p>Linux 主机可登记专用 SSH 身份，目前仅供 Oracle 备份使用。</p>${item.resource_id && dataProtectionAllowed ? '<button id="configure-host-ssh" type="button" class="secondary-button">配置 SSH</button>' : !item.resource_id ? "<p>保存主机资源后可配置 SSH。</p>" : ""}</section>` : ""}${backupPlanSummaryHtml(item)}</div>
+      <section class="resource-relations"><header><strong>资源关系</strong></header>${linked.length ? '<ul class="resource-relation-list">' + linked.map(relation => `<li><strong>${esc(relationName(relation.relation_type_key))}${relation.confirmation_status === "SUGGESTED" ? " · 待核对" : ""}</strong><small>${relation.participants.map(p => esc(resources.find(row => row.draft_resource_id === p.draft_resource_id)?.display_name || "")).filter(Boolean).join(" → ")}</small></li>`).join("") + '</ul>' : '<p>尚未登记关系。</p>'}</section></div>
+      <footer class="admin-drawer-footer deployment-drawer-footer"><div><button id="edit-tree-resource" type="button" class="primary-button">${isPublishedView() ? "查看配置" : "编辑资源"}</button></div></footer>`;
   }
-  function bindTopology() {
-    panel.onclick = event => {
-      const selectedResource = event.target.closest("[data-topology-resource]"), selectedRelation = event.target.closest("[data-topology-relation]");
-      if (selectedResource) {activeResourceId = selectedResource.dataset.topologyResource;activeRelationId = "";renderTopology();return;}
-      if (selectedRelation) {activeRelationId = selectedRelation.dataset.topologyRelation;activeResourceId = "";renderTopology();return;}
-      if (isPublishedView()) return;
-      if (event.target.closest("#add-relation")) addRelation();
-      else if (event.target.closest("#remove-relation")) removeRelation(currentRelation());
-      else if (event.target.closest("#restore-inferred-relation")) restoreInferredRelation(currentRelation());
-      else if (event.target.closest("#restore-dismissed-relations")) restoreDismissedRelations();
-      else return;
-      renderTopology();
-    };
-    panel.onkeydown = event => {if (["Enter"," "].includes(event.key) && event.target.matches(".graph-edge-label")) {event.preventDefault();event.target.dispatchEvent(new MouseEvent("click",{bubbles:true}));}};
-    panel.querySelectorAll("[data-relation-endpoint]").forEach(select => {select.onchange = event => {changeRelationEndpoint(currentRelation(),select.dataset.relationEndpoint,event);renderTopology();};});
-    const type = panel.querySelector("#relation-type");if (type) type.onchange = event => {changeRelationType(currentRelation(),event);renderTopology();};
+  function relationDrawerHtml(relation) {
+    if (!relation) return "";
+    const cluster = isManagedRacRelation(relation);
+    return `<header class="admin-drawer-header"><div><h2>${cluster ? "RAC 集群" : esc(relationName(relation.relation_type_key))}</h2><p>${cluster ? "集群名称、角色与成员" : relation.confirmation_status === "SUGGESTED" ? "待核对" : relation.origin === "DISCOVERY" ? "自动推导" : "登记关系"}</p></div><button id="close-resource-drawer" class="icon-button" type="button" aria-label="关闭关系详情">×</button></header>
+      <div class="admin-drawer-body topology-properties-body">${relationEditorHtml(relation)}</div>
+      <footer class="admin-drawer-footer deployment-drawer-footer">${!isPublishedView() && cluster ? '<button id="remove-rac-cluster" class="danger-button" type="button">移除整个集群</button>' : !isPublishedView() && databaseRelationTypes.some(option => option.value === relation.relation_type_key) ? '<button id="remove-relation" class="danger-button" type="button">删除关系</button>' : ""}${!isPublishedView() && !cluster && relation.confirmation_status === "SUGGESTED" && isInferredRelation(relation) ? '<button id="confirm-deployment-relation" class="primary-button" type="button">确认关系</button>' : ""}<button id="finish-resource-drawer" type="button" class="secondary-button">完成</button></footer>`;
   }
+
   function publicationErrors() {
     const errors = [];
     if (!system.display_name.trim()) errors.push("业务信息：请填写业务系统名称。");
     if (!system.responsibility_group_id) errors.push("业务信息：请选择业务责任组。");
+    for (const [label, value, minimum] of [["RTO", system.rto_seconds, 1], ["RPO", system.rpo_seconds, 0]]) {
+      if (value != null && value !== "" && (!Number.isInteger(value) || value < minimum || value > 31536000)) {
+        errors.push(`业务信息：${label} 请输入 ${minimum}～31536000 范围内的整数秒。`);
+      }
+    }
     if (!resources.length) errors.push("系统构成：至少接入一个资源。");
-    const visited = new Set();
+    for (const resource of resources.filter(item => !item.system_resource_id && item.resource_type_key === "CONTAINER")) {
+      if (!deployment.carrierHost(resource, resources, relations)) errors.push(`${resource.display_name || "容器"}：请选择宿主机。`);
+    }
     resources.filter((item) => !item.system_resource_id).forEach((item) => {
-      const key = item.rac_group_id || item.draft_resource_id;
-      if (visited.has(key)) return;
-      visited.add(key);
       const error = resourceConfigurationError(item);
       if (error) errors.push(error);
     });
+    for (const relation of relations.filter(item => item.relation_type_key === "ORACLE_RAC")) {
+      const members = clusterMembers(relation);
+      if (!members.length && relation.participants.length >= 2) continue;
+      const error = racClusterError(members);
+      if (error) errors.push(error);
+    }
     resources.forEach((item) => {
       if (item.system_resource_id && item.database) { const error = existingConfigurationError(item); if (error) errors.push(error); }
       if (!item.system_resource_id && item.database && !validWorkloadPolicy(createWorkloadPolicy(item.database.workload_snapshot_policy))) {
@@ -1333,13 +1674,13 @@
     });
     return [...new Set(errors)];
   }
-  function systemPayload() { return { display_name: system.display_name.trim(), environment: system.environment, importance_level: Number(system.importance_level), responsibility_group_id: system.responsibility_group_id, description: system.description.trim() || null }; }
+  function systemPayload() { return { display_name: system.display_name.trim(), environment: system.environment, importance_level: Number(system.importance_level), responsibility_group_id: system.responsibility_group_id, description: system.description.trim() || null, rto_seconds: system.rto_seconds, rpo_seconds: system.rpo_seconds }; }
   function resourcePayload(item) {
     if (!item.database) return { draft_resource_id: item.draft_resource_id, mode: "NEW", resource_type_key: item.resource_type_key, display_name: item.display_name.trim(), identity_kind: "STABLE", owner_group_id: item.owner_group_id, architecture_layer_key: item.architecture_layer_key, responsibility_group_id: null, location_name: item.location_name.trim() || null, display_order: item.display_order, attributes: item.attributes || {}, monitoring: hardware.mapping(item) };
     return { draft_resource_id: item.draft_resource_id, mode: "NEW", resource_type_key: item.resource_type_key, display_name: item.display_name.trim(), identity_kind: "STABLE", owner_group_id: item.owner_group_id, architecture_layer_key: item.architecture_layer_key, responsibility_group_id: null, location_name: item.location_name.trim() || null, display_order: item.display_order, attributes: {}, database: { target: targetPayload(item), monitoring: monitoringPayload(item) } };
   }
   function relationPatchPayload(item, systemIdByDraft = null) {
-    return { display_name: item.display_name.trim() || null, responsibility_group_id: item.responsibility_group_id || null, confirmation_status: "CONFIRMED", attributes: item.attributes || {}, participants: item.participants.map((participant) => systemIdByDraft ? { system_resource_id: systemIdByDraft.get(participant.draft_resource_id), participant_role: participant.participant_role, display_order: participant.display_order } : participant) };
+    return { display_name: item.display_name.trim() || null, responsibility_group_id: item.responsibility_group_id || null, confirmation_status: item.confirmation_status || "CONFIRMED", attributes: item.attributes || {}, participants: item.participants.map((participant) => systemIdByDraft ? { system_resource_id: systemIdByDraft.get(participant.draft_resource_id), participant_role: participant.participant_role, display_order: participant.display_order } : participant) };
   }
   function relationPayload(item, systemIdByDraft = null) {
     return { ...relationPatchPayload(item, systemIdByDraft), relation_type_key: item.relation_type_key, origin: item.origin || (isInferredRelation(item) ? "DISCOVERY" : "MANUAL") };
@@ -1442,7 +1783,7 @@
   }
 
   async function commit() {
-    if (isPublishedView() || saving || snapshotState?.mutating) return;
+    if (isPublishedView() || saving || snapshotState?.mutating || resourceDrawerOpen) return;
     if (syncInferredDatabaseRelations()) mark();
     const errors = publicationErrors();
     if (errors.length) { shell.toast(errors.join("；")); return; }
@@ -1485,9 +1826,8 @@
     resources = Array.isArray(payload.resources) ? payload.resources.map((item) => ({ ...item, database: normalizeDraftDatabase(item.database) })) : [];
     relations = Array.isArray(payload.relations) ? payload.relations : [];
     dismissedInferenceKeys = Array.isArray(payload.dismissed_inference_keys) ? payload.dismissed_inference_keys.filter(item => typeof item === "string") : [];
-    const loadedStep = steps.indexOf(payload.step || value.current_step);
-    step = loadedStep >= 0 ? loadedStep : 0;
-    furthest = Math.max(Number(payload.furthest || 0), step);
+    step = (payload.step || value.current_step) === "BUSINESS_INFO" ? 0 : 1;
+    furthest = Math.min(steps.length - 1, Math.max(Number(payload.furthest || 0), step));
     activeResourceId = resources[0]?.draft_resource_id || "";
     activeLayer = resources[0]?.architecture_layer_key || "DATA";
   }
@@ -1496,14 +1836,14 @@
     dismissedInferenceKeys = [];
     detail = value;
     workspaceReadOnly = !creating && value.status === "ENABLED";
-    system = { display_name: value.display_name, environment: value.environment, importance_level: value.importance_level, responsibility_group_id: value.responsibility_group_id, description: value.description || "" };
+    system = { display_name: value.display_name, environment: value.environment, importance_level: value.importance_level, responsibility_group_id: value.responsibility_group_id, description: value.description || "", rto_seconds: value.rto_seconds ?? null, rpo_seconds: value.rpo_seconds ?? null };
     const draftBySystem = new Map();
     resources = value.resources.filter((item) => item.status === "ACTIVE").map((item, index) => {
       const draftId = uuid7(); draftBySystem.set(item.system_resource_id, draftId);
       const database = item.resource.database;
       return { draft_resource_id: draftId, mode: "EXISTING", resource_id: item.resource.resource_id, system_resource_id: item.system_resource_id, resource_row_version: item.resource.row_version, system_row_version: item.row_version, resource_type_key: item.resource.resource_type_key, display_name: item.resource.display_name, owner_group_id: item.resource.owner_group_id, architecture_layer_key: item.architecture_layer_key, responsibility_group_id: item.responsibility_group_id || "", location_name: item.resource.location_name || "", display_order: item.display_order ?? index, saved: true, attributes: item.resource.attributes || {}, hardware: database ? undefined : hardware.draft(item.resource.monitoring_bindings), database: database ? { db_type: database.db_type, version_code: database.version_code, environment: database.environment, deployment_type: database.deployment_type, rac_node_number: database.rac_node_number ?? null, db_role: database.db_role, host: database.endpoint?.host || "", port: database.endpoint?.port || 0, database: database.endpoint?.service || database.endpoint?.database || "", oracle_scope: database.oracle_container_scope || "NON_CDB", oracle_pdb_name: database.oracle_pdb_name || "", username: database.diagnostic_username || "", password: "", source_id: "", locator_key: "", candidate_ref: "", candidates: [], discovering: false, discovery_revision: 0, connectivity_status: database.connectivity_status, monitoring_ready: database.monitoring_ready, target_row_version: database.target_row_version, tls_enabled: database.endpoint?.tls_enabled === true, tls_profile_ref: database.endpoint?.tls_profile_ref || "", ...monitoringDraft(database) } : undefined };
     });
-    relations = value.relations.map((item) => ({ draft_relation_id: uuid7(), relation_id: item.relation_id, row_version: item.row_version, origin: item.origin || "MANUAL", relation_type_key: item.relation_type_key, display_name: item.display_name || "", responsibility_group_id: item.responsibility_group_id || "", attributes: item.attributes || {}, participants: item.participants.map((participant) => ({ draft_resource_id: draftBySystem.get(participant.system_resource_id) || "", participant_role: participant.participant_role, display_order: participant.display_order })) }));
+    relations = value.relations.map((item) => ({ draft_relation_id: uuid7(), relation_id: item.relation_id, row_version: item.row_version, origin: item.origin || "MANUAL", confirmation_status: item.confirmation_status, relation_type_key: item.relation_type_key, display_name: item.display_name || "", responsibility_group_id: item.responsibility_group_id || "", attributes: item.attributes || {}, participants: item.participants.map((participant) => ({ draft_resource_id: draftBySystem.get(participant.system_resource_id) || "", participant_role: participant.participant_role, display_order: participant.display_order })) }));
     relations.filter((item) => item.relation_type_key === "ORACLE_RAC").forEach((relation) => {
       const memberIds = new Set(relation.participants.map((participant) => participant.draft_resource_id));
       const members = resources.filter((item) => memberIds.has(item.draft_resource_id));
@@ -1527,31 +1867,22 @@
     plansLink.hidden = !published || !operationsPlanAllowed;historyLink.hidden = !published;
     plansLink.href = `./inspection-plans.html?businessSystemId=${encodeURIComponent(systemId)}`;
     historyLink.href = `./inspections.html?businessSystemId=${encodeURIComponent(systemId)}`;
-    const protectionLink = document.getElementById("system-data-protection");
-    if (protectionLink) {
-      const databases = protectionDatabases();
-      protectionLink.hidden = !published || !protectionAllowed || !databases.length;
-      document.getElementById("system-protection-summary").hidden = protectionLink.hidden;
-      const context = new URLSearchParams({businessSystemId: systemId});
-      if (databases.length === 1) context.set("resourceId", databases[0].resource.resource_id);
-      protectionLink.href = "./data-protection.html?" + context.toString();
-    }
     document.getElementById("step-copy").textContent = published ? "业务系统运行中，当前为只读查看" : dirty ? "有未保存修改" : draftId ? "草稿已保存到服务器" : "尚未保存草稿";
     document.getElementById("save-draft").hidden = !editable;
     document.getElementById("save-draft").disabled = saving || Boolean(snapshotState?.mutating);
     document.getElementById("previous").hidden = !editable || step === 0;
-    document.getElementById("next").hidden = !editable || step === 2;
-    document.getElementById("commit").hidden = !editable || step !== 2;
+    document.getElementById("next").hidden = !editable || step === 1;
+    document.getElementById("commit").hidden = !editable || step !== 1;
     document.getElementById("commit").disabled = saving || Boolean(snapshotState?.mutating);
     document.getElementById("commit").textContent = saving ? "正在发布…" : "发布资源";
   }
   function render() {
-    if (step !== 2) { KBotAIOpsTopology.dispose();panel.onclick = null;panel.onkeydown = null; }
+    panel.onclick = null;
+    if (!loading && step > 0 && loadedBackupCatalog !== backupCatalogKey() && loadingBackupCatalog !== backupCatalogKey()) void refreshBackupLinks();
     document.querySelectorAll("#wizard-steps [data-step]").forEach((button, index) => { button.classList.toggle("active", index === step); button.classList.toggle("done", index < step); button.disabled = !isPublishedView() && index > furthest; });
     if (loading) panel.innerHTML = `<div class="ops-empty">正在加载业务系统工作区…</div>`;
     else if (step === 0) renderBusiness();
-    else if (step === 1) renderComposition();
-    else renderTopology();
+    else renderComposition();
     updateFooter();
   }
 
@@ -1562,8 +1893,15 @@
       if (!creating) calls.push(request(`/business-systems/${encodeURIComponent(systemId)}`));
       const [groupPage, sourcePage, loadedDetail] = await Promise.all(calls);
       groups = (groupPage.items || []).filter((item) => item.status === "ACTIVE");
-      sources = (sourcePage.items || []).filter((item) => item.status === "ENABLED");
-      if (loadedDetail) { hydrate(loadedDetail); notifyValidationIssues(loadedDetail); }
+      sourceDirectory = sourcePage.items || [];
+      sources = sourceDirectory.filter(item => item.status === "ENABLED");
+      if (loadedDetail) {
+        hydrate(loadedDetail); notifyValidationIssues(loadedDetail);
+        const preferred = resources.find(item => item.resource_id === searchParams.get("resourceId"))
+          || resources.find(item => item.database) || resources[0];
+        if (preferred) chooseResource(preferred);
+        step = 1; furthest = 1;
+      }
       if (draftId && isPublishedView()) {
         clearStaleDraftReference();
         shell.toast("业务系统正在运行，已切换为只读查看。");
@@ -1581,34 +1919,11 @@
     finally { loading = false; render(); }
   }
 
-  function protectionDatabases() {
-    return (detail?.resources || []).filter(row => row.status === "ACTIVE" && row.resource?.resource_type_key === "DATABASE" && row.resource.database);
-  }
-  const protectionSummary = document.getElementById("system-protection-summary");
-  protectionSummary.addEventListener("toggle", async () => {
-    if (!protectionSummary.open || protectionSummary.hidden) return;
-    const list = document.getElementById("system-protection-databases");
-    const labels = {NOT_ENROLLED:"未纳入", DRAFT:"已保存 · 未调度", SCHEDULED:"已调度"};
-    list.replaceChildren();
-    for (const row of protectionDatabases()) {
-      if (!protectionSummary.open || protectionSummary.hidden) break;
-      const item = document.createElement("li"), resource = row.resource;
-      list.append(item);
-      item.textContent = resource.display_name + " · 读取中";
-      try {
-        const value = await request("/data-protection/resources/" + encodeURIComponent(resource.resource_id));
-        item.textContent = resource.display_name + " · " + (labels[value.status] || "未确认");
-      } catch {
-        item.textContent = resource.display_name + " · 无法读取";
-      }
-    }
-  });
-
   document.getElementById("previous").onclick = () => { if (step > 0) { step -= 1; render(); } };
-  document.getElementById("next").onclick = () => { if (step < 2) { if (step === 1 && syncInferredDatabaseRelations()) mark(); step += 1; furthest = Math.max(furthest, step); render(); } };
+  document.getElementById("next").onclick = () => { if (step < 1) { step += 1; furthest = Math.max(furthest, step); render(); } };
   document.getElementById("commit").onclick = () => void commit();
   document.getElementById("save-draft").onclick = () => void saveDraft();
-  document.querySelectorAll("#wizard-steps [data-step]").forEach((button) => button.onclick = () => { const next = Number(button.dataset.step); if (isPublishedView() || next <= furthest) { if (!isPublishedView() && next === 2 && syncInferredDatabaseRelations()) mark(); step = next; render(); } });
+  document.querySelectorAll("#wizard-steps [data-step]").forEach((button) => button.onclick = () => { const next = Number(button.dataset.step); if (isPublishedView() || next <= furthest) { step = next; render(); } });
   document.addEventListener("click", async (event) => {
     const anchor = event.target.closest?.("a[href]");
     if (anchor && snapshotState?.mutating) { event.preventDefault(); shell.toast("采集配置操作正在进行，请稍候。"); return; }
@@ -1627,12 +1942,11 @@
     location.assign(destination.href);
   });
   addEventListener("beforeunload", (event) => { if (dirty || snapshotState?.mutating) event.preventDefault(); });
-  addEventListener("pagehide",() => { KBotAIOpsTopology.dispose();snapshotGeneration += 1;snapshotState = null; });
-  let operationsPlanAllowed = false;
-  let protectionAllowed = false;
+  addEventListener("pagehide",() => { snapshotGeneration += 1;snapshotState = null;backupGeneration += 1; });
+  let operationsPlanAllowed = false, dataProtectionAllowed = false;
   shell.ready.then(access => {
     operationsPlanAllowed = (access.permissions || []).includes("aiops:plan_manage");
-    protectionAllowed = (access.permissions || []).includes("aiops:use");
+    dataProtectionAllowed = (access.permissions || []).includes("aiops:use");
     return load();
   }).catch((error) => shell.toast(error.message));
 })();

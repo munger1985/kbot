@@ -57,6 +57,7 @@ EXTERNAL_DATABASE_SCHEMA_PATHS = (
     "connection_test.py",
     "services/aiops_agent/src/aiops_agent/adapters/target_connection.py",
     "services/aiops_agent/src/aiops_agent/adapters/native_drill.py",
+    "services/aiops_agent/src/aiops_agent/adapters/network_backup.py",
     "services/aiops_agent/src/aiops_agent/adapters/oracle_capabilities.py",
     "services/aiops_agent/src/aiops_agent/executor/drivers/",
     "services/aiops_agent/src/aiops_agent/diagnostics/",

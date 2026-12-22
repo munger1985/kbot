@@ -33,8 +33,8 @@ class BusinessSystemCandidateRefreshTest(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn("aiops-business-system-workspace.js?v=20261113_exadata_refresh", page)
-        self.assertIn("aiops-hardware-resources.js?v=20261113_exadata_refresh", page)
+        for asset in ("aiops-business-system-workspace.js", "aiops-hardware-resources.js", "aiops-deployment-workspace.js"):
+            self.assertRegex(page, rf"{asset}\?v=\d{{8}}_[A-Za-z0-9_]+")
 
 
 if __name__ == "__main__":

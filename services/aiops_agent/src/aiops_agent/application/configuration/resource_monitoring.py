@@ -4,6 +4,7 @@ from platform_core.identity import uuid7
 from aiops_agent.entities import ResourceSourceBindingEntity
 from aiops_agent.ports.diagnostic_source import InstanceDiscoveryRequest
 from aiops_agent.adapters.diagnostic_sources.base import DiagnosticSourceAdapterError
+from aiops_agent.adapters.diagnostic_sources.docker_containers import locator_key, valid_locator
 from aiops_agent.application.errors import AIOpsApplicationError, resource_not_found, state_conflict, validation_failed
 from .common import add_configuration_event
 
@@ -23,7 +24,7 @@ async def apply_hardware_monitoring(*, service, uow, scope, resource, mapping, n
         from .exadata_binding import bind_exadata
         return await bind_exadata(service=service, uow=uow, scope=scope, resource=resource, mapping=mapping, now=now)
     if resource.resource_type_key not in HOST_RESOURCE_TYPES:
-        raise validation_failed("主机监控仅支持物理服务器、虚拟机和 OEM 容器主机")
+        raise validation_failed("计算资源监控仅支持物理服务器、虚拟机和容器")
     if mapping.candidate_ref is None:
         raise validation_failed("主机监控必须从发现候选中选择")
     source = await uow.diagnostic_sources.get_scoped(
@@ -31,30 +32,39 @@ async def apply_hardware_monitoring(*, service, uow, scope, resource, mapping, n
     )
     if source is None or (hasattr(scope, "tenant_id") and source.tenant_id != scope.tenant_id):
         raise resource_not_found("Diagnostic Source")
-    if source.source_type not in {"PROMETHEUS", "OEM"}:
-        raise validation_failed("独立主机监控仅支持 Prometheus 和 OEM")
-    if resource.resource_type_key == "CONTAINER" and source.source_type != "OEM":
-        raise validation_failed("容器内主机仅支持独立 OEM 目标，不能借用 Node Exporter 宿主机身份")
+    is_container = resource.resource_type_key == "CONTAINER"
+    if source.source_type not in ({"PROMETHEUS", "ZABBIX", "OEM"} if is_container else {"PROMETHEUS", "OEM"}):
+        raise validation_failed("监控源不支持此资源类型")
+    docker = is_container and source.source_type != "OEM"
     adapter = await service._instance_discovery_adapter(uow=uow, scope=scope, source=source)
     value = service._instance_candidate_refs.decode(
         mapping.candidate_ref, domain_id=scope.domain_id, source_id=mapping.source_id,
         **({"tenant_id": scope.tenant_id} if hasattr(scope, "tenant_id") else {}),
         actor_id=scope.actor_id, purpose="candidate", now=now,
     )
-    key = str(value.get("host_target_key") or "")
-    if value.get("candidate_kind") != "HOST" or not key:
-        raise validation_failed("请选择主机候选，不能将数据库候选绑定为主机")
+    key = str(value.get("source_locator_key" if docker else "host_target_key") or "")
+    if value.get("candidate_kind") != ("CONTAINER" if docker else "HOST") or not key:
+        raise validation_failed("请选择容器候选，不能借用 Node Exporter 宿主机身份" if docker
+                                else "请选择主机候选，不能将其他类型候选绑定为主机")
+    expected_locator = value.get("source_locator") if docker else None
+    if docker and (not valid_locator(source.source_type, expected_locator) or key != locator_key(source.source_type, expected_locator)):
+        raise validation_failed("容器候选身份无效，请重新发现")
     try:
         result = await adapter.discover_instances(InstanceDiscoveryRequest(
-            db_types=(), include_hosts=True, host_only=True, host_locator_keys=(key,), limit=1, trace_id=scope.trace_id,
+            db_types=(), include_hosts=not docker, host_only=not docker,
+            host_locator_keys=() if docker else (key,), container_only=docker, container_locator=expected_locator,
+            limit=1, trace_id=scope.trace_id,
         ))
     except DiagnosticSourceAdapterError as exc:
-        raise AIOpsApplicationError(code="INSTANCE_DISCOVERY_FAILED", message="保存前重新验证主机失败", status_code=502, retryable=exc.retryable) from exc
-    candidate = next((item for item in result.host_candidates if item.source_locator_key == key), None)
-    if candidate is None:
-        raise state_conflict("主机候选已变化或不存在，请重新发现")
+        raise AIOpsApplicationError(code="INSTANCE_DISCOVERY_FAILED", message="保存前重新验证监控目标失败", status_code=502, retryable=exc.retryable) from exc
+    candidates = result.container_candidates if docker else result.host_candidates
+    candidate = next((item for item in candidates if item.source_locator_key == key), None)
+    if candidate is None or (docker and candidate.source_locator != expected_locator):
+        raise state_conflict("容器候选已变化或不存在，请重新发现" if docker else "主机候选已变化或不存在，请重新发现")
     locator = {"target_key": key, "resource_scope": "HOST"}
-    if source.source_type == "OEM":
+    if docker:
+        locator = dict(candidate.source_locator)
+    elif source.source_type == "OEM":
         locator = dict(candidate.source_locator)
         if (locator.get("target_id") != key or locator.get("target_type") != "host"
                 or locator.get("resource_scope") != "HOST"):
@@ -72,7 +82,7 @@ async def apply_hardware_monitoring(*, service, uow, scope, resource, mapping, n
         raise state_conflict("该资源与监控源已存在绑定")
     conflict = await uow.business_systems.find_resource_binding_by_locator(source_id=mapping.source_id, locator_key=key)
     if conflict is not None and conflict.resource_id != resource.resource_id:
-        raise state_conflict("该主机已绑定其他资源，请复用已有资源，不能重复创建主机身份")
+        raise state_conflict("该监控目标已绑定其他资源，请复用已有资源")
     if binding is None:
         binding = ResourceSourceBindingEntity(
             resource_source_binding_id=uuid7(), resource_id=resource.resource_id, target_id=None,

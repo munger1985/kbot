@@ -33,6 +33,13 @@ class OEMEvents:
     """精确Target筛选、总字节预算和不跟随来源链接的单页读取。"""
 
     async def query_events(self, request):
+        return await self._read_incidents(request, intake=False)
+
+    async def poll_incidents(self, request):
+        """入站可消费明确关闭的事件，不改变诊断证据的未关闭口径。"""
+        return await self._read_incidents(request, intake=True)
+
+    async def _read_incidents(self, request, *, intake):
         try:
             if CAPABILITY_EVENT_QUERY not in self.context.declared_capabilities:
                 _fail("SOURCE_CAPABILITY_FORBIDDEN")
@@ -86,13 +93,15 @@ class OEMEvents:
                         target_matches += 1
                 if target_matches != 1:
                     _fail("SOURCE_TARGET_MISMATCH")
-                if not is_open or not request.window_start <= created < request.window_end:
+                if (not intake and not is_open) or not request.window_start <= created < request.window_end:
                     continue
                 events.append({
                     "source_type": "OEM", "incident_id": incident_id, "name": message,
-                    "severity": severity, "status": status.upper(), "is_open": True,
+                    "severity": severity, "status": status.upper(), "is_open": is_open,
                     "active_at": created.isoformat(), "updated_at": updated.isoformat(),
                 })
+            if intake:
+                return tuple(events), more or len(items) == page_limit
             query = SourceEventQuery(
                 source_type="OEM", source_id=self.context.source_id, target_id=request.target_id,
                 binding_id=request.binding_id, query_scope="CURRENT_OPEN_INCIDENTS",
@@ -102,6 +111,8 @@ class OEMEvents:
             )
             return EventEvidenceResult(events=tuple(events), query=query)
         except (DiagnosticSourceAdapterError, aiohttp.ClientError, TimeoutError) as exc:
+            if intake:
+                raise
             return EventEvidenceResult(gaps=(self._gap(
                 request, metric_code=None, code=getattr(exc, "code", "SOURCE_UNREACHABLE"),
                 detail="OEM当前未关闭事件读取未获得可核验结果；不能推断无告警。",

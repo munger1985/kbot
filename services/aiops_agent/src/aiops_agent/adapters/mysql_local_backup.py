@@ -86,7 +86,8 @@ async def probe(config, source):
             finally:
                 connection.close()
     except (aiomysql.Error, OSError, TimeoutError, ValueError):
-        raise DrillRejected("MySQL 专用身份连接失败，或无法读取备份预检所需信息") from None
+        raise DrillRejected("MySQL 专用身份连接失败，或无法读取备份预检所需信息",
+                            code="BACKUP_SOURCE_UNAVAILABLE") from None
 
 
 def _datafiles(directory, version, layout, paths):
@@ -229,18 +230,18 @@ class XtraBackupLocal:
         )
         if (code or not tool or not tool[1].startswith(_TOOL_FAMILY[source.db_version] + ".")
             or not tool[2].startswith(source.db_version + ".")):
-            raise DrillRejected("本机 XtraBackup 工具版本与登记的 MySQL 预设不兼容")
+            raise DrillRejected("本机 XtraBackup 工具版本与登记的 MySQL 预设不兼容", code="BACKUP_TOOL_UNAVAILABLE")
         code, output = await self.run(config.checksum_executable, ("--version",))
         checksum = re.search(r"\binnochecksum\s+(?:Ver|version)\s+(\d+\.\d+\.\d+\S*)", output, re.I)
         if code or not checksum or not checksum[1].startswith(source.db_version + "."):
-            raise DrillRejected("缺少与登记版本匹配的 MySQL innochecksum")
+            raise DrillRejected("缺少与登记版本匹配的 MySQL innochecksum", code="BACKUP_TOOL_UNAVAILABLE")
         live, layout, paths = await self.read_probe(config, source)
         version, server_uuid, datadir, socket, read_only, super_read_only, _ = live
         if not version.startswith(DATABASE_VERSION_PREFIXES[("MYSQL", source.db_version)]) or "mariadb" in version.lower():
             raise DrillRejected("实际 MySQL 版本与业务系统登记不符", code="BACKUP_VERSION_MISMATCH")
         if (server_uuid.casefold() != str(config.server_uuid) or datadir.rstrip("/") != config.data_directory
             or socket != config.socket or read_only != 0 or super_read_only != 0):
-            raise DrillRejected("MySQL 实例身份、目录或主库状态与登记不符")
+            raise DrillRejected("MySQL 实例身份、目录或主库状态与登记不符", code="BACKUP_SOURCE_MISMATCH")
         directory = Path(config.data_directory)
         try:
             ini = ConfigParser(interpolation=None)

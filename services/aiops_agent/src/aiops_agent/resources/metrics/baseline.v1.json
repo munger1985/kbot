@@ -1,6 +1,76 @@
 {
   "catalog_version": "baseline.v1",
   "metrics": [
+    {
+      "metric_code": "container.cpu.usage",
+      "semantic_role": "RESOURCE_UTILIZATION",
+      "semantic_version": "1.0.0",
+      "name": "容器 CPU 用量",
+      "description": "容器每秒消耗的 CPU 时间，1 表示占用一个逻辑核；不是宿主机占比或配额使用率。",
+      "unit": "cores",
+      "value_kind": "GAUGE",
+      "resource_scope": "CONTAINER",
+      "supported_db_types": [],
+      "default_window_seconds": 3600,
+      "min_step_seconds": 60,
+      "max_points": 241,
+      "max_series": 1,
+      "providers": {
+        "PROMETHEUS": {
+          "template_id": "prom.container.cpu.usage",
+          "template_version": "1",
+          "query_template": "sum by (job,target_key,instance,id) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",target_key=\"${host_target}\",instance=\"${container_instance}\",id=\"${container_id}\"}[5m]))",
+          "required_labels": [
+            "job",
+            "target_key",
+            "instance",
+            "id"
+          ]
+        },
+        "ZABBIX": {
+          "template_id": "zabbix.container.cpu.usage",
+          "template_version": "1",
+          "exact_item_key": "docker.container_stats.cpu_usage.total.rate[\"${container_name}\"]",
+          "value_type": "FLOAT",
+          "unit": "s"
+        }
+      }
+    },
+    {
+      "metric_code": "container.memory.usage",
+      "semantic_role": "RESOURCE_UTILIZATION",
+      "semantic_version": "1.0.0",
+      "name": "容器内存用量",
+      "description": "容器 cgroup 内存用量，包含文件缓存；不是容器内存上限或宿主机内存。",
+      "unit": "bytes",
+      "value_kind": "GAUGE",
+      "resource_scope": "CONTAINER",
+      "supported_db_types": [],
+      "default_window_seconds": 3600,
+      "min_step_seconds": 60,
+      "max_points": 241,
+      "max_series": 1,
+      "providers": {
+        "PROMETHEUS": {
+          "template_id": "prom.container.memory.usage",
+          "template_version": "1",
+          "query_template": "max by (job,target_key,instance,id) (container_memory_usage_bytes{job=\"cadvisor\",target_key=\"${host_target}\",instance=\"${container_instance}\",id=\"${container_id}\"})",
+          "required_labels": [
+            "job",
+            "target_key",
+            "instance",
+            "id"
+          ]
+        },
+        "ZABBIX": {
+          "template_id": "zabbix.container.memory.usage",
+          "template_version": "1",
+          "exact_item_key": "docker.container_stats.memory.usage_total[\"${container_name}\"]",
+          "value_type": "UNSIGNED",
+          "unit": "B"
+        }
+      }
+    },
 {"metric_code":"backup.last_success.timestamp","semantic_role":"BACKUP_LAST_SUCCESS_TIMESTAMP","semantic_version":"1.0.0","name":"最近成功备份时间","description":"真实备份作业导出的最近成功完成时间，按目标和备份来源类型隔离；不能由 Binlog、文件修改时间或恢复演练推断。","unit":"unix_seconds","value_kind":"STATE","expected_dimensions":["target_key","backup_source_type","backup_job"],"supported_db_types":["ORACLE","MYSQL","POSTGRESQL"],"allowed_aggregations":["LAST"],"default_window_seconds":900,"min_step_seconds":60,"max_points":120,"max_series":32,"providers":{"PROMETHEUS":{"template_id":"prom.backup.last_success","template_version":"1","query_template":"aiops_backup_last_success_timestamp_seconds{target_key=\"${external_target}\"}","required_labels":["target_key","backup_source_type"]}}},
 {"metric_code":"backup.last_run.status","semantic_role":"BACKUP_LAST_RUN_STATUS","semantic_version":"1.0.0","name":"最近备份作业结果","description":"真实备份作业最近一次结束结果：1 表示成功，0 表示失败；进行中不更新结束结果。按目标和备份来源类型隔离。","unit":"state","value_kind":"STATE","expected_dimensions":["target_key","backup_source_type","backup_job"],"supported_db_types":["ORACLE","MYSQL","POSTGRESQL"],"allowed_aggregations":["LAST"],"default_window_seconds":900,"min_step_seconds":60,"max_points":120,"max_series":32,"providers":{"PROMETHEUS":{"template_id":"prom.backup.last_status","template_version":"1","query_template":"aiops_backup_last_run_success{target_key=\"${external_target}\"}","required_labels":["target_key","backup_source_type"]}}},
 {"metric_code":"db.native.active_sessions","semantic_role":"ACTIVE_SESSIONS","semantic_version":"1.0.0","name":"原生同查询活跃会话","description":"采集器在同一原生SQL中读取活跃会话和数据库身份；额外核对原始抓取时点。仅为该指标的来源自报，不把独立身份探针用于其他Exporter。","unit":"sessions","value_kind":"GAUGE","expected_dimensions":["metric_identity_version","database_type","system_identifier","database_oid","instance_started_at","server_uuid","dbid","instance_number","container_id","target_key","job","instance","cluster","prometheus","replica","namespace","pod"],"supported_db_types":["POSTGRESQL","MYSQL","ORACLE"],"allowed_aggregations":["AVG","MAX","LAST"],"default_window_seconds":900,"min_step_seconds":60,"max_points":120,"max_series":16,"providers":{"PROMETHEUS":{"template_id":"prom.database.native.active_sessions","template_version":"1","query_template":"aiops_database_active_sessions{target_key=\"${external_target}\",metric_identity_version=\"1\"}","required_labels":["target_key","database_type","job","instance","metric_identity_version"]}}},

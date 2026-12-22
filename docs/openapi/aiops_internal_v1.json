@@ -935,6 +935,67 @@
         "title": "ArtifactRef",
         "type": "object"
       },
+      "BackupPreflightIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "area": {
+            "enum": [
+              "DATABASE",
+              "HOST",
+              "STORAGE",
+              "NETWORK_TOOL",
+              "VERIFY"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "area",
+          "title",
+          "action"
+        ],
+        "title": "BackupPreflightIssue",
+        "type": "object"
+      },
+      "BackupWorkerOption": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "worker_id": {
+            "format": "uuid",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker_id",
+          "display_name",
+          "online"
+        ],
+        "title": "BackupWorkerOption",
+        "type": "object"
+      },
       "BusinessSystemDraftCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1298,6 +1359,32 @@
             "title": "Responsibility Group Id",
             "type": "string"
           },
+          "rpo_seconds": {
+            "anyOf": [
+              {
+                "maximum": 31536000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rpo Seconds"
+          },
+          "rto_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 31536000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rto Seconds"
+          },
           "schema_version": {
             "default": "aiops.public.v1",
             "title": "Schema Version",
@@ -1381,6 +1468,32 @@
             ],
             "title": "Responsibility Group Id"
           },
+          "rpo_seconds": {
+            "anyOf": [
+              {
+                "maximum": 31536000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rpo Seconds"
+          },
+          "rto_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 31536000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rto Seconds"
+          },
           "schema_version": {
             "default": "aiops.public.v1",
             "title": "Schema Version",
@@ -1404,6 +1517,11 @@
               }
             ],
             "title": "Reason"
+          },
+          "restore_schedules": {
+            "default": false,
+            "title": "Restore Schedules",
+            "type": "boolean"
           },
           "schema_version": {
             "default": "aiops.public.v1",
@@ -1700,6 +1818,32 @@
             "minimum": 1.0,
             "title": "Row Version",
             "type": "integer"
+          },
+          "rpo_seconds": {
+            "anyOf": [
+              {
+                "maximum": 31536000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rpo Seconds"
+          },
+          "rto_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 31536000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rto Seconds"
           },
           "schema_version": {
             "default": "aiops.public.v1",
@@ -2740,6 +2884,172 @@
           "artifact"
         ],
         "title": "CompleteOpsTaskCommand",
+        "type": "object"
+      },
+      "ComputeSshEndpoint": {
+        "additionalProperties": false,
+        "properties": {
+          "ssh_host": {
+            "pattern": "^(?:[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}|[a-fA-F0-9:]{2,45})$",
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Ssh Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ssh_host"
+        ],
+        "title": "ComputeSshEndpoint",
+        "type": "object"
+      },
+      "ContainerCandidateFacts": {
+        "additionalProperties": false,
+        "description": "发现时的展示线索，不参与容器身份或保存校验。",
+        "properties": {
+          "category": {
+            "default": "OTHER",
+            "enum": [
+              "DATABASE",
+              "OBSERVABILITY",
+              "OTHER"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "database_certainty": {
+            "anyOf": [
+              {
+                "enum": [
+                  "KNOWN_IMAGE",
+                  "HINT"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database Certainty"
+          },
+          "database_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host_binding_key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Binding Key"
+          },
+          "host_key": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Host Key",
+            "type": "string"
+          },
+          "host_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Host Name",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "maxLength": 384,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "short_id": {
+            "anyOf": [
+              {
+                "maxLength": 12,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Id"
+          }
+        },
+        "required": [
+          "name",
+          "host_key",
+          "host_name"
+        ],
+        "title": "ContainerCandidateFacts",
+        "type": "object"
+      },
+      "ContainerDiscoveryCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate_ref": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Candidate Ref",
+            "type": "string"
+          },
+          "container": {
+            "$ref": "#/components/schemas/ContainerCandidateFacts"
+          },
+          "display_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "locator_key": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Locator Key",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "aiops.public.v1",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "candidate_ref",
+          "display_name",
+          "locator_key",
+          "container"
+        ],
+        "title": "ContainerDiscoveryCandidate",
         "type": "object"
       },
       "ConversationCreate": {
@@ -8605,6 +8915,284 @@
         "title": "HostDiscoveryCandidate",
         "type": "object"
       },
+      "HostSshConnectionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
+          "status": {
+            "enum": [
+              "CONNECTED",
+              "HOST_KEY_CHANGED",
+              "AUTH_FAILED",
+              "UNREACHABLE",
+              "TIMEOUT",
+              "UNAVAILABLE"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "HostSshConnectionResult",
+        "type": "object"
+      },
+      "HostSshConnectionTest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Expected Revision",
+            "type": "string"
+          },
+          "profile_id": {
+            "format": "uuid",
+            "title": "Profile Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile_id",
+          "expected_revision"
+        ],
+        "title": "HostSshConnectionTest",
+        "type": "object"
+      },
+      "HostSshKeyPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "observed_fingerprint": {
+            "pattern": "^SHA256:[A-Za-z0-9+/]{43}$",
+            "title": "Observed Fingerprint",
+            "type": "string"
+          },
+          "previous_fingerprint": {
+            "pattern": "^SHA256:[A-Za-z0-9+/]{43}$",
+            "title": "Previous Fingerprint",
+            "type": "string"
+          }
+        },
+        "required": [
+          "previous_fingerprint",
+          "observed_fingerprint"
+        ],
+        "title": "HostSshKeyPreview",
+        "type": "object"
+      },
+      "HostSshKeyReplacement": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_change": {
+            "const": true,
+            "title": "Confirmed Change",
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Expected Revision",
+            "type": "string"
+          },
+          "observed_fingerprint": {
+            "pattern": "^SHA256:[A-Za-z0-9+/]{43}$",
+            "title": "Observed Fingerprint",
+            "type": "string"
+          },
+          "previous_fingerprint": {
+            "pattern": "^SHA256:[A-Za-z0-9+/]{43}$",
+            "title": "Previous Fingerprint",
+            "type": "string"
+          },
+          "profile_id": {
+            "format": "uuid",
+            "title": "Profile Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "previous_fingerprint",
+          "observed_fingerprint",
+          "profile_id",
+          "expected_revision",
+          "confirmed_change"
+        ],
+        "title": "HostSshKeyReplacement",
+        "type": "object"
+      },
+      "HostSshProfileCatalog": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeSshEndpoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/HostSshProfileSummary"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "resource_row_version": {
+            "title": "Resource Row Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "endpoint",
+          "resource_row_version",
+          "profiles"
+        ],
+        "title": "HostSshProfileCatalog",
+        "type": "object"
+      },
+      "HostSshProfileInput": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "maxLength": 96,
+            "minLength": 1,
+            "pattern": "^\\S(?:[^\\r\\n]*\\S)?$",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "expected_resource_version": {
+            "minimum": 1.0,
+            "title": "Expected Resource Version",
+            "type": "integer"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "private_key": {
+            "maxLength": 16384,
+            "minLength": 1,
+            "pattern": "^-----BEGIN OPENSSH PRIVATE KEY-----\\r?\\n[A-Za-z0-9+/=\\r\\n]+-----END OPENSSH PRIVATE KEY-----\\s*$",
+            "title": "Private Key",
+            "type": "string",
+            "writeOnly": true
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Id"
+          },
+          "ssh_host": {
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_port": {
+            "default": 22,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Ssh Port",
+            "type": "integer"
+          },
+          "username": {
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "ssh_host",
+          "username",
+          "private_key",
+          "expected_resource_version"
+        ],
+        "title": "HostSshProfileInput",
+        "type": "object"
+      },
+      "HostSshProfileSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "endpoint_current": {
+            "default": true,
+            "title": "Endpoint Current",
+            "type": "boolean"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
+          "profile_id": {
+            "format": "uuid",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision",
+            "type": "string"
+          },
+          "ssh_host": {
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_port": {
+            "title": "Ssh Port",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile_id",
+          "revision",
+          "display_name",
+          "username",
+          "ssh_host",
+          "ssh_port"
+        ],
+        "title": "HostSshProfileSummary",
+        "type": "object"
+      },
       "HostTopologyParticipant": {
         "additionalProperties": false,
         "properties": {
@@ -10332,6 +10920,14 @@
       "InstanceDiscoveryPage": {
         "additionalProperties": false,
         "properties": {
+          "container_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ContainerDiscoveryCandidate"
+            },
+            "title": "Container Items",
+            "type": "array"
+          },
           "has_more": {
             "default": false,
             "title": "Has More",
@@ -10418,7 +11014,8 @@
             "default": "DATABASE",
             "enum": [
               "DATABASE",
-              "HOST"
+              "HOST",
+              "CONTAINER"
             ],
             "title": "Resource Scope",
             "type": "string"
@@ -14347,6 +14944,47 @@
         "title": "MutationClaimRequest",
         "type": "object"
       },
+      "MySQLBackupExecution": {
+        "additionalProperties": false,
+        "properties": {
+          "data_directory": {
+            "maxLength": 512,
+            "pattern": "^(/[a-zA-Z0-9_.-]+)+$",
+            "title": "Data Directory",
+            "type": "string"
+          },
+          "server_uuid": {
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "title": "Server Uuid",
+            "type": "string"
+          },
+          "socket": {
+            "maxLength": 512,
+            "pattern": "^(/[a-zA-Z0-9_.-]+)+$",
+            "title": "Socket",
+            "type": "string"
+          },
+          "tool": {
+            "const": "XTRABACKUP",
+            "title": "Tool",
+            "type": "string"
+          },
+          "worker_id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker_id",
+          "tool",
+          "data_directory",
+          "socket",
+          "server_uuid"
+        ],
+        "title": "MySQLBackupExecution",
+        "type": "object"
+      },
       "MySQLRecoveryMarker": {
         "additionalProperties": false,
         "properties": {
@@ -14394,6 +15032,90 @@
           }
         },
         "title": "MySQLRecoveryMarker",
+        "type": "object"
+      },
+      "NetworkBackupExecution": {
+        "additionalProperties": false,
+        "properties": {
+          "tool": {
+            "enum": [
+              "PG_BASEBACKUP",
+              "MYSQLDUMP"
+            ],
+            "title": "Tool",
+            "type": "string"
+          },
+          "worker_id": {
+            "const": "platform-network-backup",
+            "default": "platform-network-backup",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "title": "NetworkBackupExecution",
+        "type": "object"
+      },
+      "NetworkOracleBackupExecution": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_cdb_backup": {
+            "default": false,
+            "title": "Allow Cdb Backup",
+            "type": "boolean"
+          },
+          "oracle_home": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "pattern": "^(/opt/oracle)(/[a-zA-Z0-9_.-]+)+/*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Home"
+          },
+          "root_connect_kind": {
+            "default": "SERVICE",
+            "enum": [
+              "SERVICE",
+              "SID"
+            ],
+            "title": "Root Connect Kind",
+            "type": "string"
+          },
+          "root_connect_name": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Root Connect Name"
+          },
+          "tool": {
+            "const": "RMAN_REMOTE",
+            "title": "Tool",
+            "type": "string"
+          },
+          "worker_id": {
+            "const": "platform-network-backup",
+            "default": "platform-network-backup",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "title": "NetworkOracleBackupExecution",
         "type": "object"
       },
       "NotificationResourceRequest": {
@@ -15189,6 +15911,272 @@
         "title": "OpsRunSummary",
         "type": "object"
       },
+      "OracleBackupDiscovery": {
+        "additionalProperties": false,
+        "properties": {
+          "db_unique_name": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_$#]{0,63}$",
+            "title": "Db Unique Name",
+            "type": "string"
+          },
+          "dbid": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 4294967295.0,
+            "title": "Dbid",
+            "type": "integer"
+          },
+          "oracle_sid": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$",
+            "title": "Oracle Sid",
+            "type": "string"
+          },
+          "pdb_dbid": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 4294967295.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdb Dbid"
+          },
+          "pdb_guid": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-fA-F]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdb Guid"
+          },
+          "profile": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oracle_sid",
+          "dbid",
+          "db_unique_name",
+          "profile"
+        ],
+        "title": "OracleBackupDiscovery",
+        "type": "object"
+      },
+      "OracleBackupExecution": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_cdb_backup": {
+            "default": false,
+            "title": "Allow Cdb Backup",
+            "type": "boolean"
+          },
+          "db_unique_name": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_$#]{0,63}$",
+            "title": "Db Unique Name",
+            "type": "string"
+          },
+          "dbid": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 4294967295.0,
+            "title": "Dbid",
+            "type": "integer"
+          },
+          "oracle_sid": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$",
+            "title": "Oracle Sid",
+            "type": "string"
+          },
+          "pdb_guid": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-fA-F]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdb Guid"
+          },
+          "tool": {
+            "const": "RMAN",
+            "title": "Tool",
+            "type": "string"
+          },
+          "worker_id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker_id",
+          "tool",
+          "oracle_sid",
+          "dbid",
+          "db_unique_name"
+        ],
+        "title": "OracleBackupExecution",
+        "type": "object"
+      },
+      "OracleBackupScript": {
+        "additionalProperties": false,
+        "properties": {
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "issues": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BackupPreflightIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "BACKUP",
+              "SSH_ENTRY",
+              "DISCOVERY",
+              "BLOCKED"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Script"
+          },
+          "source_identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OracleBackupSourceIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "OracleBackupScript",
+        "type": "object"
+      },
+      "OracleBackupScriptRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "discovery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OracleBackupDiscovery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "OracleBackupScriptRequest",
+        "type": "object"
+      },
+      "OracleBackupSourceIdentity": {
+        "additionalProperties": false,
+        "properties": {
+          "db_unique_name": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_$#]{0,63}$",
+            "title": "Db Unique Name",
+            "type": "string"
+          },
+          "dbid": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 4294967295.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dbid"
+          },
+          "oracle_sid": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Sid"
+          },
+          "pdb_dbid": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 4294967295.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdb Dbid"
+          },
+          "pdb_guid": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-fA-F]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdb Guid"
+          }
+        },
+        "required": [
+          "db_unique_name"
+        ],
+        "title": "OracleBackupSourceIdentity",
+        "type": "object"
+      },
       "OracleRecoveryMarker": {
         "additionalProperties": false,
         "properties": {
@@ -15236,6 +16224,439 @@
           }
         },
         "title": "OracleRecoveryMarker",
+        "type": "object"
+      },
+      "OracleScriptBackupExecution": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_cdb_backup": {
+            "default": false,
+            "title": "Allow Cdb Backup",
+            "type": "boolean"
+          },
+          "oracle_sid": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Sid"
+          },
+          "tool": {
+            "const": "RMAN_SCRIPT",
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "title": "OracleScriptBackupExecution",
+        "type": "object"
+      },
+      "OracleScriptBackupReport": {
+        "additionalProperties": false,
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "format_version": {
+            "const": 1,
+            "title": "Format Version",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "VERIFIED",
+              "FAILED"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "profile": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Profile",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format_version",
+          "profile",
+          "run_id",
+          "started_at",
+          "completed_at",
+          "outcome"
+        ],
+        "title": "OracleScriptBackupReport",
+        "type": "object"
+      },
+      "OracleSshBackupExecution": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_cdb_backup": {
+            "default": false,
+            "title": "Allow Cdb Backup",
+            "type": "boolean"
+          },
+          "oracle_sid": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Sid"
+          },
+          "ssh_host": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}|[a-fA-F0-9:]{2,45})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Host"
+          },
+          "ssh_host_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Host Id"
+          },
+          "ssh_host_key": {
+            "anyOf": [
+              {
+                "pattern": "^(?:ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|ssh-rsa) [A-Za-z0-9+/]{20,8192}={0,2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Host Key"
+          },
+          "ssh_identity_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Identity Id"
+          },
+          "ssh_port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Port"
+          },
+          "tool": {
+            "const": "RMAN_SSH",
+            "title": "Tool",
+            "type": "string"
+          },
+          "worker_id": {
+            "const": "platform-network-backup",
+            "default": "platform-network-backup",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "title": "OracleSshBackupExecution",
+        "type": "object"
+      },
+      "OracleSshCatalog": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/OracleSshHostCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "hosts": {
+            "items": {
+              "$ref": "#/components/schemas/OracleSshHostOption"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/OracleSshIdentityOption"
+            },
+            "title": "Identities",
+            "type": "array"
+          },
+          "topology_truncated": {
+            "default": false,
+            "title": "Topology Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "candidates",
+          "hosts",
+          "identities"
+        ],
+        "title": "OracleSshCatalog",
+        "type": "object"
+      },
+      "OracleSshHostCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "endpoint_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Revision"
+          },
+          "host_resource_id": {
+            "format": "uuid",
+            "title": "Host Resource Id",
+            "type": "string"
+          },
+          "ssh_host": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}|[a-fA-F0-9:]{2,45})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Host"
+          },
+          "ssh_port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ssh Port"
+          },
+          "ssh_profiles": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HostSshProfileSummary"
+            },
+            "title": "Ssh Profiles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "host_resource_id",
+          "display_name"
+        ],
+        "title": "OracleSshHostCandidate",
+        "type": "object"
+      },
+      "OracleSshHostOption": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
+          "host_id": {
+            "format": "uuid",
+            "title": "Host Id",
+            "type": "string"
+          },
+          "host_resource_id": {
+            "format": "uuid",
+            "title": "Host Resource Id",
+            "type": "string"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Id"
+          },
+          "profile_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Revision"
+          },
+          "ssh_host": {
+            "pattern": "^(?:[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}|[a-fA-F0-9:]{2,45})$",
+            "title": "Ssh Host",
+            "type": "string"
+          },
+          "ssh_port": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Ssh Port",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host_id",
+          "host_resource_id",
+          "display_name",
+          "ssh_host",
+          "ssh_port"
+        ],
+        "title": "OracleSshHostOption",
+        "type": "object"
+      },
+      "OracleSshIdentityOption": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^\\S(?:[^\\r\\n]*\\S)?$",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "host_id": {
+            "format": "uuid",
+            "title": "Host Id",
+            "type": "string"
+          },
+          "identity_id": {
+            "format": "uuid",
+            "title": "Identity Id",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity_id",
+          "host_id",
+          "display_name",
+          "username"
+        ],
+        "title": "OracleSshIdentityOption",
+        "type": "object"
+      },
+      "OracleSshProfileBind": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Expected Revision",
+            "type": "string"
+          },
+          "host_resource_id": {
+            "format": "uuid",
+            "title": "Host Resource Id",
+            "type": "string"
+          },
+          "profile_id": {
+            "format": "uuid",
+            "title": "Profile Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_resource_id",
+          "profile_id",
+          "expected_revision"
+        ],
+        "title": "OracleSshProfileBind",
+        "type": "object"
+      },
+      "OracleSshProfileBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "$ref": "#/components/schemas/OracleSshHostOption"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/OracleSshIdentityOption"
+          }
+        },
+        "required": [
+          "host",
+          "identity"
+        ],
+        "title": "OracleSshProfileBinding",
         "type": "object"
       },
       "OutputAuthorityRequest": {
@@ -16033,6 +17454,54 @@
         "title": "PolicySummary",
         "type": "object"
       },
+      "PostgreSQLBackupExecution": {
+        "additionalProperties": false,
+        "properties": {
+          "data_directory": {
+            "maxLength": 512,
+            "pattern": "^(/[a-zA-Z0-9_.-]+)+$",
+            "title": "Data Directory",
+            "type": "string"
+          },
+          "port": {
+            "default": 5432,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "socket_directory": {
+            "maxLength": 512,
+            "pattern": "^(/[a-zA-Z0-9_.-]+)+$",
+            "title": "Socket Directory",
+            "type": "string"
+          },
+          "system_identifier": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "title": "System Identifier",
+            "type": "string"
+          },
+          "tool": {
+            "const": "PGBACKREST",
+            "title": "Tool",
+            "type": "string"
+          },
+          "worker_id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Worker Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker_id",
+          "tool",
+          "data_directory",
+          "socket_directory",
+          "system_identifier"
+        ],
+        "title": "PostgreSQLBackupExecution",
+        "type": "object"
+      },
       "PostgreSQLRecoveryMarker": {
         "additionalProperties": false,
         "properties": {
@@ -16351,42 +17820,6 @@
         "title": "ProposalView",
         "type": "object"
       },
-      "ProtectionAdvice": {
-        "additionalProperties": false,
-        "properties": {
-          "explanation": {
-            "title": "Explanation",
-            "type": "string"
-          },
-          "rpo_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rpo Seconds"
-          },
-          "rto_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rto Seconds"
-          }
-        },
-        "required": [
-          "explanation"
-        ],
-        "title": "ProtectionAdvice",
-        "type": "object"
-      },
       "ProtectionBackupIdentityInput": {
         "additionalProperties": false,
         "properties": {
@@ -16394,7 +17827,8 @@
             "default": "DATABASE_PASSWORD",
             "enum": [
               "DATABASE_PASSWORD",
-              "ORACLE_OS"
+              "ORACLE_OS",
+              "SSH_PRIVATE_KEY"
             ],
             "title": "Auth Mode",
             "type": "string"
@@ -16411,6 +17845,19 @@
               }
             ],
             "title": "Password"
+          },
+          "private_key": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Key"
           },
           "username": {
             "maxLength": 256,
@@ -16466,6 +17913,35 @@
         "title": "ProtectionBackupRotation",
         "type": "object"
       },
+      "ProtectionBackupSave": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProtectionBackupIdentityInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/ProtectionBackupSettings"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "settings"
+        ],
+        "title": "ProtectionBackupSave",
+        "type": "object"
+      },
       "ProtectionBackupScheduleChange": {
         "additionalProperties": false,
         "properties": {
@@ -16484,6 +17960,174 @@
           "enabled"
         ],
         "title": "ProtectionBackupScheduleChange",
+        "type": "object"
+      },
+      "ProtectionBackupSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_directory": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "pattern": "^(/[a-zA-Z0-9_.-]+)+/*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Directory"
+          },
+          "backup_execution": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "MYSQLDUMP": "#/components/schemas/NetworkBackupExecution",
+                    "PGBACKREST": "#/components/schemas/PostgreSQLBackupExecution",
+                    "PG_BASEBACKUP": "#/components/schemas/NetworkBackupExecution",
+                    "RMAN": "#/components/schemas/OracleBackupExecution",
+                    "RMAN_REMOTE": "#/components/schemas/NetworkOracleBackupExecution",
+                    "RMAN_SCRIPT": "#/components/schemas/OracleScriptBackupExecution",
+                    "RMAN_SSH": "#/components/schemas/OracleSshBackupExecution",
+                    "XTRABACKUP": "#/components/schemas/MySQLBackupExecution"
+                  },
+                  "propertyName": "tool"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/OracleBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PostgreSQLBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MySQLBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NetworkBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NetworkOracleBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OracleScriptBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OracleSshBackupExecution"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Execution"
+          },
+          "backup_incremental_schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProtectionSchedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backup_parallelism": {
+            "default": 1,
+            "maximum": 32.0,
+            "minimum": 1.0,
+            "title": "Backup Parallelism",
+            "type": "integer"
+          },
+          "backup_rotation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProtectionBackupRotation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backup_schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProtectionSchedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backup_schedule_window_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Schedule Window Seconds"
+          },
+          "backup_storage_resource_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Storage Resource Id"
+          },
+          "backup_timeout_seconds": {
+            "anyOf": [
+              {
+                "maximum": 172800.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Timeout Seconds"
+          },
+          "oracle_backup_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "DATABASE",
+                  "PDB"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Backup Scope"
+          },
+          "storage_key": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Key"
+          }
+        },
+        "title": "ProtectionBackupSettings",
         "type": "object"
       },
       "ProtectionCheck": {
@@ -16620,7 +18264,7 @@
             "anyOf": [
               {
                 "maxLength": 512,
-                "pattern": "^(/[a-zA-Z0-9_.-]+)+$",
+                "pattern": "^(/[a-zA-Z0-9_.-]+)+/*$",
                 "type": "string"
               },
               {
@@ -16628,6 +18272,52 @@
               }
             ],
             "title": "Backup Directory"
+          },
+          "backup_execution": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "MYSQLDUMP": "#/components/schemas/NetworkBackupExecution",
+                    "PGBACKREST": "#/components/schemas/PostgreSQLBackupExecution",
+                    "PG_BASEBACKUP": "#/components/schemas/NetworkBackupExecution",
+                    "RMAN": "#/components/schemas/OracleBackupExecution",
+                    "RMAN_REMOTE": "#/components/schemas/NetworkOracleBackupExecution",
+                    "RMAN_SCRIPT": "#/components/schemas/OracleScriptBackupExecution",
+                    "RMAN_SSH": "#/components/schemas/OracleSshBackupExecution",
+                    "XTRABACKUP": "#/components/schemas/MySQLBackupExecution"
+                  },
+                  "propertyName": "tool"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/OracleBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PostgreSQLBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MySQLBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NetworkBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NetworkOracleBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OracleScriptBackupExecution"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OracleSshBackupExecution"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Execution"
           },
           "backup_incremental_schedule": {
             "anyOf": [
@@ -16666,6 +18356,44 @@
               }
             ]
           },
+          "backup_schedule_window_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Schedule Window Seconds"
+          },
+          "backup_storage_resource_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Storage Resource Id"
+          },
+          "backup_timeout_seconds": {
+            "anyOf": [
+              {
+                "maximum": 172800.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Timeout Seconds"
+          },
           "drill_destination_key": {
             "anyOf": [
               {
@@ -16688,15 +18416,12 @@
               }
             ]
           },
-          "importance": {
+          "oracle_backup_scope": {
             "anyOf": [
               {
                 "enum": [
-                  "CRITICAL",
-                  "HIGH",
-                  "MEDIUM",
-                  "LOWER",
-                  "LOW"
+                  "DATABASE",
+                  "PDB"
                 ],
                 "type": "string"
               },
@@ -16704,7 +18429,7 @@
                 "type": "null"
               }
             ],
-            "title": "Importance"
+            "title": "Oracle Backup Scope"
           },
           "restore_template_key": {
             "anyOf": [
@@ -16717,32 +18442,6 @@
               }
             ],
             "title": "Restore Template Key"
-          },
-          "rpo_seconds": {
-            "anyOf": [
-              {
-                "maximum": 31536000.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rpo Seconds"
-          },
-          "rto_seconds": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "maximum": 31536000.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rto Seconds"
           },
           "schedule_window_seconds": {
             "default": 900,
@@ -16773,21 +18472,15 @@
           "tool": {
             "enum": [
               "RMAN",
+              "RMAN_REMOTE",
+              "RMAN_SCRIPT",
+              "RMAN_SSH",
               "PGBACKREST",
-              "XTRABACKUP"
+              "XTRABACKUP",
+              "PG_BASEBACKUP",
+              "MYSQLDUMP"
             ],
             "title": "Tool",
-            "type": "string"
-          },
-          "topology": {
-            "default": "UNKNOWN",
-            "enum": [
-              "UNKNOWN",
-              "SINGLE",
-              "ASYNC_REPLICA",
-              "SYNC_REPLICA"
-            ],
-            "title": "Topology",
             "type": "string"
           }
         },
@@ -16800,8 +18493,55 @@
       "ProtectionPlanView": {
         "additionalProperties": false,
         "properties": {
-          "advice": {
-            "$ref": "#/components/schemas/ProtectionAdvice"
+          "available_network_backup_tool": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PG_BASEBACKUP",
+                  "MYSQLDUMP",
+                  "RMAN_REMOTE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Network Backup Tool"
+          },
+          "backup_preflight_issues": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BackupPreflightIssue"
+            },
+            "title": "Backup Preflight Issues",
+            "type": "array"
+          },
+          "backup_preflight_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Preflight Message"
+          },
+          "backup_preflight_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PENDING",
+                  "REJECTED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Preflight Status"
           },
           "backup_template_key": {
             "anyOf": [
@@ -16835,6 +18575,19 @@
               }
             ],
             "title": "Backup Tool Requirement"
+          },
+          "backup_workers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BackupWorkerOption"
+            },
+            "title": "Backup Workers",
+            "type": "array"
+          },
+          "can_edit_backup": {
+            "default": false,
+            "title": "Can Edit Backup",
+            "type": "boolean"
           },
           "db_role": {
             "title": "Db Role",
@@ -16879,6 +18632,22 @@
             "title": "Has Restore Identity",
             "type": "boolean"
           },
+          "mysql_pitr_source_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "UNVERIFIED",
+                  "SHARED",
+                  "EXCLUSIVE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mysql Pitr Source Scope"
+          },
           "next_backup_at": {
             "anyOf": [
               {
@@ -16902,6 +18671,48 @@
               }
             ],
             "title": "Next Drill At"
+          },
+          "oracle_backup_source_identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OracleBackupSourceIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "oracle_container_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CDB_ROOT",
+                  "PDB",
+                  "NON_CDB"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Container Scope"
+          },
+          "oracle_pdb_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Pdb Name"
+          },
+          "oracle_source_backup_available": {
+            "default": false,
+            "title": "Oracle Source Backup Available",
+            "type": "boolean"
           },
           "readiness": {
             "items": {
@@ -16928,6 +18739,16 @@
             "title": "Revision",
             "type": "integer"
           },
+          "schedule_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProtectionSchedulePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "settings": {
             "$ref": "#/components/schemas/ProtectionPlanSettings"
           },
@@ -16948,10 +18769,75 @@
           "status",
           "revision",
           "settings",
-          "readiness",
-          "advice"
+          "readiness"
         ],
         "title": "ProtectionPlanView",
+        "type": "object"
+      },
+      "ProtectionPreviewDay": {
+        "additionalProperties": false,
+        "properties": {
+          "backup_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup At"
+          },
+          "backup_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Backup Count",
+            "type": "integer"
+          },
+          "backup_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "FULL",
+                  "INCREMENTAL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Kind"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "drill_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill At"
+          },
+          "drill_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Drill Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "title": "ProtectionPreviewDay",
         "type": "object"
       },
       "ProtectionRunSummary": {
@@ -16971,6 +18857,29 @@
               }
             ],
             "title": "Backup Kind"
+          },
+          "backup_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Verified"
+          },
+          "claimed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claimed At"
           },
           "completed_at": {
             "anyOf": [
@@ -17003,6 +18912,21 @@
             "title": "Operation",
             "type": "string"
           },
+          "oracle_backup_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "DATABASE",
+                  "PDB"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Backup Scope"
+          },
           "report_id": {
             "anyOf": [
               {
@@ -17014,6 +18938,18 @@
               }
             ],
             "title": "Report Id"
+          },
+          "result_source": {
+            "anyOf": [
+              {
+                "const": "ORACLE_SCRIPT_IMPORT",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Source"
           },
           "run_id": {
             "format": "uuid",
@@ -17085,6 +19021,28 @@
           "timezone"
         ],
         "title": "ProtectionSchedule",
+        "type": "object"
+      },
+      "ProtectionSchedulePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/ProtectionPreviewDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timezone",
+          "days"
+        ],
+        "title": "ProtectionSchedulePreview",
         "type": "object"
       },
       "ReadonlyExecutionFenceReceipt": {
@@ -18918,23 +20876,11 @@
             "title": "Required Drill Interval Days",
             "type": "integer"
           },
-          "rpo_seconds": {
-            "maximum": 31536000.0,
-            "minimum": 0.0,
-            "title": "Rpo Seconds",
-            "type": "integer"
-          },
           "rto_clock_basis": {
             "const": "SERVICE_UNAVAILABLE_TO_VALIDATED",
             "default": "SERVICE_UNAVAILABLE_TO_VALIDATED",
             "title": "Rto Clock Basis",
             "type": "string"
-          },
-          "rto_seconds": {
-            "maximum": 31536000.0,
-            "minimum": 60.0,
-            "title": "Rto Seconds",
-            "type": "integer"
           },
           "schema_version": {
             "default": "aiops.public.v1",
@@ -18955,8 +20901,6 @@
           }
         },
         "required": [
-          "rpo_seconds",
-          "rto_seconds",
           "drill_required",
           "required_drill_interval_days",
           "required_assurance_level",
@@ -19077,23 +21021,11 @@
             "title": "Row Version",
             "type": "integer"
           },
-          "rpo_seconds": {
-            "maximum": 31536000.0,
-            "minimum": 0.0,
-            "title": "Rpo Seconds",
-            "type": "integer"
-          },
           "rto_clock_basis": {
             "const": "SERVICE_UNAVAILABLE_TO_VALIDATED",
             "default": "SERVICE_UNAVAILABLE_TO_VALIDATED",
             "title": "Rto Clock Basis",
             "type": "string"
-          },
-          "rto_seconds": {
-            "maximum": 31536000.0,
-            "minimum": 60.0,
-            "title": "Rto Seconds",
-            "type": "integer"
           },
           "schema_version": {
             "default": "aiops.public.v1",
@@ -19132,8 +21064,6 @@
           }
         },
         "required": [
-          "rpo_seconds",
-          "rto_seconds",
           "drill_required",
           "required_drill_interval_days",
           "required_assurance_level",
@@ -26503,6 +28433,60 @@
         "x-sensitive-input": true
       }
     },
+    "/internal/v1/aiops/config/data-protection/resources/{resource_id}/backup": {
+      "put": {
+        "operationId": "save_data_protection_backup_internal_v1_aiops_config_data_protection_resources__resource_id__backup_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProtectionBackupSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtectionPlanView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Data Protection Backup",
+        "tags": [
+          "AIOps Config"
+        ],
+        "x-sensitive-input": true
+      }
+    },
     "/internal/v1/aiops/config/data-protection/resources/{resource_id}/backup-schedule": {
       "put": {
         "operationId": "change_data_protection_backup_schedule_internal_v1_aiops_config_data_protection_resources__resource_id__backup_schedule_put",
@@ -26604,6 +28588,208 @@
           }
         },
         "summary": "Change Data Protection Drill Schedule",
+        "tags": [
+          "AIOps Config"
+        ]
+      }
+    },
+    "/internal/v1/aiops/config/data-protection/resources/{resource_id}/oracle-backup-report": {
+      "post": {
+        "operationId": "import_oracle_backup_report_internal_v1_aiops_config_data_protection_resources__resource_id__oracle_backup_report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OracleScriptBackupReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtectionPlanView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Oracle Backup Report",
+        "tags": [
+          "AIOps Config"
+        ]
+      }
+    },
+    "/internal/v1/aiops/config/data-protection/resources/{resource_id}/oracle-backup-script": {
+      "post": {
+        "operationId": "prepare_oracle_backup_script_internal_v1_aiops_config_data_protection_resources__resource_id__oracle_backup_script_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OracleBackupScriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OracleBackupScript"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare Oracle Backup Script",
+        "tags": [
+          "AIOps Config"
+        ]
+      }
+    },
+    "/internal/v1/aiops/config/data-protection/resources/{resource_id}/oracle-ssh": {
+      "get": {
+        "operationId": "get_oracle_ssh_catalog_internal_v1_aiops_config_data_protection_resources__resource_id__oracle_ssh_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OracleSshCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Oracle Ssh Catalog",
+        "tags": [
+          "AIOps Config"
+        ]
+      }
+    },
+    "/internal/v1/aiops/config/data-protection/resources/{resource_id}/oracle-ssh/bindings": {
+      "post": {
+        "operationId": "bind_oracle_ssh_profile_internal_v1_aiops_config_data_protection_resources__resource_id__oracle_ssh_bindings_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OracleSshProfileBind"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OracleSshProfileBinding"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bind Oracle Ssh Profile",
         "tags": [
           "AIOps Config"
         ]
@@ -28334,6 +30520,260 @@
           }
         },
         "summary": "Review Recovery Drill",
+        "tags": [
+          "AIOps Config"
+        ]
+      }
+    },
+    "/internal/v1/aiops/config/managed-resources/{resource_id}/ssh": {
+      "get": {
+        "operationId": "get_managed_resource_ssh_internal_v1_aiops_config_managed_resources__resource_id__ssh_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSshProfileCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Managed Resource Ssh",
+        "tags": [
+          "AIOps Config"
+        ]
+      },
+      "put": {
+        "operationId": "save_managed_resource_ssh_internal_v1_aiops_config_managed_resources__resource_id__ssh_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostSshProfileInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSshProfileCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Managed Resource Ssh",
+        "tags": [
+          "AIOps Config"
+        ],
+        "x-sensitive-input": true
+      }
+    },
+    "/internal/v1/aiops/config/managed-resources/{resource_id}/ssh/host-key-preview": {
+      "post": {
+        "operationId": "preview_managed_resource_ssh_key_internal_v1_aiops_config_managed_resources__resource_id__ssh_host_key_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostSshConnectionTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSshKeyPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Managed Resource Ssh Key",
+        "tags": [
+          "AIOps Config"
+        ]
+      }
+    },
+    "/internal/v1/aiops/config/managed-resources/{resource_id}/ssh/host-key-replacement": {
+      "post": {
+        "operationId": "replace_managed_resource_ssh_key_internal_v1_aiops_config_managed_resources__resource_id__ssh_host_key_replacement_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostSshKeyReplacement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSshConnectionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace Managed Resource Ssh Key",
+        "tags": [
+          "AIOps Config"
+        ]
+      }
+    },
+    "/internal/v1/aiops/config/managed-resources/{resource_id}/ssh/test-connection": {
+      "post": {
+        "operationId": "test_managed_resource_ssh_internal_v1_aiops_config_managed_resources__resource_id__ssh_test_connection_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Resource Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostSshConnectionTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostSshConnectionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Managed Resource Ssh",
         "tags": [
           "AIOps Config"
         ]

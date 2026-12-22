@@ -18,6 +18,7 @@ from aiops_agent.contracts.evidence import (
 )
 from platform_core.contracts.aiops.types import DatabaseType, UtcDatetime
 from platform_core.contracts.aiops.investigation import DiagnosticPagination
+from platform_core.contracts.aiops.configuration import ContainerCandidateFacts
 
 
 CAPABILITY_HEALTH_CHECK = "health.check"
@@ -166,6 +167,8 @@ class InstanceDiscoveryRequest(BaseModel):
     include_hosts: bool = False
     host_only: bool = False
     host_locator_keys: tuple[str, ...] = ()
+    container_only: bool = False
+    container_locator: dict[str, str] | None = None
     after_locator_key: str | None = None
     limit: int = Field(default=51, ge=1, le=101)
     trace_id: str
@@ -188,11 +191,16 @@ class HostDiscoveryCandidate(BaseModel):
     source_locator: dict[str, Any] = Field(default_factory=dict)
 
 
+class ContainerDiscoveryCandidate(HostDiscoveryCandidate):
+    container: ContainerCandidateFacts
+
+
 class InstanceDiscoveryResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     candidates: tuple[InstanceDiscoveryCandidate, ...] = ()
     host_candidates: tuple[HostDiscoveryCandidate, ...] = ()
+    container_candidates: tuple[ContainerDiscoveryCandidate, ...] = ()
 
 
 class MetricsEvidenceRequest(BaseModel):

@@ -130,12 +130,13 @@ class AIOpsUiStaticPagesTest(unittest.TestCase):
         self.assertIn("返回业务系统", workspace)
         self.assertIn("系统构成", workspace)
         self.assertIn("topology-properties", systems)
-        self.assertIn("点击数据库查看已有关系，点击连线修改或删除关系。", systems)
-        self.assertIn("data-topology-relation", (AIOPS_ROOT / "js" / "aiops-topology-view.js").read_text(encoding="utf-8"))
-        self.assertIn("function renderTopology()", systems)
+        self.assertIn("点击节点查看或编辑", systems)
+        self.assertIn("data-deployment-relation", (AIOPS_ROOT / "js" / "aiops-deployment-workspace.js").read_text(encoding="utf-8"))
+        self.assertIn("function deploymentBoardHtml()", systems)
         self.assertIn('searchParams.get("id")', systems)
-        self.assertIn('id="system-protection-summary"', workspace)
-        self.assertIn("./data-protection.html?", systems)
+        self.assertNotIn('id="system-protection-summary"', workspace)
+        self.assertNotIn("查看数据保护", workspace)
+        self.assertNotIn("data-protection/resources/", (AIOPS_ROOT / "js" / "aiops-business-systems.js").read_text(encoding="utf-8"))
 
     def test_chat_owns_evidence_based_target_fact_confirmation(self):
         workspace = (AIOPS_ROOT / "js" / "aiops-workspaces.js").read_text(encoding="utf-8")
@@ -169,7 +170,9 @@ class AIOpsUiStaticPagesTest(unittest.TestCase):
         self.assertEqual({"api-clients", "login", "notification-channels", "notification-delivery", "notification-settings", "notification-open"}, {name for name, entry in pages.items() if entry.get("platform_difference")})
         runner = (ROOT / "tests" / "contract" / "aiops_page_alignment.mjs").read_text(encoding="utf-8")
         default_pages = re.search(r'process\.env\.AIOPS_PAGES \|\| "([^"]+)"', runner).group(1).split(",")
-        ready_pages = {name for name, entry in pages.items() if entry["sources"] and not entry.get("pending_decision")}
+        ready_pages = {name for name, entry in pages.items()
+                       if entry["sources"] and not entry.get("pending_decision") and not entry.get("dedicated_browser_spec")}
+        self.assertEqual(pages["data-protection"]["dedicated_browser_spec"], "tests/aiops-data-protection-system-first.spec.mjs")
         self.assertEqual(len(default_pages), len(set(default_pages)))
         self.assertEqual(ready_pages, set(default_pages), "默认页面回归不能遗漏已具备基准的页面，也不能把待确认入口算作通过")
 
@@ -281,7 +284,7 @@ class AIOpsUiStaticPagesTest(unittest.TestCase):
     pages = {
         "chat", "situations", "dashboard", "work-item-detail", "responsibility-groups", "monitoring", "runs", "run-detail", "report-detail", "reports", "inspections", "inspection-detail",
         "business-systems", "business-system-workspace",
-        "recovery-drills",
+        "recovery-drills", "data-protection",
         "diagnostic-sources", "diagnostic-source-detail", "operations-knowledge", "knowledge-search", "cases", "knowledge-bases", "knowledge-tags",
         "agents",
         "inspection-plans", "inspection-plan-detail",
@@ -307,7 +310,7 @@ class AIOpsUiStaticPagesTest(unittest.TestCase):
     def test_pages_share_current_interactive_shell(self):
         pages = [path for path in AIOPS_ROOT.glob("*.html") if path.name not in {"login.html", "notification-open.html"}]
         for path in pages:
-            version = "20261125_platform_users"
+            version = "20261211_clean_navigation"
             parser = _Parser()
             parser.feed(path.read_text(encoding="utf-8"))
             shell_assets = [asset for asset in parser.assets if "aiops-shell.js" in asset]
@@ -323,7 +326,7 @@ class AIOpsUiStaticPagesTest(unittest.TestCase):
 
     def test_javascript_syntax_and_public_boundary(self):
         scripts = list((AIOPS_ROOT / "js").glob("*.js"))
-        self.assertTrue({"aiops-topology-layout.js", "aiops-topology-view.js", "aiops-business-system-topology.js"}.issubset({path.name for path in scripts}))
+        self.assertIn("aiops-deployment-workspace.js", {path.name for path in scripts})
         source = "\n".join(path.read_text(encoding="utf-8") for path in scripts)
         self.assertIn("/api/v1/apps/aiops", source)
         self.assertNotIn("/internal/v1", source)
@@ -811,7 +814,7 @@ class AIOpsUiStaticPagesTest(unittest.TestCase):
             encoding="utf-8"
         )
         versions = {
-            "chat": ("20261029_3", "20261120_knowledge"),
+            "chat": ("20261029_3", "20261122_agent"),
             "situations": ("20261029_3", "20261105_confirm1"),
         }
         for page_name, (stylesheet_version, script_version) in versions.items():
@@ -819,7 +822,7 @@ class AIOpsUiStaticPagesTest(unittest.TestCase):
                 encoding="utf-8"
             )
             self.assertIn(f"workspaces.css?v={stylesheet_version}", page)
-            self.assertIn("aiops-shell.js?v=20261125_platform_users", page)
+            self.assertIn("aiops-shell.js?v=20261211_clean_navigation", page)
             self.assertIn(f"aiops-workspaces.js?v={script_version}", page)
         inspections = (AIOPS_ROOT / "inspections.html").read_text(encoding="utf-8")
         self.assertIn("reference-inspections.css?v=20261103_1", inspections)
@@ -1109,17 +1112,19 @@ if (!/^ui-[0-9]+-[0-9a-f]+$/.test(value)) process.exit(1);
         self.assertNotIn("描述业务影响和整体责任，不在这里填写数据库部署形态。", systems)
         self.assertNotIn("保存后按 SYS-xxxxxx 规则自动生成", systems)
         self.assertNotIn("编码由租户规则生成，创建后不可修改。", systems)
-        self.assertIn('role="tablist" aria-label="系统构成"', systems)
-        self.assertIn('class="resource-card"', systems)
+        self.assertIn('class="layer-nav resource-tree" aria-label="系统资源"', systems)
+        self.assertIn('class="resource-tree-item"', systems)
+        self.assertIn("仅备份链路", systems)
+        self.assertIn("仅生产承载", systems)
         self.assertIn('id="business-resource-drawer"', workspace)
-        self.assertIn(".resource-card-grid", reference)
+        self.assertIn("business-system-resource-tree.css", workspace)
         self.assertIn("overflow-y:auto", forms)
         self.assertIn("catalogTypesByLayer", systems)
         self.assertIn("hardware.create(catalogType, activeLayer", systems)
         self.assertIn("catalogTypesByLayer[activeLayer].includes(item[0])", systems)
-        self.assertIn('DATA: ["DATABASE", "CACHE"]', systems)
+        self.assertIn('DATA: ["DATABASE", "ORACLE_ASM", "ORACLE_RAC", "ORACLE_LISTENER", "CACHE"]', systems)
         self.assertNotIn('["DATA_WAREHOUSE", "数据仓库"', systems)
-        self.assertIn("功能未完成，敬请期待", systems)
+        self.assertIn("（后续开放）", systems)
         self.assertNotIn("关联已有数据库", systems)
         self.assertNotIn("复用已有数据库", systems)
         self.assertIn("function supportsRelationEndpoints", systems)
@@ -1333,9 +1338,9 @@ if (!/^ui-[0-9]+-[0-9a-f]+$/.test(value)) process.exit(1);
     def test_data_protection_drill_schedule_requires_saved_identity_and_preflight(self):
         page = (AIOPS_ROOT / "data-protection.html").read_text(encoding="utf-8")
         script = (AIOPS_ROOT / "js" / "aiops-data-protection.js").read_text(encoding="utf-8")
-        self.assertIn('id="protection-toggle-drill"', page)
-        self.assertIn('changeSchedule("drill")', script)
-        self.assertIn("view.settings.restore_template_key && view.has_restore_identity", script)
+        self.assertIn('id="protection-plan-rows"', page)
+        self.assertIn('changeSchedule(row.kind)', script)
+        self.assertIn("settings.restore_template_key && settings.drill_destination_key && view.has_restore_identity", script)
         self.assertIn("未核验专用隔离空环境时，不会启用", script)
         self.assertIn("expected_revision:previous.revision, enabled", script)
 
@@ -1380,7 +1385,20 @@ if (!/^ui-[0-9]+-[0-9a-f]+$/.test(value)) process.exit(1);
         self.assertNotIn("protection-profile", systems)
         self.assertIn("/business-systems?limit=200", systems)
         protection = (AIOPS_ROOT / "data-protection.html").read_text(encoding="utf-8")
-        self.assertIn("生产主库和备库不提供 Agent 恢复入口", protection)
+        self.assertIn("演练只在隔离空库执行；不恢复生产主库或备库", protection)
+
+    def test_data_protection_runs_first_with_independent_backup_drawer(self):
+        page = (AIOPS_ROOT / "data-protection.html").read_text(encoding="utf-8")
+        shell = (AIOPS_ROOT / "js" / "aiops-shell.js").read_text(encoding="utf-8")
+        script = (AIOPS_ROOT / "js" / "aiops-data-protection.js").read_text(encoding="utf-8")
+        self.assertNotIn("data-protection-config", shell)
+        self.assertIn('id="protection-week-grid"', page)
+        self.assertIn('id="protection-plan-drawer"', page)
+        self.assertLess(page.index('id="protection-history"'), page.index('id="protection-week-grid"'))
+        self.assertIn("尚未接入容灾 Agent、复制监测或主备切换", page)
+        self.assertIn('element("plan-body").append(form)', script)
+        self.assertIn('url() + (backupOnly ? "/backup" : "")', script)
+        self.assertIn('drillWorkspace ? "DRILL" : "BACKUP"', script)
 
 
     def test_configuration_pages_open_real_create_and_edit_dialogs(self):

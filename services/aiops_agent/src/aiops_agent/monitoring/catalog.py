@@ -152,8 +152,10 @@ class MonitoringProfileCatalog:
         for profile in self._profiles.values():
             for code in profile.resource_metric_codes:
                 definition = metric_catalog.get(code)
-                if definition.resource_scope != "HOST" or "PROMETHEUS" not in definition.providers:
-                    raise ValueError(f"独立主机 Profile 指标 {code} 必须属于 HOST 并具有 Prometheus 定义")
+                scope = "CONTAINER" if profile.resource_types == ("CONTAINER",) else "HOST"
+                required_sources = {"PROMETHEUS", "ZABBIX"} if scope == "CONTAINER" else {"PROMETHEUS"}
+                if definition.resource_scope != scope or not required_sources.issubset(definition.providers):
+                    raise ValueError(f"独立资源 Profile 指标 {code} 的范围或来源定义不完整")
             for variant in profile.variants:
                 for code in variant.metric_codes:
                     definition = metric_catalog.get(code)
@@ -184,7 +186,8 @@ class MonitoringProfileCatalog:
             profile_id=profile.profile_id, version=profile.version, display_name=profile.display_name,
             description=profile.description, purpose=profile.purpose, is_default=True,
             supported_resource_types=profile.resource_types, supported_db_types=(),
-            supported_database_versions={}, resolved_variant_ids=("host-resource",),
+            supported_database_versions={},
+            resolved_variant_ids=("container-resource" if profile.resource_types == ("CONTAINER",) else "host-resource",),
             metric_codes=profile.resource_metric_codes,
             capacity_warning_percent=profile.capacity_warning_percent, capacity_critical_percent=profile.capacity_critical_percent,
             metric_thresholds=profile.metric_thresholds,
@@ -375,6 +378,7 @@ def resolve_metric_definitions(snapshot: dict) -> tuple[MetricDefinition, ...]:
                 provider.query_template, window_seconds=window,
                 # 仅当前位置元数据可固定在本轮末端；普通指标和临时查询仍禁止时间修饰。
                 allow_window_end=definition.semantic_role == "STORAGE_LOCATION",
+                container_scope=definition.resource_scope == "CONTAINER",
             )
             definition = definition.model_copy(
                 update={
@@ -387,6 +391,7 @@ def resolve_metric_definitions(snapshot: dict) -> tuple[MetricDefinition, ...]:
                                     policy.validate(
                                         fallback, window_seconds=window,
                                         allow_window_end=definition.semantic_role == "STORAGE_LOCATION",
+                                        container_scope=definition.resource_scope == "CONTAINER",
                                     ).normalized_query
                                     for fallback in provider.fallback_query_templates
                                 ),

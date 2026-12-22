@@ -17,6 +17,9 @@ def test_business_lifecycle_does_not_add_independent_target_toggles():
         agent = (base / "AIOpsAgentsView.vue").read_text()
     assert "发布资源" in workspace and "已发布并上线" in workspace
     assert "下线业务系统" in directory and "重新上线" in directory
+    assert "恢复下线时暂停的计划" in directory and "默认不恢复暂停的计划" in directory
+    assert "restore_schedules: restoreSchedules" in directory and "result.optionSelected" in directory
+    assert "aiops:plan_manage" in directory
     for view in (directory, workspace):
         for control in ("data-enable-target", "data-disable-target", "启用 Target", "停用 Target"):
             assert control not in view

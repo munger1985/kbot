@@ -56,6 +56,7 @@ from platform_clients import (
     DataQueryClientError,
 )
 from platform_core.middleware.log_middleware import log_requests
+from platform_core.contracts.aiops.data_protection import safe_backup_save_validation_detail
 from platform_core.security import (
     PortalApiKeyError,
     create_public_auth_middleware,
@@ -560,7 +561,13 @@ def create_main_api_app(
         exc: RequestValidationError,
     ):
         # 敏感材料端点连未知字段名、校验消息也不回显或写日志。
-        sensitive_input = bool((getattr(request.scope.get("route"), "openapi_extra", None) or {}).get("x-sensitive-input"))
+        route = request.scope.get("route")
+        sensitive_input = bool((getattr(route, "openapi_extra", None) or {}).get("x-sensitive-input"))
+        backup_detail = (
+            safe_backup_save_validation_detail(exc.errors())
+            if sensitive_input and getattr(route, "name", None) == "save_data_protection_backup"
+            else None
+        )
         field_errors = [
             {
                 "location": list(item.get("loc", ())),
@@ -587,7 +594,7 @@ def create_main_api_app(
             status_code=422,
             code="REQUEST_VALIDATION_FAILED",
             title="请求字段校验失败",
-            detail="一个或多个请求字段无效",
+            detail=backup_detail or "一个或多个请求字段无效",
             field_errors=field_errors,
         )
 

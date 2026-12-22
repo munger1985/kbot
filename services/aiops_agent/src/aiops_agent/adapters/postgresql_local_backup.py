@@ -48,7 +48,8 @@ async def probe(config, source):
             finally:
                 await connection.close(timeout=1)
     except (asyncpg.PostgresError, OSError, TimeoutError, ValueError):
-        raise DrillRejected("PostgreSQL 专用身份连接失败，或无法读取备份所需系统信息") from None
+        raise DrillRejected("PostgreSQL 专用身份连接失败，或无法读取备份所需系统信息",
+                            code="BACKUP_SOURCE_UNAVAILABLE") from None
 
 
 def _registered_repo(config) -> str:
@@ -189,14 +190,15 @@ class PgBackRestLocal:
             self.config.executable, self.common + self.repository_args + ("--output=json", "info"),
         )
         if code:
-            raise DrillRejected("pgBackRest repo1 无法读取")
+            raise DrillRejected("pgBackRest repo1 无法读取", code="BACKUP_STORAGE_UNAVAILABLE")
         return _repository(output, self.config, db_version)
 
     async def inspect(self, source):
         config = self.config
         digest = _registered_repo(config)
         data = Path(config.data_directory)
-        if (not (Path(config.socket_directory) / f".s.PGSQL.{config.port}").is_socket()
+        socket = Path(config.socket_directory) / f".s.PGSQL.{config.port}"
+        if (not socket.is_socket() or socket.resolve(strict=True) != socket
             or not os.access(data / "global" / "pg_control", os.R_OK)
             or (data / "PG_VERSION").read_text().strip() != source.db_version):
             raise DrillRejected("PostgreSQL socket、数据目录或控制文件不符合登记")
@@ -205,16 +207,17 @@ class PgBackRestLocal:
         )
         version = re.fullmatch(r"pgBackRest (\d+)\.(\d+)\.(\d+)", output.strip())
         if code or not version or tuple(map(int, version.groups())) < (2, 55, 0):
-            raise DrillRejected("本机 pgBackRest 需为支持当前预设及定向 verify 的 2.55.0 或更新版本")
+            raise DrillRejected("本机 pgBackRest 需为支持当前预设及定向 verify 的 2.55.0 或更新版本",
+                                code="BACKUP_TOOL_UNAVAILABLE")
         live = await self.read_probe(config, source)
         if not live or not isinstance(live["version"], int) or str(live["version"] // 10000) != source.db_version:
             raise DrillRejected("实际 PostgreSQL 版本与登记不符", code="BACKUP_VERSION_MISMATCH")
         if (live["directory"] != config.data_directory or live["system_identifier"] != config.system_identifier
             or live["local_socket"] is not True or live["is_primary"] is not True):
-            raise DrillRejected("PostgreSQL 实例身份、角色或数据目录与登记不符")
+            raise DrillRejected("PostgreSQL 实例身份、角色或数据目录与登记不符", code="BACKUP_SOURCE_MISMATCH")
         if (live["archive_mode"] != "on" or not (live["archive_command"] or live["archive_library"])
             or live["can_backup"] is not True):
-            raise DrillRejected("未确认 PostgreSQL 归档设置或专用账号的备份权限")
+            raise DrillRejected("未确认 PostgreSQL 归档设置或专用账号的备份权限", code="BACKUP_SOURCE_UNAVAILABLE")
         db_id, backups = await self._info(source.db_version)
         return _Facts((digest, version.group(0), live["version"], db_id), db_id, backups)
 

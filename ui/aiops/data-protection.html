@@ -3,147 +3,212 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>数据保护</title>
-  <link rel="stylesheet" href="./css/aiops.css"><link rel="stylesheet" href="./css/aiops-forms.css">
-  <link rel="stylesheet" href="./css/ammolite-shared.css?v=20261110_release1"><link rel="stylesheet" href="./css/alignment.css?v=20261110_release1">
-  <link rel="stylesheet" href="./css/aiops-data-protection.css?v=20261119_protection_help">
+  <link rel="stylesheet" href="./css/aiops.css?v=20261020_3"><link rel="stylesheet" href="./css/aiops-forms.css">
+  <link rel="stylesheet" href="./css/ammolite-shared.css?v=20261211_clean_navigation"><link rel="stylesheet" href="./css/alignment.css?v=20261110_release1">
+  <link rel="stylesheet" href="./css/aiops-data-protection.css?v=20261201_ssh_fields">
+  <link rel="stylesheet" href="../shared/help-icon.css?v=20261125">
+  <link rel="stylesheet" href="../shared/time-picker.css?v=20261102_1">
 </head>
 <body data-page="data-protection">
 <main class="ops-main aiops-config-page">
-  <header class="ops-head"><div><h1>数据保护</h1><p>按需配置备份和隔离空库演练；生产主库和备库不提供 Agent 恢复入口。</p></div></header>
-  <div class="protection-workspace">
-  <aside class="resource-list-surface protection-rail" id="protection-rail" aria-label="业务系统与数据库导航">
-    <div class="protection-rail-title"><h2>业务系统</h2><small>仅数据库</small></div>
-    <label class="control-field">搜索业务系统<input id="protection-system-search" type="search" placeholder="名称或编码"></label>
-    <p id="protection-catalog-status" role="status">正在读取业务系统…</p>
-    <button class="secondary-button" id="protection-retry-catalog" type="button" hidden>重新读取业务系统</button>
-    <ul class="protection-system-list" id="protection-systems"></ul>
-    <div class="protection-database-branch" id="protection-branch" hidden>
-      <p id="protection-database-status" role="status"></p>
-      <button class="secondary-button" id="protection-retry-system" type="button" hidden>重试</button>
-      <label class="control-field" id="protection-database-search-field" hidden>搜索数据库<input id="protection-database-search" type="search" placeholder="名称、编码或类型"></label>
-      <ul class="protection-database-list" id="protection-databases"></ul>
+  <header class="ops-head protection-page-head"><div><h1 id="protection-page-title">数据保护</h1></div></header>
+  <div class="protection-workspace" id="protection-workspace">
+  <aside class="protection-rail" id="protection-rail" aria-label="业务系统与数据库导航">
+    <button class="icon-button protection-rail-toggle" id="protection-rail-toggle" type="button" aria-label="收起数据库导航" aria-controls="protection-rail-content" aria-expanded="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+    </button>
+    <span class="protection-rail-collapsed-label" aria-hidden="true">数据库导航</span>
+    <div class="protection-rail-content" id="protection-rail-content">
+      <header class="protection-rail-title"><h2>保护资源</h2><p id="protection-resource-count"></p></header>
+      <label class="control-field protection-search"><span class="field-label">搜索业务系统</span><input id="protection-system-search" type="search" placeholder="名称或编码" disabled></label>
+      <nav class="protection-system-list" aria-label="业务系统与数据库">
+        <p class="protection-tree-empty" id="protection-catalog-status" role="status">正在读取业务系统…</p>
+        <button class="secondary-button" id="protection-retry-catalog" type="button" hidden>重新读取业务系统</button>
+        <div id="protection-systems"></div>
+        <div class="protection-database-branch" id="protection-branch" hidden>
+          <p class="protection-tree-empty" id="protection-database-status" role="status"></p>
+          <button class="secondary-button" id="protection-retry-system" type="button" hidden>重试</button>
+          <label class="control-field protection-search protection-database-search" id="protection-database-search-field" hidden><span class="field-label">搜索数据库</span><input id="protection-database-search" type="search" placeholder="名称、编码或类型"></label>
+          <div class="protection-database-list" id="protection-databases" role="radiogroup" aria-label="数据库单选"></div>
+        </div>
+      </nav>
     </div>
   </aside>
   <div class="protection-main">
-  <section class="resource-list-surface protection-panel" id="protection-selection-guide" aria-label="数据保护配置">
-    <h2>数据保护配置</h2>
+  <nav class="protection-area" aria-label="数据保护分区" id="protection-area">
+    <button type="button" data-area="backup" aria-label="备份" aria-describedby="protection-area-backup" aria-pressed="true"><strong>备份</strong><small id="protection-area-backup">计划与运行</small></button>
+    <button type="button" data-area="drill" aria-label="恢复演练" aria-describedby="protection-area-drill" aria-pressed="false"><strong>恢复演练</strong><small id="protection-area-drill">计划与报告</small></button>
+    <button type="button" data-area="replication" aria-label="容灾" aria-describedby="protection-area-replication" aria-pressed="false"><strong>容灾</strong><small id="protection-area-replication">待建设</small></button>
+  </nav>
+  <section id="protection-replication" class="resource-list-surface protection-panel protection-replication" aria-label="容灾" hidden>
+    <div class="protection-section-head"><h2>容灾建设</h2><span class="protection-tag">待建设</span></div>
+    <p>本阶段尚未接入容灾 Agent、复制监测或主备切换。</p>
+  </section>
+  <section class="resource-list-surface protection-panel" id="protection-selection-guide" aria-label="数据保护">
+    <h2 id="protection-guide-title">数据保护</h2>
     <p id="protection-guide" role="status">请在左侧选择业务系统，再选择要查看或配置保护的数据库。</p>
+    <button class="secondary-button" id="protection-retry-resource" type="button" hidden>重新读取数据保护</button>
   </section>
   <section class="resource-list-surface protection-panel protection-detail" id="protection-panel" hidden>
-    <header class="protection-context"><div><small id="protection-system-name"></small><h2 id="protection-database-name"></h2><p id="protection-database-facts"></p></div><span class="protection-tag" id="protection-status"></span></header>
-    <nav class="protection-nav" aria-label="数据保护分区" id="protection-nav">
-      <button type="button" data-section="config">保护配置</button><button type="button" data-section="backup" aria-current="page">备份计划</button>
-      <button type="button" data-section="drill">恢复演练</button><button type="button" data-section="history">历史与报告</button>
-    </nav>
-    <div class="protection-content">
-    <header class="protection-section-head">
-      <div><div class="protection-section-title"><h3 id="protection-section-title">备份计划</h3>
-        <button id="protection-help" class="icon-button protection-help" type="button" aria-label="所需权限与配置检查" aria-haspopup="dialog" title="所需权限与配置检查" hidden>?</button>
-      </div><p id="protection-section-description"></p></div>
-      <div class="protection-actions">
-        <button id="protection-edit" class="primary-button" type="button" hidden></button>
-        <button id="protection-toggle-backup" class="secondary-button" type="button" hidden></button>
-        <button id="protection-toggle-drill" class="secondary-button" type="button" hidden></button>
-      </div>
+    <header class="protection-context"><div><small id="protection-system-name"></small><h2 id="protection-database-name"></h2><p id="protection-database-facts"></p></div>
+      <div class="protection-actions" id="protection-work-actions"><button class="secondary-button" id="protection-refresh" type="button">刷新</button></div>
     </header>
+    <div class="protection-content">
     <p id="protection-message" role="status"></p>
-    <div data-overview="config" hidden>
-      <dl class="protection-facts" id="protection-config-facts"></dl>
-      <p id="protection-identities"></p>
-    </div>
-    <div data-overview="backup" hidden>
-      <dl class="protection-facts" id="protection-backup-facts"></dl><p id="protection-tool-note"></p><p id="protection-next-backup"></p>
-    </div>
-    <div data-overview="drill" hidden>
-      <p class="protection-guard">Agent 只能对隔离空库做演练，不自动清空目标。生产库恢复由 DBA 按恢复文档执行。</p>
-      <p id="protection-preflight" role="status"></p><dl class="protection-facts" id="protection-drill-facts"></dl>
-    </div>
-    <form id="protection-form" class="protection-form" hidden>
-      <fieldset data-editor="config"><legend>期望恢复目标</legend>
-        <dl class="protection-importance"><dt>业务系统重要程度</dt><dd id="protection-importance"></dd></dl>
-        <label class="control-field">主备形态 <select name="topology"><option value="UNKNOWN">未确认</option><option value="SINGLE">单库</option><option value="ASYNC_REPLICA">异步主备</option><option value="SYNC_REPLICA">同步主备</option></select></label>
-        <label class="control-field">RTO（秒） <input name="rto_seconds" type="number" min="1"></label>
-        <label class="control-field">RPO（秒） <input name="rpo_seconds" type="number" min="0"></label>
-        <p id="protection-advice"></p>
-        <button id="protection-use-advice" class="secondary-button" type="button" hidden></button>
+    <section id="protection-work">
+      <section id="protection-backup-overview" class="protection-backup-overview" aria-label="备份概况">
+        <dl class="protection-facts" id="protection-backup-facts"></dl>
+        <div class="protection-actions">
+          <button class="icon-button" id="protection-backup-help-open" type="button" aria-label="备份计划填写说明" aria-haspopup="dialog"><span class="help-icon" aria-hidden="true"></span></button>
+          <button class="secondary-button" id="protection-backup-preflight-open" type="button" aria-haspopup="dialog" hidden>查看预检结果</button>
+          <button class="secondary-button" id="protection-backup-enable" type="button" hidden></button>
+          <button class="secondary-button" id="protection-oracle-download" type="button" hidden></button>
+          <button class="secondary-button" id="protection-oracle-import" type="button" hidden>导入执行结果</button>
+          <input id="protection-oracle-result-file" type="file" accept=".json,application/json" hidden>
+          <button class="primary-button" id="protection-backup-edit" type="button" hidden>制定备份计划</button>
+        </div>
+        <p id="protection-oracle-plan-note" hidden></p>
+      </section>
+      <nav class="protection-nav protection-tabs" id="protection-tabs" aria-label="恢复演练视图" hidden>
+        <button type="button" data-tab="plans" aria-pressed="true">计划</button><button type="button" data-tab="reports" aria-pressed="false">执行报告</button>
+      </nav>
+      <p id="protection-remote-drill-note" hidden>当前备份方式尚不支持自动恢复演练，不会套用源端物理备份的恢复模板。</p>
+      <section id="protection-history" class="protection-history" aria-labelledby="protection-reports-title" hidden>
+        <h3 class="protection-table-title" id="protection-reports-title">备份运行</h3>
+        <p id="protection-no-history">暂无备份运行记录。</p>
+        <div class="protection-table-scroll" id="protection-history-table"><table class="protection-table">
+          <thead><tr><th scope="col">计划时刻</th><th scope="col">类型</th><th scope="col">实际结果</th><th scope="col" id="protection-run-fact">耗时</th><th scope="col" id="protection-run-action">详情</th></tr></thead>
+          <tbody id="protection-history-rows"></tbody>
+        </table></div>
+      </section>
+      <div id="protection-plans">
+        <section class="protection-week" id="protection-week" aria-label="七日排程">
+          <header class="protection-week-head"><h3>七日排程</h3><span id="protection-week-range"></span></header>
+          <div class="protection-table-scroll" tabindex="0" aria-label="七日排程日历" id="protection-week-scroll">
+            <table class="protection-week-grid" id="protection-week-grid"></table>
+          </div>
+          <p class="protection-week-note" id="protection-week-note" aria-live="polite"></p>
+        </section>
+        <div id="protection-plan-detail" hidden><h3 class="protection-table-title">计划明细</h3>
+        <div class="protection-table-scroll"><table class="protection-table" id="protection-plan-table">
+          <thead><tr><th scope="col">任务</th><th scope="col">状态</th><th scope="col">周期</th><th scope="col">下次计划时间</th><th id="protection-action-header" scope="col">操作</th></tr></thead>
+          <tbody id="protection-plan-rows"></tbody>
+        </table></div></div>
+      </div>
+    </section>
+    <form id="protection-form" class="protection-form" hidden novalidate>
+      <fieldset data-editor="backup" data-backup-mode="oracle"><legend>Oracle 备份方式</legend>
+        <label class="control-field">备份方式
+          <select name="oracle_mode"><option value="RMAN_SCRIPT">生成脚本</option><option value="RMAN_SSH">SSH 定时执行</option></select>
+        </label>
+        <p id="protection-oracle-mode-note"></p>
+        <p>在业务系统的主机资源登记 SSH，再到 Oracle 数据库资源选用。<a id="protection-ssh-config-link">前往业务系统配置 SSH</a></p>
+        <p id="protection-ssh-summary" hidden></p>
+        <p id="protection-ssh-binding-needed" role="status" hidden>修改计划前，请先到业务系统保存关联宿主机和登录身份。</p>
+        <label id="protection-oracle-scope" class="control-field" hidden>备份范围
+          <select name="oracle_backup_scope"><option value="PDB">仅绑定的 PDB</option><option value="DATABASE">整库（包含其他 PDB）</option></select>
+        </label>
+        <p id="protection-oracle-scope-hint" hidden></p>
       </fieldset>
-      <fieldset data-editor="backup"><legend>工具、存储与计划</legend>
-        <label class="control-field" id="protection-repository">pgBackRest stanza（使用已配置的 repo1） <input name="storage_key" type="text"></label>
-        <label class="control-field" id="protection-directory">备份目录 <input name="backup_directory" type="text" placeholder="/srv/backups/database"></label>
-        <label class="control-field">备份并行度 <input name="backup_parallelism" type="number" min="1" max="32" required></label>
+      <fieldset data-editor="backup" data-backup-mode="scheduled"><legend>频率与时区</legend>
         <label class="control-field">备份时区（IANA） <input name="backup_timezone" type="text" required></label>
         <label class="control-field">备份策略 <select name="backup_strategy">
-          <option value="FULL">仅全量</option><option value="CRON">全量与增量 · 分别配置 Cron</option>
+          <option value="FULL">仅全量</option><option value="CRON">全量与增量 · 分别安排</option>
           <option value="ROTATION">全量与增量 · 按天轮转</option>
         </select></label>
-        <label class="control-field" id="protection-full-cron">全量 Cron <input name="backup_cron" type="text" placeholder="0 2 * * *（每天 02:00）"></label>
-        <label class="control-field" id="protection-incremental-cron" hidden>增量 Cron <input name="incremental_cron" type="text" disabled></label>
-        <p id="protection-cron-hint" hidden>两条规则共用计划时区；同一时刻同时命中时只执行全量。</p>
+        <div id="protection-full-cycle" class="backup-cycle-picker" role="group" aria-label="全量备份" hidden></div>
+        <div id="protection-incremental-cycle" class="backup-cycle-picker" role="group" aria-label="增量备份" hidden></div>
+        <p id="protection-cycle-hint" hidden>两条规则共用计划时区；同一时刻同时命中时只执行全量。</p>
         <label class="control-field" id="protection-cycle-start" hidden>轮转起始日期 <input name="cycle_start" type="date" disabled></label>
         <label class="control-field" id="protection-cycle-days" hidden>轮转周期（天）<input name="cycle_days" type="number" min="2" max="365" value="3" disabled></label>
         <label class="control-field" id="protection-full-time" hidden>全量时间 <input name="full_time" type="time" value="02:00" disabled></label>
         <label class="control-field" id="protection-incremental-time" hidden>增量时间 <input name="incremental_time" type="time" value="02:00" disabled></label>
         <p id="protection-rotation-hint" hidden>每轮首日全量，其余天增量，跨月连续计算。例如 3 天一轮：1 天全量、2 天增量。</p>
         <p id="protection-baseline-hint" hidden>缺少本次增量对应的已校验全量时，不会自动改跑全量。</p>
-        <label class="control-field">执行超时（秒） <input name="timeout_seconds" type="number" min="60" max="172800" required></label>
-        <label class="control-field">允许迟到窗口（秒） <input name="schedule_window_seconds" type="number" min="60" max="86400" required></label>
       </fieldset>
-      <fieldset data-editor="drill"><legend>演练目标与时间</legend>
+      <fieldset data-editor="backup" data-backup-mode="execution-config"><legend id="protection-execution-title">备份执行位置</legend>
+        <p id="protection-oracle-source-note" hidden>AIOps 自动核对 Target 和执行端的数据库身份。</p>
+        <label id="protection-oracle-source-settings" class="control-field" hidden>Oracle SID（选填） <input name="oracle_sid" placeholder="默认使用执行环境的 ORACLE_SID"></label>
+        <p id="protection-remote-mode" hidden>通过登记的目标地址远程备份，由 AIOps 执行。无需填写源数据目录、套接字或 Worker。</p>
+        <button type="button" class="secondary-button" id="protection-use-remote" hidden>改用远程备份</button>
+        <label class="control-field" id="protection-local-worker">执行位置 <select name="backup_worker_id"></select></label>
+        <p id="protection-no-workers" hidden>暂无可用的备份 Worker。请联系管理员注册并启动后刷新页面。</p>
+        <div id="protection-execution-fields"></div>
+      </fieldset>
+      <fieldset data-editor="backup" data-backup-mode="execution-config" id="protection-backup-warehouse"><legend id="protection-backup-warehouse-title">仓库与身份</legend>
+        <p id="protection-tool-note"></p>
+        <label class="control-field" id="protection-repository">pgBackRest stanza（使用已配置的 repo1） <input name="storage_key" type="text"></label>
+        <label class="control-field" id="protection-directory">备份目录 <input name="backup_directory" type="text" placeholder="/srv/backups/database"></label>
+        <label class="control-field" id="protection-backup-user-field"><span id="protection-backup-user-label">备份用户名</span> <input name="backup_username" type="text" autocomplete="off"></label>
+        <label class="control-field" id="protection-backup-password-field">备份密码 <input name="backup_password" type="password" autocomplete="new-password"></label>
+        <p id="protection-backup-identity-note">不更换备份凭据时留空。</p>
+      </fieldset>
+      <fieldset data-editor="backup"><legend>拓扑关联</legend>
+        <label class="control-field">备份存储（选填） <select name="backup_storage_resource_id" aria-describedby="protection-backup-storage-note"></select></label>
+        <p id="protection-backup-storage-note">从当前业务系统选择。仅用于显示备份链路，不修改写入路径。</p>
+      </fieldset>
+      <fieldset data-editor="backup"><legend>执行参数</legend>
+        <label class="control-field" id="protection-parallelism">备份并行度 <input name="backup_parallelism" type="number" min="1" max="32" required></label>
+        <label class="control-field" id="protection-backup-timeout">执行超时（秒） <input name="backup_timeout_seconds" type="number" min="60" max="172800" required></label>
+        <label class="control-field" id="protection-backup-window">允许迟到窗口（秒） <input name="backup_schedule_window_seconds" type="number" min="60" max="86400" required></label>
+      </fieldset>
+      <fieldset data-editor="drill"><legend>隔离目标与恢复模板</legend>
+        <p>使用已登记的隔离空环境和匹配模板。恢复目标在业务系统维护。</p>
         <label class="control-field">恢复模板 <input name="restore_template_key" type="text"></label>
         <label class="control-field">隔离空环境引用 <input name="drill_destination_key" type="text"></label>
-        <label class="control-field">演练时区（IANA） <input name="drill_timezone" type="text" required></label>
-        <label class="control-field">演练 Cron <input name="drill_cron" type="text"></label>
-        <label class="control-field">一次性演练（ISO 时间） <input name="drill_once" type="text"></label>
-        <p>一次性时间与周期 Cron 只填一项。</p>
       </fieldset>
-      <fieldset data-editor="config"><legend>专用身份</legend>
-        <label class="control-field" id="protection-backup-auth">备份身份类型
-          <select name="backup_auth_mode"><option value="DATABASE_PASSWORD">数据库专用账号</option><option value="ORACLE_OS">本机 Oracle OS SYSBACKUP</option></select>
-        </label>
-        <label class="control-field"><span id="protection-backup-user-label">备份用户名</span> <input name="backup_username" type="text"></label>
-        <label class="control-field" id="protection-backup-password-field">备份密码 <input name="backup_password" type="password" autocomplete="new-password"></label>
+      <fieldset data-editor="drill"><legend>执行时间</legend>
+        <label class="control-field">运行方式 <select name="drill_mode"><option value="CRON">周期</option><option value="ONCE">一次性</option></select></label>
+        <label class="control-field">演练时区（IANA） <input name="drill_timezone" type="text" required></label>
+        <label class="control-field" id="protection-drill-cron-field">演练 Cron <input name="drill_cron" type="text"></label>
+        <label class="control-field" id="protection-drill-once-field">一次性演练（ISO 时间） <input name="drill_once" type="text" placeholder="2026-12-01T10:00:00+08:00"></label>
+        <p class="protection-guard">演练只在隔离空库执行；不恢复生产主库或备库。</p>
+      </fieldset>
+      <fieldset data-editor="drill"><legend>演练专用身份</legend>
         <label class="control-field">演练用户名 <input name="restore_username" type="text"></label>
         <label class="control-field">演练密码 <input name="restore_password" type="password" autocomplete="new-password"></label>
         <p>留空保留原凭据。</p>
       </fieldset>
-      <p>保存更改会停止已有备份和演练调度，需重新启用。</p>
-      <div class="protection-actions"><button id="protection-save" class="primary-button" type="submit">保存草稿</button><button id="protection-cancel" class="secondary-button" type="button">取消</button></div>
+      <div id="protection-editor-preview" class="protection-editor-preview"><strong>下一次计划预览</strong><p id="protection-editor-time"></p><p id="protection-editor-config-note">启用前需填写演练环境、模板和专用身份。</p></div>
+      <p id="protection-save-warning" hidden></p>
     </form>
-    <section id="protection-schedule" aria-label="排程预览" hidden>
-      <header class="protection-section-head"><div><h4>排程预览</h4><p id="protection-rotation-summary"></p></div><span class="protection-tag" id="protection-schedule-status"></span></header>
-      <div id="protection-cron-summary"></div>
-      <div class="protection-calendar-layout" id="protection-calendar-layout" hidden>
-        <div class="protection-calendar" aria-label="备份排程月历">
-          <div class="protection-month"><strong id="protection-month-caption"></strong><div class="protection-actions">
-            <button class="secondary-button" type="button" id="protection-first-day">回到起点</button>
-            <button class="secondary-button" type="button" id="protection-previous-month" aria-label="上个月">〈</button>
-            <button class="secondary-button" type="button" id="protection-next-month" aria-label="下个月">〉</button>
-          </div></div>
-          <div id="protection-month-grid" class="protection-month-grid"></div>
-          <p class="protection-calendar-note">仅显示配置的计划时刻，不代表执行结果；夏令时以实际调度为准。</p>
-        </div>
-        <aside class="protection-date-detail" id="protection-date-detail" aria-label="所选日期详情"></aside>
-      </div>
-    </section>
-    <section id="protection-history" class="protection-history" hidden>
-      <div class="protection-section-head" id="protection-recent"><h4>最近备份</h4><button class="protection-link" type="button" id="protection-show-history">查看历史 →</button></div>
-      <p id="protection-no-history">暂无运行记录。</p>
-      <div class="protection-table-scroll" id="protection-history-table"><table class="protection-table"><thead><tr><th>计划时刻</th><th>类型</th><th>结果</th><th>说明</th><th>报告</th></tr></thead><tbody id="protection-history-rows"></tbody></table></div>
-    </section>
     </div>
   </section>
   </div>
   </div>
 </main>
-<dialog id="protection-permissions" class="reference-drawer admin-drawer admin-drawer-sectioned protection-permission-drawer" aria-labelledby="protection-permissions-title">
-  <header class="admin-drawer-header"><h2 id="protection-permissions-title">所需权限与配置检查</h2>
-    <button id="protection-close-help" class="icon-button" type="button" aria-label="关闭">×</button>
+<dialog id="protection-plan-drawer" class="reference-drawer admin-drawer admin-drawer-sectioned protection-help-drawer" aria-labelledby="protection-plan-title">
+  <header class="admin-drawer-header"><div><h2 id="protection-plan-title"></h2><p id="protection-plan-database"></p></div>
+    <button id="protection-close-plan" class="icon-button" type="button" aria-label="关闭">×</button>
+  </header>
+  <div id="protection-plan-body" class="admin-drawer-body admin-drawer-content"></div>
+  <footer class="admin-drawer-footer protection-actions">
+    <p id="protection-form-message" class="protection-save-error" role="alert"></p>
+    <button id="protection-cancel" class="secondary-button" type="button">取消</button>
+    <button id="protection-save" class="primary-button" form="protection-form" type="submit">保存草稿</button>
+  </footer>
+</dialog>
+<dialog id="protection-backup-preflight" class="reference-drawer admin-drawer admin-drawer-sectioned protection-help-drawer" aria-labelledby="protection-backup-preflight-title">
+  <header class="admin-drawer-header">
+    <div><h2 id="protection-backup-preflight-title">备份预检结果</h2><p id="protection-backup-preflight-database"></p></div>
+    <button id="protection-backup-preflight-close" class="icon-button" type="button" aria-label="关闭">×</button>
   </header>
   <div class="admin-drawer-body admin-drawer-content">
-    <p>以下是当前数据库的配置要求，不代表现场预检已通过。</p>
-    <div id="protection-checks"></div>
+    <section id="protection-backup-preflight-body" aria-live="polite"></section>
+    <input id="protection-oracle-discovery-file" type="file" accept=".json,application/json" hidden>
   </div>
 </dialog>
-<script src="../runtime-config.js"></script><script src="./js/aiops-auth.js"></script><script src="./js/aiops-shell.js?v=20261125_platform_users"></script><script src="./js/aiops-data-protection.js?v=20261119_protection_help"></script>
+<dialog id="protection-run-detail" class="reference-drawer admin-drawer admin-drawer-sectioned protection-help-drawer" aria-labelledby="protection-run-title">
+  <header class="admin-drawer-header"><h2 id="protection-run-title">备份运行结果</h2><button id="protection-run-close" class="icon-button" type="button" aria-label="关闭">×</button></header>
+  <div class="admin-drawer-body admin-drawer-content"><dl id="protection-run-facts" class="protection-facts"></dl><p id="protection-run-verification" hidden>已校验备份产物，不代表已通过恢复演练。</p></div>
+</dialog>
+<dialog id="protection-backup-help" class="reference-drawer admin-drawer admin-drawer-sectioned protection-help-drawer" aria-labelledby="protection-backup-help-title">
+  <header class="admin-drawer-header"><h2 id="protection-backup-help-title">备份计划填写说明</h2><button id="protection-backup-help-close" class="icon-button" type="button" aria-label="关闭">×</button></header>
+  <div class="admin-drawer-body admin-drawer-content">
+    <div id="protection-backup-help-oracle" hidden><p>生成脚本：在 Oracle 端以 OS SYSBACKUP 用户执行，完成后导入 JSON 结果。下载不等于备份成功。</p><p>SSH 定时执行：先在业务系统的数据库资源保存 SSH 配置。由 DBA 安装受限入口后，在此安排周期并预检启用。</p><p>两种方式都使用服务端自带 RMAN，备份目录以 Oracle 执行环境看到的路径为准。</p></div>
+    <div id="protection-backup-help-default"><p>备份按所选时区执行。按数据库引擎填写 DBA 准备的备份目录，或 pgBackRest stanza（沿用已配置的 repo1）。</p><p>备份凭据与演练账号独立；留空保留现值。保存草稿不会启动备份，预检通过后才调度。</p></div>
+  </div>
+</dialog>
+<script src="../runtime-config.js"></script><script src="./js/aiops-auth.js"></script><script src="./js/aiops-shell.js?v=20261211_clean_navigation"></script><script type="module" src="./js/aiops-data-protection.js?v=20261202_backup_storage"></script>
 </body>
 </html>

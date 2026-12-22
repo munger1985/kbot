@@ -207,11 +207,16 @@ class AIOpsInspectionScheduler:
             candidate = await uow.inspections.find_reconcilable_fire()
             if candidate is None:
                 return False
+            # 与下线和到点调度遵守先锁计划、再锁批次的同一顺序。
+            if candidate.status == "QUEUED" and not await uow.inspections.lock_plan_for_dispatch(
+                inspection_plan_id=candidate.inspection_plan_id,
+            ):
+                return False
             fire = await uow.inspections.get_fire(
                 inspection_fire_id=candidate.inspection_fire_id,
                 lock=True,
             )
-            if fire is None:
+            if fire is None or fire.status not in {"QUEUED", "RUNNING"}:
                 return False
             if fire.status == "QUEUED":
                 open_fires = await uow.inspections.list_open_fires(

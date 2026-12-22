@@ -10,6 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from aiops_agent.application.errors import StateConflictError
 from aiops_agent.entities import (
     DiagnosticSourceEntity,
+    DatabaseResourceEntity,
+    ManagedResourceEntity,
+    ResourceSourceBindingEntity,
+    TargetEntity,
     OpsRunEntity,
     SignalEventEntity,
     SituationEntity,
@@ -85,6 +89,31 @@ class DiagnosticSourceRepository(AIOpsRepository):
             DiagnosticSourceEntity.diagnostic_source_id.desc(),
         ).limit(limit)
         return list((await self._session.execute(statement)).scalars())
+
+    async def oem_database_bindings(self, *, after=None, binding_id=None, limit=50):
+        """只读取启用的同域数据库映射；外部请求期间不持有数据库连接。"""
+        self._check_active()
+        source, binding = DiagnosticSourceEntity, ResourceSourceBindingEntity
+        resource, database, target = ManagedResourceEntity, DatabaseResourceEntity, TargetEntity
+        statement = (
+            select(source, binding)
+            .join_from(source, binding, binding.diagnostic_source_id == source.diagnostic_source_id)
+            .join(resource, resource.resource_id == binding.resource_id)
+            .join(database, database.resource_id == resource.resource_id)
+            .join(target, target.target_id == database.target_id)
+            .where(
+                source.source_type == "OEM", source.status == "ENABLED",
+                binding.status == "ACTIVE", resource.lifecycle_status == "ACTIVE",
+                target.status == "ENABLED", resource.domain_id == source.domain_id,
+                target.domain_id == source.domain_id,
+            )
+        )
+        if binding_id is not None:
+            statement = statement.where(binding.resource_source_binding_id == binding_id)
+        if after is not None:
+            statement = statement.where(binding.resource_source_binding_id > after)
+        statement = statement.order_by(binding.resource_source_binding_id).limit(limit)
+        return (await self._session.execute(statement)).all()
 
     async def claim_due_connectivity(
         self, *, due_before: datetime, pending_before: datetime
@@ -472,6 +501,17 @@ class SituationRepository(AIOpsRepository):
         )
         rows = (await self._session.execute(statement)).mappings().all()
         return [dict(row) for row in rows]
+
+    async def latest_oem_signal(self, *, binding_id, event_class):
+        self._check_active()
+        event = SignalEventEntity
+        statement = (
+            select(event)
+            .where(event.source_binding_id == binding_id, event.event_class == event_class)
+            .order_by(event.occurred_at.desc(), event.signal_event_id.desc())
+            .limit(1)
+        )
+        return (await self._session.execute(statement)).scalar_one_or_none()
 
     async def get_event_by_source(
         self,

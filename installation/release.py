@@ -213,6 +213,14 @@ def validate_catalog() -> tuple[dict[str, Any], dict[str, Any]]:
     image_names = [str(item.get("name") or "") for item in images]
     if "" in image_names or len(image_names) != len(set(image_names)):
         raise ReleaseError("catalog.toml 的镜像名称为空或重复")
+    for image in images:
+        schemas = image.get("schema_services")
+        if (
+            not isinstance(schemas, list)
+            or any(not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name) for name in schemas)
+            or len(schemas) != len(set(schemas))
+        ):
+            raise ReleaseError(f"镜像 {image['id']} 必须显式声明合法且不重复的 schema_services；无独立 DDL 时使用空列表")
     image_by_id = {str(item["id"]): item for item in images}
     service_configs = set(image_by_id)
     base_configs = set((catalog.get("base_pack") or {}).get("service_configs") or [])
@@ -1256,16 +1264,31 @@ def selected_service_configs(
     return selected
 
 
+def selected_schema_configs(
+    catalog: dict[str, Any], values: dict[str, Any]
+) -> set[str]:
+    """按目录中显式的 Schema 归属选择 DDL，不把运行镜像 ID 当作 Schema。"""
+    selected = selected_service_configs(catalog, values)
+    return {
+        service
+        for image in catalog["images"] if image["id"] in selected
+        for service in image["schema_services"]
+    }
+
+
 def render_schema_services(
     catalog: dict[str, Any], values: dict[str, Any]
 ) -> str:
-    selected = selected_service_configs(catalog, values)
+    selected = selected_schema_configs(catalog, values)
+    available = {
+        service for image in catalog["images"]
+        for service in image["schema_services"]
+    }
     lines = [
         "; 由 KBot 部署配置生成；platform_core 始终由初始化器自动加入。",
         "[services]",
     ]
-    for image in catalog["images"]:
-        service_config = str(image["id"])
+    for service_config in sorted(available):
         lines.append(
             f"{service_config} = {str(service_config in selected).lower()}"
         )

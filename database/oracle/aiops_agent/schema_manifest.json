@@ -1,13 +1,13 @@
 {
   "component": "aiops_agent",
-  "schema_version": 62,
-  "contract_version": "aiops-oracle-v62-single-file-upload",
+  "schema_version": 65,
+  "contract_version": "aiops-oracle-v65-backup-worker-registry",
   "oracle_baseline": "26ai",
   "scripts": [
     {
       "name": "001_ops_roots.sql",
       "statements": 54,
-      "sha256": "059c040e08eaec87b2a70d27a81fd9f85843cb1877e8984eb7a8ac1cd2ee07b6"
+      "sha256": "f5dccb726b69028f1ca064dd74e21f580cd4b5ce6065c151b4671b3c020d59a6"
     },
     {
       "name": "002_ops_runtime.sql",
@@ -32,7 +32,7 @@
     {
       "name": "006_ops_fks_views.sql",
       "statements": 37,
-      "sha256": "d9f708d5e4dba432d42f11e135f78f386e4b455aec074949277748cfe82d973b"
+      "sha256": "8cc927dfda2f351ad57cac908f230690c88090b57cdcf4b4c1c27d242898af51"
     },
     {
       "name": "007_ops_agents.sql",
@@ -56,8 +56,8 @@
     },
     {
       "name": "011_ops_recovery.sql",
-      "statements": 12,
-      "sha256": "eaae988d34faa7be13bee3d0bfe0f11b4af45468874299325e40f7d228a9357d"
+      "statements": 15,
+      "sha256": "dec68496b4f43de982ed82747798959cfcb91e63804b4e22381c49883b48a3ba"
     },
     {
       "name": "012_ops_work_items.sql",
@@ -156,6 +156,7 @@
     "KBOT_OPS_AGENT_VERSION_KNOW_BASE",
     "KBOT_OPS_RECOVERY_PROFILE",
     "KBOT_OPS_RECOVERY_DRILL",
+    "KBOT_OPS_BACKUP_WORKER",
     "KBOT_OPS_PROTECTION_PLAN",
     "KBOT_OPS_PROTECTION_RUN",
     "KBOT_OPS_RESPONSIBILITY_GROUP",
@@ -225,6 +226,14 @@
     "UX_OPS_TURN_EVENT_KEY"
   ],
   "foreign_key_indexes": [
+    {
+      "constraint": "FK_OPS_PROT_RUN_PLAN",
+      "index": "IX_OPS_PROT_RUN_RESOURCE",
+      "table": "KBOT_OPS_PROTECTION_RUN",
+      "columns": [
+        "RESOURCE_ID"
+      ]
+    },
     {
       "constraint": "FK_OPS_OUTPUT_ATTEMPT_JOB",
       "index": "IX_OPS_OUTPUT_ATTEMPT_JOB",

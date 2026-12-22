@@ -679,6 +679,34 @@ environment = development
     assert "name=~" not in rules
 
 
+def test_cadvisor_publishes_separate_link_to_colocated_host(tmp_path: Path) -> None:
+    stack = _load_stack_script()
+    config = tmp_path / "aiops-stack.ini"
+    config.write_text("""[deployment]
+deployment_id = container-host-pair
+role = all-in-one
+local_access = false
+
+[metrics]
+enabled = true
+
+[host]
+enabled = true
+target_key = node-id
+
+[containers]
+enabled = true
+target_key = cadvisor-id
+""", encoding="utf-8")
+    config.chmod(0o600)
+    settings = stack._load_settings(config)
+    stack._prepare_runtime(settings)
+    targets_file = next((settings.runtime_dir / "prometheus/targets").glob("*.json"))
+    labels = {row["labels"]["job"]: row["labels"] for row in json.loads(targets_file.read_text())}
+    assert labels["cadvisor"]["target_key"] == "cadvisor-id"
+    assert labels["cadvisor"]["host_target_key"] == labels["node"]["target_key"] == "node-id"
+
+
 def test_webhook_signer_uses_dynamic_hmac_headers() -> None:
     signer = (STACK / "webhook_signer/signer.py").read_text(encoding="utf-8")
     assert 'timestamp.encode("ascii") + b"." + body' in signer

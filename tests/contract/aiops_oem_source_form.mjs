@@ -17,6 +17,7 @@ form.elements = Object.fromEntries(Object.entries({
   source_type: 'OEM', display_name: '实验 OEM', endpoint: 'https://oem.example/em/api',
   source_username: 'reader', source_password: 'fixture-only', access_token: '', loki_tenant_id: '',
   exadata_metric_transport: 'OEM_REST', exadata_emcli_timezone: 'UTC', exadata_emcli_certificate_sha256: '',
+  native_metric_transport: 'OEM_REST', native_emcli_timezone: 'UTC', native_emcli_certificate_sha256: '',
 }).map(([name, value]) => [name, { value }]));
 const context = {
   document: { body: { dataset: { page: 'diagnostic-sources' } }, getElementById: node },
@@ -27,18 +28,20 @@ const instrumented = script.replace(/\}\)\(\);\s*$/, 'globalThis.formTest = { pa
 runInNewContext(instrumented, context);
 context.formTest.renderType();
 assert.match(node('source-endpoint-help').textContent, /具体数据库在业务系统中选择/);
+assert.match(node('source-endpoint-help').textContent, /定期读取 OEM Incident.*自动告警策略触发诊断/);
 assert.ok(!node('source-endpoint-help').textContent.includes('GUID'));
 const created = JSON.parse(JSON.stringify(context.formTest.payload()));
 assert.deepEqual(created, {
   display_name: '实验 OEM', source_type: 'OEM', endpoint: 'https://oem.example/em/api',
-  credentials: { username: 'reader', password: 'fixture-only' }, config: { exadata_metric_transport: 'OEM_REST' },
+  credentials: { username: 'reader', password: 'fixture-only' },
+  config: { exadata_metric_transport: 'OEM_REST', native_metric_transport: 'OEM_REST' },
 });
 context.formTest.edit({ source_id: 'existing', config: { standard_metric_mappings: { preserved: true } } });
 form.elements.source_username.value = '';
 form.elements.source_password.value = '';
 const edited = context.formTest.payload();
 assert.equal(edited.config.exadata_metric_transport, 'OEM_REST');
-assert.equal(edited.config.standard_metric_mappings, undefined, '既有映射由后端保留，表单不能覆盖');
+assert.equal(edited.config.standard_metric_mappings, undefined, '编辑连接时省略映射，由服务端保留');
 assert.equal(edited.credentials, undefined);
 assert.equal(edited.source_type, undefined);
 form.elements.source_username.value = 'reader';

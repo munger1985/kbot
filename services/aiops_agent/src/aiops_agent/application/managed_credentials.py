@@ -32,7 +32,7 @@ class AIOpsManagedCredentialService:
         *,
         uow,
         domain_id: int,
-        external_key: UUID,
+        external_key: UUID | str,
         credential_kind: str,
         values: dict[str, Any],
         actor_id: str,
@@ -115,7 +115,7 @@ class AIOpsManagedCredentialService:
         domain_id: int,
         credential_id: UUID,
         credential_kind: str,
-        external_key: UUID,
+        external_key: UUID | str,
         lock: bool = False,
         uow=None,
     ) -> dict[str, Any]:
@@ -145,6 +145,16 @@ class AIOpsManagedCredentialService:
             or row.external_key != str(external_key)
         ):
             raise AIOpsManagedCredentialError("AIOps 凭据不可用")
+        return self._decrypt(row)
+
+    async def list_catalog_metadata(self, *, uow, scope, credential_kind: str, external_prefix: str):
+        assert uow.managed_credentials is not None
+        rows = await uow.managed_credentials.list_active_by_prefix(
+            **scope, namespace=self._NAMESPACE, credential_kind=credential_kind, external_prefix=external_prefix,
+        )
+        return [(row.external_key, self._decrypt(row)) for row in rows]
+
+    def _decrypt(self, row: ManagedCredentialEntity) -> dict[str, Any]:
         try:
             value = self._cipher.decrypt(
                 ManagedCredentialPayload(
@@ -152,10 +162,10 @@ class AIOpsManagedCredentialService:
                     nonce=bytes(row.nonce),
                     key_version=row.key_version,
                 ),
-                domain_id=domain_id,
-                namespace=self._NAMESPACE,
-                credential_kind=credential_kind,
-                credential_id=credential_id,
+                domain_id=row.domain_id,
+                namespace=row.namespace,
+                credential_kind=row.credential_kind,
+                credential_id=row.credential_id,
             )
         except Exception as exc:
             raise AIOpsManagedCredentialError("AIOps 凭据不可用") from exc

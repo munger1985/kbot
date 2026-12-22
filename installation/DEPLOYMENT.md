@@ -56,6 +56,26 @@ Oracle DDL 隐式提交：初始化中断或记录不明时停止自动重试，
 不能删除记录后直接重放，也不会自动清库、撤销 DDL 或重置已有用户。
 初始化完成但服务启动失败可以直接重试，不再初始化。
 
+初始化失败只展示受控错误标识和最后阶段，例如 `阶段：SCHEMA_SELECTION`、
+`阶段：DDL_PRIVILEGE_CHECK` 或 `阶段：SCHEMA_VALIDATION`，不输出原始连接串或凭据。
+`INSTALLATION_REASON=DDL_PRIVILEGES_MISSING` 表示缺少建表/建视图权限；
+`DEFAULT_TABLESPACE_QUOTA_MISSING` 表示默认表空间未分配额度；
+`DEFAULT_TABLESPACE_NOT_ASSM` 表示默认表空间不满足 ASSM；`SCHEMA_NOT_EMPTY` 表示已有 KBot 对象。
+阶段和错误类型不能代替数据库现场检查，不得据此删除安装记录或盲目重放 DDL。
+已发布的原始 4.2 介质映射缺陷及一次性小补丁见
+[4.2 Schema 映射修复](patches/4.2-schema-fix-r1.md)。
+仅将同一 Oracle 的主机名改为 IP 后，需要人工确认并使用
+[4.2 R2 分步恢复](patches/4.2-recovery-r2.md)，不能删除身份记录或沿用旧主机名快照。
+本次 R2 若已建表，因缺外键索引停止，人工补齐后且尚未执行数据续跑，改用
+[4.2 R4 POC 一次性数据续跑](patches/4.2-continue-init-r4.md)，不能再次执行空库初始化。
+原规范 DDL 自带角色/权限等种子，不要求所有表为空；R3 的全表空数据门禁不适用于本次现场。
+若初始化已成功、后端已运行，但 UI 因通知路由正则报 `pcre2_compile()` 错误反复退出，使用
+[4.2 R5 UI 模板修复](patches/4.2-ui-nginx-fix-r5.md)，只重建 UI，不重复执行全栈 start 或初始化。
+本次已通过 R2/R5 恢复安装的 4.2 升级到 4.2.1，使用
+[R6 容器化 Shell 升级入口](patches/4.2.1-upgrade-shell-r6.md)，继续保留 Nginx 修正模板。
+内置 Nginx 修正的 UI 镜像及新版完整包/升级包，见
+[4.2.1 nginx-r7 正式介质记录](patches/4.2.1-nginx-release-r7.md)。
+
 接管已有部署只适用于人工确认的同版本、同 App 范围：先恢复原主密钥到
 `<data_dir>/.kbot/master_key`，关闭空库初始化并启用 `adopt_existing_schema`。
 安装器只读检查规范对象、平台和所选 App 基础账号/授权，不执行种子或修改密码。
@@ -78,6 +98,10 @@ AIOps 变更开关默认关闭。观测栈仍是独立 Compose Project，使用�
 
 先完成新镜像构建发布，并更新对应正式版本的镜像锁和 Docling 模型规格。
 镜像必须包含新的 `scripts/db/initialize_installation.py` 和 `installation/catalog.toml`。
+目录中的每个镜像必须用 `schema_services` 显式声明其规范 DDL 归属；没有独立 DDL 的镜像
+声明空列表。运行镜像选择仍由 `service_configs` 决定，不能把镜像 ID 集合直接当作 Schema 集合。
+`platform_core` 始终由初始化器自动加入；配置生成和初始化范围校验都使用同一份 Schema 归属。
+修改这些安装文件不会自动改变已有镜像或已发布离线包；旧介质必须使用对应的版本化补丁。
 现存 1.0 镜像及归档不会自动获得此能力，不能搭配新的安装工具冒充新版本。
 制作在线包要求干净工作区、工具/拓扑/模型规格/运行代码与镜像源码一致；
 允许在镜像构建后单独提交 Digest 锁，但不能同时夹带运行代码变化：

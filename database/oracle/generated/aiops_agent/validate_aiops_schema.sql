@@ -98,6 +98,7 @@ BEGIN
             'KBOT_OPS_AGENT_VERSION_KNOW_BASE',
             'KBOT_OPS_RECOVERY_PROFILE',
             'KBOT_OPS_RECOVERY_DRILL',
+            'KBOT_OPS_BACKUP_WORKER',
             'KBOT_OPS_PROTECTION_PLAN',
             'KBOT_OPS_PROTECTION_RUN',
             'KBOT_OPS_RESPONSIBILITY_GROUP',
@@ -219,6 +220,7 @@ BEGIN
             'KBOT_OPS_AGENT_VERSION_KNOW_BASE',
             'KBOT_OPS_RECOVERY_PROFILE',
             'KBOT_OPS_RECOVERY_DRILL',
+            'KBOT_OPS_BACKUP_WORKER',
             'KBOT_OPS_PROTECTION_PLAN',
             'KBOT_OPS_PROTECTION_RUN',
             'KBOT_OPS_RESPONSIBILITY_GROUP',
@@ -259,7 +261,7 @@ BEGIN
         dbms_output.put_line('[失败] AIOPS_SCHEMA_TABLES: AIOps 表集合不一致，共 '
                              || l_issue_count || ' 项。');
     ELSE
-        dbms_output.put_line('[通过] AIOps 表: 104 项。');
+        dbms_output.put_line('[通过] AIOps 表: 105 项。');
     END IF;
     l_issue_count := 0;
     FOR missing_row IN (
@@ -374,6 +376,7 @@ BEGIN
             'IX_OPS_ARTIFACT_HASH',
             'IX_OPS_ARTIFACT_RUN_TYPE',
             'IX_OPS_ARTIFACT_TASK',
+            'IX_OPS_BACKUP_WORKER_SCOPE',
             'IX_OPS_BINDING_AGENT',
             'IX_OPS_BINDING_POLICY',
             'IX_OPS_BINDING_TARGET',
@@ -548,6 +551,7 @@ BEGIN
             'IX_OPS_PROPOSAL_TASK',
             'IX_OPS_PROPOSAL_TURN',
             'IX_OPS_PROT_RUN_PENDING',
+            'IX_OPS_PROT_RUN_RESOURCE',
             'IX_OPS_REC_DRILL_PROFILE',
             'IX_OPS_REC_DRILL_RESOURCE',
             'IX_OPS_REC_DRILL_RUN',
@@ -772,6 +776,7 @@ BEGIN
             'IX_OPS_ARTIFACT_HASH',
             'IX_OPS_ARTIFACT_RUN_TYPE',
             'IX_OPS_ARTIFACT_TASK',
+            'IX_OPS_BACKUP_WORKER_SCOPE',
             'IX_OPS_BINDING_AGENT',
             'IX_OPS_BINDING_POLICY',
             'IX_OPS_BINDING_TARGET',
@@ -946,6 +951,7 @@ BEGIN
             'IX_OPS_PROPOSAL_TASK',
             'IX_OPS_PROPOSAL_TURN',
             'IX_OPS_PROT_RUN_PENDING',
+            'IX_OPS_PROT_RUN_RESOURCE',
             'IX_OPS_REC_DRILL_PROFILE',
             'IX_OPS_REC_DRILL_RESOURCE',
             'IX_OPS_REC_DRILL_RUN',
@@ -1143,7 +1149,7 @@ BEGIN
         dbms_output.put_line('[失败] AIOPS_SCHEMA_INDEXES: AIOps 命名索引集合不一致，共 '
                              || l_issue_count || ' 项。');
     ELSE
-        dbms_output.put_line('[通过] AIOps 命名索引: 379 项。');
+        dbms_output.put_line('[通过] AIOps 命名索引: 381 项。');
     END IF;
     l_issue_count := 0;
     FOR missing_row IN (
@@ -1170,6 +1176,7 @@ BEGIN
             'FK_OPS_APPROVAL_PROPOSAL',
             'FK_OPS_ARTIFACT_RUN',
             'FK_OPS_ARTIFACT_TASK',
+            'FK_OPS_BACKUP_WORKER_DOMAIN',
             'FK_OPS_BINDING_AGENT',
             'FK_OPS_BINDING_POLICY',
             'FK_OPS_BINDING_TARGET',
@@ -1490,6 +1497,7 @@ BEGIN
             'FK_OPS_APPROVAL_PROPOSAL',
             'FK_OPS_ARTIFACT_RUN',
             'FK_OPS_ARTIFACT_TASK',
+            'FK_OPS_BACKUP_WORKER_DOMAIN',
             'FK_OPS_BINDING_AGENT',
             'FK_OPS_BINDING_POLICY',
             'FK_OPS_BINDING_TARGET',
@@ -1781,7 +1789,7 @@ BEGIN
         dbms_output.put_line('[失败] AIOPS_SCHEMA_CONSTRAINTS: AIOps 命名约束集合不一致，共 '
                              || l_issue_count || ' 项。');
     ELSE
-        dbms_output.put_line('[通过] AIOps 命名约束: 301 项。');
+        dbms_output.put_line('[通过] AIOps 命名约束: 302 项。');
     END IF;
     l_issue_count := 0;
     FOR missing_row IN (
@@ -1892,6 +1900,13 @@ BEGIN
                 'KBOT_OPS_ARTIFACT|SCHEMA_VERSION',
                 'KBOT_OPS_ARTIFACT|SECURITY_LEVEL',
                 'KBOT_OPS_ARTIFACT|TRUST_LEVEL',
+                'KBOT_OPS_BACKUP_WORKER|DISPLAY_NAME',
+                'KBOT_OPS_BACKUP_WORKER|DOMAIN_ID',
+                'KBOT_OPS_BACKUP_WORKER|LEASE_UNTIL',
+                'KBOT_OPS_BACKUP_WORKER|REGISTRATION_DIGEST',
+                'KBOT_OPS_BACKUP_WORKER|SESSION_ID',
+                'KBOT_OPS_BACKUP_WORKER|TOOLS_JSON',
+                'KBOT_OPS_BACKUP_WORKER|WORKER_ID',
                 'KBOT_OPS_BUSINESS_SYSTEM_DRAFT_CHANGE|CHANGE_TYPE',
                 'KBOT_OPS_BUSINESS_SYSTEM_DRAFT_CHANGE|CREATED_AT',
                 'KBOT_OPS_BUSINESS_SYSTEM_DRAFT_CHANGE|CREATED_BY',
@@ -1935,6 +1950,8 @@ BEGIN
                 'KBOT_OPS_BUSINESS_SYSTEM|IMPORTANCE_LEVEL',
                 'KBOT_OPS_BUSINESS_SYSTEM|RESPONSIBILITY_GROUP_ID',
                 'KBOT_OPS_BUSINESS_SYSTEM|ROW_VERSION',
+                'KBOT_OPS_BUSINESS_SYSTEM|RPO_SECONDS',
+                'KBOT_OPS_BUSINESS_SYSTEM|RTO_SECONDS',
                 'KBOT_OPS_BUSINESS_SYSTEM|STATUS',
                 'KBOT_OPS_BUSINESS_SYSTEM|SYSTEM_CODE',
                 'KBOT_OPS_BUSINESS_SYSTEM|UPDATED_AT',
@@ -2777,7 +2794,11 @@ BEGIN
                 'KBOT_OPS_RECOVERY_DRILL|RECOVERY_MARKER_JSON',
                 'KBOT_OPS_RECOVERY_DRILL|RECOVERY_PROFILE_ID',
                 'KBOT_OPS_RECOVERY_DRILL|RECOVERY_PROFILE_VERSION',
-                'KBOT_OPS_RECOVERY_DRILL|RESOURCE_ID',
+                'KBOT_OPS_RECOVERY_DRILL|RESOURCE_ID'
+              ))
+            UNION ALL
+            SELECT column_value AS object_name
+              FROM TABLE(sys.odcivarchar2list(
                 'KBOT_OPS_RECOVERY_DRILL|RESULT',
                 'KBOT_OPS_RECOVERY_DRILL|REVIEWED_AT',
                 'KBOT_OPS_RECOVERY_DRILL|REVIEWED_BY',
@@ -2786,11 +2807,7 @@ BEGIN
                 'KBOT_OPS_RECOVERY_DRILL|SCENARIO',
                 'KBOT_OPS_RECOVERY_DRILL|SERVICE_VALIDATED_AT',
                 'KBOT_OPS_RECOVERY_DRILL|SIMULATED_FAILURE_AT',
-                'KBOT_OPS_RECOVERY_DRILL|SOURCE_OPS_RUN_ID'
-              ))
-            UNION ALL
-            SELECT column_value AS object_name
-              FROM TABLE(sys.odcivarchar2list(
+                'KBOT_OPS_RECOVERY_DRILL|SOURCE_OPS_RUN_ID',
                 'KBOT_OPS_RECOVERY_DRILL|SOURCE_TRUST_LEVEL',
                 'KBOT_OPS_RECOVERY_DRILL|STATUS',
                 'KBOT_OPS_RECOVERY_DRILL|UPDATED_AT',
@@ -2812,9 +2829,7 @@ BEGIN
                 'KBOT_OPS_RECOVERY_PROFILE|RESOURCE_ID',
                 'KBOT_OPS_RECOVERY_PROFILE|RETIRED_AT',
                 'KBOT_OPS_RECOVERY_PROFILE|ROW_VERSION',
-                'KBOT_OPS_RECOVERY_PROFILE|RPO_SECONDS',
                 'KBOT_OPS_RECOVERY_PROFILE|RTO_CLOCK_BASIS',
-                'KBOT_OPS_RECOVERY_PROFILE|RTO_SECONDS',
                 'KBOT_OPS_RECOVERY_PROFILE|SOURCE_NOTE',
                 'KBOT_OPS_RECOVERY_PROFILE|STATUS',
                 'KBOT_OPS_RECOVERY_PROFILE|UPDATED_AT',
@@ -3497,6 +3512,13 @@ BEGIN
                 'KBOT_OPS_ARTIFACT|SCHEMA_VERSION',
                 'KBOT_OPS_ARTIFACT|SECURITY_LEVEL',
                 'KBOT_OPS_ARTIFACT|TRUST_LEVEL',
+                'KBOT_OPS_BACKUP_WORKER|DISPLAY_NAME',
+                'KBOT_OPS_BACKUP_WORKER|DOMAIN_ID',
+                'KBOT_OPS_BACKUP_WORKER|LEASE_UNTIL',
+                'KBOT_OPS_BACKUP_WORKER|REGISTRATION_DIGEST',
+                'KBOT_OPS_BACKUP_WORKER|SESSION_ID',
+                'KBOT_OPS_BACKUP_WORKER|TOOLS_JSON',
+                'KBOT_OPS_BACKUP_WORKER|WORKER_ID',
                 'KBOT_OPS_BUSINESS_SYSTEM_DRAFT_CHANGE|CHANGE_TYPE',
                 'KBOT_OPS_BUSINESS_SYSTEM_DRAFT_CHANGE|CREATED_AT',
                 'KBOT_OPS_BUSINESS_SYSTEM_DRAFT_CHANGE|CREATED_BY',
@@ -3540,6 +3562,8 @@ BEGIN
                 'KBOT_OPS_BUSINESS_SYSTEM|IMPORTANCE_LEVEL',
                 'KBOT_OPS_BUSINESS_SYSTEM|RESPONSIBILITY_GROUP_ID',
                 'KBOT_OPS_BUSINESS_SYSTEM|ROW_VERSION',
+                'KBOT_OPS_BUSINESS_SYSTEM|RPO_SECONDS',
+                'KBOT_OPS_BUSINESS_SYSTEM|RTO_SECONDS',
                 'KBOT_OPS_BUSINESS_SYSTEM|STATUS',
                 'KBOT_OPS_BUSINESS_SYSTEM|SYSTEM_CODE',
                 'KBOT_OPS_BUSINESS_SYSTEM|UPDATED_AT',
@@ -4382,7 +4406,11 @@ BEGIN
                 'KBOT_OPS_RECOVERY_DRILL|RECOVERY_MARKER_JSON',
                 'KBOT_OPS_RECOVERY_DRILL|RECOVERY_PROFILE_ID',
                 'KBOT_OPS_RECOVERY_DRILL|RECOVERY_PROFILE_VERSION',
-                'KBOT_OPS_RECOVERY_DRILL|RESOURCE_ID',
+                'KBOT_OPS_RECOVERY_DRILL|RESOURCE_ID'
+              ))
+            UNION ALL
+            SELECT column_value AS object_name
+              FROM TABLE(sys.odcivarchar2list(
                 'KBOT_OPS_RECOVERY_DRILL|RESULT',
                 'KBOT_OPS_RECOVERY_DRILL|REVIEWED_AT',
                 'KBOT_OPS_RECOVERY_DRILL|REVIEWED_BY',
@@ -4391,11 +4419,7 @@ BEGIN
                 'KBOT_OPS_RECOVERY_DRILL|SCENARIO',
                 'KBOT_OPS_RECOVERY_DRILL|SERVICE_VALIDATED_AT',
                 'KBOT_OPS_RECOVERY_DRILL|SIMULATED_FAILURE_AT',
-                'KBOT_OPS_RECOVERY_DRILL|SOURCE_OPS_RUN_ID'
-              ))
-            UNION ALL
-            SELECT column_value AS object_name
-              FROM TABLE(sys.odcivarchar2list(
+                'KBOT_OPS_RECOVERY_DRILL|SOURCE_OPS_RUN_ID',
                 'KBOT_OPS_RECOVERY_DRILL|SOURCE_TRUST_LEVEL',
                 'KBOT_OPS_RECOVERY_DRILL|STATUS',
                 'KBOT_OPS_RECOVERY_DRILL|UPDATED_AT',
@@ -4417,9 +4441,7 @@ BEGIN
                 'KBOT_OPS_RECOVERY_PROFILE|RESOURCE_ID',
                 'KBOT_OPS_RECOVERY_PROFILE|RETIRED_AT',
                 'KBOT_OPS_RECOVERY_PROFILE|ROW_VERSION',
-                'KBOT_OPS_RECOVERY_PROFILE|RPO_SECONDS',
                 'KBOT_OPS_RECOVERY_PROFILE|RTO_CLOCK_BASIS',
-                'KBOT_OPS_RECOVERY_PROFILE|RTO_SECONDS',
                 'KBOT_OPS_RECOVERY_PROFILE|SOURCE_NOTE',
                 'KBOT_OPS_RECOVERY_PROFILE|STATUS',
                 'KBOT_OPS_RECOVERY_PROFILE|UPDATED_AT',
@@ -4991,7 +5013,7 @@ BEGIN
         dbms_output.put_line('[失败] AIOPS_SCHEMA_COLUMNS: AIOps 表列集合不一致，共 '
                              || l_issue_count || ' 项。');
     ELSE
-        dbms_output.put_line('[通过] AIOps 表列: 1582 项。');
+        dbms_output.put_line('[通过] AIOps 表列: 1589 项。');
     END IF;
 
     l_issue_count := 0;
@@ -5083,19 +5105,19 @@ BEGIN
           FROM KBOT_V_OPS_SCHEMA_VERSION;
 
         IF l_component <> 'AIOPS'
-           OR l_schema_version <> 62
-           OR l_contract_version <> 'aiops-oracle-v62-single-file-upload' THEN
+           OR l_schema_version <> 65
+           OR l_contract_version <> 'aiops-oracle-v65-backup-worker-registry' THEN
             l_error_count := l_error_count + 1;
             dbms_output.put_line(
                 '[失败] AIOps Schema 版本错误：当前='
                 || l_component || '/' || l_schema_version || '/'
                 || l_contract_version || '，期望=AIOPS/'
-                || '62/aiops-oracle-v62-single-file-upload'
+                || '65/aiops-oracle-v65-backup-worker-registry'
             );
         ELSE
             dbms_output.put_line(
-                '[通过] Schema 合同：AIOPS/62/'
-                || 'aiops-oracle-v62-single-file-upload'
+                '[通过] Schema 合同：AIOPS/65/'
+                || 'aiops-oracle-v65-backup-worker-registry'
             );
         END IF;
     EXCEPTION
@@ -5121,10 +5143,10 @@ BEGIN
     END IF;
 
     dbms_output.put_line(
-        '验证通过：104 张表、10 个视图、'
+        '验证通过：105 张表、10 个视图、'
         || '1 个属性图、'
-        || '379 个命名索引、301 个命名约束、'
-        || '1582 个表列；Schema 与当前规范一致。'
+        || '381 个命名索引、302 个命名约束、'
+        || '1589 个表列；Schema 与当前规范一致。'
     );
 END;
 /

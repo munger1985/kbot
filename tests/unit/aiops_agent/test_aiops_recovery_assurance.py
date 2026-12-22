@@ -41,7 +41,7 @@ def _profile(resource_id):
         recovery_profile_id=uuid7(), resource_id=resource_id, version_no=1,
         backup_policy_enabled=True, backup_frequency_hours=24,
         backup_success_max_age_hours=26, backup_retention_days=30,
-        rpo_seconds=3600, rto_seconds=7200, drill_required=True,
+        drill_required=True,
         required_drill_interval_days=90, required_assurance_level="DATABASE_OPEN",
         required_backup_source_types_json=["POSTGRESQL_PGBACKREST"],
         rto_clock_basis="SERVICE_UNAVAILABLE_TO_VALIDATED", source_note=None,
@@ -84,6 +84,24 @@ class _Repository:
 
 
 class RecoveryAssuranceTest(unittest.IsolatedAsyncioTestCase):
+    def test_manual_drill_matches_all_linked_business_system_objectives(self) -> None:
+        from aiops_agent.application.configuration.recovery_service import _drill_satisfies_profile
+
+        drill = SimpleNamespace(
+            result="PASS", assurance_level="DATABASE_OPEN", backup_source_type="ORACLE_RMAN",
+            achieved_rto_seconds=120, achieved_rpo_seconds=0,
+        )
+        profile = SimpleNamespace(
+            required_assurance_level="DATABASE_OPEN", required_backup_source_types_json=["ORACLE_RMAN"],
+        )
+        first = SimpleNamespace(rto_seconds=120, rpo_seconds=0)
+        second = SimpleNamespace(rto_seconds=90, rpo_seconds=0)
+        self.assertTrue(_drill_satisfies_profile(drill=drill, profile=profile, objectives=[first]))
+        self.assertFalse(_drill_satisfies_profile(drill=drill, profile=profile, objectives=[first, second]))
+        first.rpo_seconds = None
+        self.assertFalse(_drill_satisfies_profile(drill=drill, profile=profile, objectives=[first]))
+        self.assertFalse(_drill_satisfies_profile(drill=drill, profile=profile, objectives=[]))
+
     def test_three_database_markers_are_typed(self) -> None:
         cases = (
             ({"kind": "ORACLE", "scn": 123}, "ORACLE_RMAN"),

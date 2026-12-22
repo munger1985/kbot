@@ -49,6 +49,7 @@ from platform_core.contracts.aiops import (
     DiagnosticSourcePatch,
     DiagnosticSourceSummary,
     HostDiscoveryCandidate,
+    ContainerDiscoveryCandidate,
     InstanceDiscoveryCandidate,
     InstanceDiscoveryPage,
     InstanceDiscoveryRequest,
@@ -788,6 +789,8 @@ class DiagnosticSourceConfigurationMixin:
             )
             if source is None:
                 raise resource_not_found("Diagnostic Source")
+            if request.resource_scope == "CONTAINER" and source.source_type not in {"PROMETHEUS", "ZABBIX"}:
+                raise validation_failed("Docker 容器发现仅支持 Prometheus 和 Zabbix；OEM 使用独立主机目标")
             adapter = await self._instance_discovery_adapter(
                 uow=uow, scope=scope, source=source
             )
@@ -797,6 +800,7 @@ class DiagnosticSourceConfigurationMixin:
                         db_types=request.db_types,
                         include_hosts=request.resource_scope == "HOST",
                         host_only=request.resource_scope == "HOST",
+                        container_only=request.resource_scope == "CONTAINER",
                         after_locator_key=after_locator_key,
                         limit=request.page_size + 1,
                         trace_id=scope.trace_id,
@@ -860,7 +864,29 @@ class DiagnosticSourceConfigurationMixin:
             )
             for item in discovered.host_candidates[:request.page_size]
         )
-        candidates_for_page = discovered.host_candidates if request.resource_scope == "HOST" else discovered.candidates
+        container_items = tuple(
+            ContainerDiscoveryCandidate(
+                candidate_ref=self._instance_candidate_refs.encode(
+                    domain_id=scope.domain_id,
+                    source_id=source_id,
+                    actor_id=scope.actor_id,
+                    purpose="candidate",
+                    value={
+                        "candidate_kind": "CONTAINER",
+                        "source_locator_key": item.source_locator_key,
+                        "source_locator": item.source_locator,
+                    },
+                ),
+                display_name=item.display_name,
+                locator_key=item.source_locator_key,
+                container=item.container,
+            )
+            for item in discovered.container_candidates[:request.page_size]
+        )
+        candidates_for_page = {
+            "HOST": discovered.host_candidates,
+            "CONTAINER": discovered.container_candidates,
+        }.get(request.resource_scope, discovered.candidates)
         has_more = len(candidates_for_page) > request.page_size
         next_cursor = None
         if has_more and candidates_for_page:
@@ -879,6 +905,7 @@ class DiagnosticSourceConfigurationMixin:
             source_id=source_id,
             items=items,
             host_items=host_items,
+            container_items=container_items,
             next_cursor=next_cursor,
             has_more=has_more,
         )

@@ -137,7 +137,7 @@
     const renderGroup = (group) => {
       const open = group.key === activeGroupKey;
       const links = group.pages.map(([id, label]) => `<a class="nav-item business-nav-item${id === currentNavigation ? " business-route-active" : ""}" href="./${id}.html" ${id === selectedPage ? 'aria-current="page"' : id === currentNavigation ? 'aria-current="location"' : ""}><span class="nav-item-icon">${icon(pageIcons[id])}</span><span class="nav-item-label">${label}</span></a>`).join("");
-      return `<section class="business-nav-group is-collapsible${open ? " is-open" : ""}" data-group-key="${group.key}" data-current="${open}"><button class="business-nav-group-toggle" type="button" aria-expanded="${open}" aria-controls="ops-nav-group-${group.key}"><span class="business-nav-group-icon">${icon(group.groupIcon)}</span><span class="business-nav-group-copy"><strong>${group.name}</strong></span><span class="business-nav-group-count" aria-label="${group.pages.length} 个功能">${group.pages.length}</span><span class="business-nav-group-chevron">${icon("chevron")}</span></button><div id="ops-nav-group-${group.key}" class="nav-group-items"${open ? "" : " hidden"}>${links}</div></section>`;
+      return `<section class="business-nav-group is-collapsible${open ? " is-open" : ""}" data-group-key="${group.key}" data-current="${open}"><button class="business-nav-group-toggle" type="button" aria-expanded="${open}" aria-controls="ops-nav-group-${group.key}"><span class="business-nav-group-icon">${icon(group.groupIcon)}</span><span class="business-nav-group-copy"><strong>${group.name}</strong></span><span class="business-nav-group-chevron">${icon("chevron")}</span></button><div id="ops-nav-group-${group.key}" class="nav-group-items"${open ? "" : " hidden"}>${links}</div></section>`;
     };
     const navigation = navigationSections.map((section) => {
       if (section.kind === "group") {
@@ -245,7 +245,7 @@
       const notificationStyle = document.createElement("link");
       notificationStyle.rel = "stylesheet"; notificationStyle.href = "../shared/kbot-notifications.css?v=20261111_center2";
       document.head.append(notificationStyle);
-      void import("../../shared/kbot-notifications.js?v=20261111_center2").then(() => {
+      void import("../../shared/kbot-notifications.js?v=20261125_lifecycle").then(() => {
         KBotNotificationCenter.mount(document.querySelector(".business-topbar-actions"), {
           request: KBotAIOpsAuth.request, domainId: access.domain_id, toast,
         });

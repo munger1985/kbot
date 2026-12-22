@@ -39,6 +39,19 @@ class FoundationValidationError(RuntimeError):
     """平台基础数据未满足启动约束。"""
 
 
+class SchemaPreflightError(RuntimeError):
+    """附带可公开错误标识的 Schema 预检查异常。"""
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.installation_reason = reason
+
+
+def installation_stage(name: str) -> None:
+    """输出不包含配置值的初始化阶段标识。"""
+    print(f"INSTALLATION_STAGE={name}", flush=True)
+
+
 PLATFORM_FOUNDATION_TABLES = {
     "KBOT_PLATFORM_DOMAIN",
     "KBOT_PLATFORM_APP",
@@ -357,7 +370,8 @@ async def _assert_empty_schema(connection: AsyncConnection) -> None:
     ).all()
     if existing:
         rendered = ", ".join(f"{name}({kind})" for name, kind in existing)
-        raise RuntimeError(
+        raise SchemaPreflightError(
+            "SCHEMA_NOT_EMPTY",
             "目标 Schema 已存在 KBot 表或视图，初始化已拒绝："
             f"{rendered}"
         )
@@ -724,7 +738,8 @@ async def _assert_ddl_privileges(connection: AsyncConnection) -> None:
     )
     missing = {"CREATE TABLE", "CREATE VIEW"} - privileges
     if missing:
-        raise RuntimeError(
+        raise SchemaPreflightError(
+            "DDL_PRIVILEGES_MISSING",
             "当前用户缺少 DDL 权限："
             f"{', '.join(sorted(missing))}；请由 PDB 管理员授权"
         )
@@ -748,7 +763,8 @@ async def _assert_ddl_privileges(connection: AsyncConnection) -> None:
             )
         ).scalar_one_or_none()
         if quota is None or quota == 0:
-            raise RuntimeError(
+            raise SchemaPreflightError(
+                "DEFAULT_TABLESPACE_QUOTA_MISSING",
                 f"当前用户在默认表空间 {default_tablespace} 没有额度；"
                 "请由 PDB 管理员设置应用表空间和 QUOTA"
             )
@@ -766,7 +782,8 @@ async def _assert_ddl_privileges(connection: AsyncConnection) -> None:
         )
     ).scalar_one_or_none()
     if segment_management != "AUTO":
-        raise RuntimeError(
+        raise SchemaPreflightError(
+            "DEFAULT_TABLESPACE_NOT_ASSM",
             f"默认表空间 {default_tablespace} 不是 ASSM；"
             "Oracle VECTOR 要求 SEGMENT SPACE MANAGEMENT AUTO"
         )
@@ -995,6 +1012,7 @@ async def apply_schema(
     config_path: Path,
 ) -> None:
     """执行空库检查、DDL 和对象完整性校验。"""
+    installation_stage("DDL_PARSE")
     selection = load_service_selection(config_path)
     statements = load_schema_statements(selection.ordered)
     expected_tables = {
@@ -1050,12 +1068,16 @@ async def apply_schema(
     settings = get_settings()
     runtime = create_database_runtime(settings)
     try:
+        installation_stage("DATABASE_CONNECT")
         async with runtime.engine.connect() as connection:
             pdb_name, schema_name = await _read_target(connection)
+            installation_stage("EMPTY_SCHEMA_CHECK")
             await _assert_empty_schema(connection)
+            installation_stage("DDL_PRIVILEGE_CHECK")
             await _assert_ddl_privileges(connection)
             print(f"目标确认：PDB={pdb_name}，Schema={schema_name}")
 
+            installation_stage("DDL_APPLY")
             for position, statement in enumerate(statements, start=1):
                 try:
                     await connection.exec_driver_sql(statement.sql)
@@ -1071,6 +1093,7 @@ async def apply_schema(
                     f"{statement.script}: {statement.label}"
                 )
 
+            installation_stage("SCHEMA_VALIDATION")
             await _validate_schema(
                 connection,
                 expected_tables=expected_tables,
@@ -1078,7 +1101,9 @@ async def apply_schema(
                 aiops_manifest=aiops_manifest,
             )
             if aiops_manifest is not None:
+                installation_stage("AIOPS_RESOURCE_POOL")
                 await seed_aiops_resource_pool(connection)
+            installation_stage("PROMPT_CATALOG")
             prompt_count = await sync_prompt_catalog(
                 connection,
                 selected_services=set(selection.ordered),
@@ -1087,6 +1112,7 @@ async def apply_schema(
             )
             foundation_label = "未选择 Main API"
             if "main_api" in selection.enabled:
+                installation_stage("PLATFORM_FOUNDATION_SEED")
                 await _apply_platform_foundation(connection)
                 await _validate_platform_foundation(connection)
                 foundation_label = "default/ADMIN/platform_admin"

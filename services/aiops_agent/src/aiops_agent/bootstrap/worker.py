@@ -16,6 +16,9 @@ from aiops_agent.adapters.conversation_uploads import LocalConversationUploadSto
 from aiops_agent.adapters.image_evidence import ImageEvidenceModelClient
 from aiops_agent.adapters.agent_catalog import AIOpsAgentValidator
 from aiops_agent.adapters.secret_store import ConfiguredSecretStore
+from aiops_agent.adapters.diagnostic_sources.payload_store import LocalSignalPayloadStore
+from aiops_agent.application.diagnostic_sources import SignalEventIntakeService
+from aiops_agent.workers.oem_incidents import OEMIncidentWorker
 from aiops_agent.bootstrap.common import (
     AIOpsProcessRuntime,
     configure_process_logging,
@@ -52,8 +55,11 @@ from aiops_agent.application.changes.effect_followup import BusinessEffectFollow
 from aiops_agent.application.work_items import SituationRecoveryProjector
 from aiops_agent.application.operations_knowledge import OperationsKnowledgeService
 from aiops_agent.bootstrap.output_jobs import create_output_job_worker
+from aiops_agent.adapters.network_backup import NetworkBackupBackend
 from aiops_agent.application.data_protection_jobs import ProtectionBackend
-from aiops_agent.bootstrap.data_protection import LocalProtectionBackend, local_drill_worker, local_protection_backend
+from aiops_agent.bootstrap.data_protection import (
+    DatabaseBackupBackend, LocalDrillBackend, local_protection_worker, local_protection_backend,
+)
 from aiops_agent.workers.data_protection import DataProtectionWorker
 from aiops_agent.application.configuration.connection_test import (
     test_target_connection,
@@ -166,17 +172,25 @@ def create_aiops_worker_probe(
         )
         effective_protection_backend = protection_backend
         if effective_protection_backend is None:
-            effective_protection_backend = local_protection_backend(
-                settings=resolved, uow_factory=runtime.uow_factory,
-                credentials=managed_credential_service, worker=True,
-            )
-        if (isinstance(effective_protection_backend, LocalProtectionBackend)
-            and effective_protection_backend.drill_resource_ids):
-            async with local_drill_worker(
+            try:
+                effective_protection_backend = await local_protection_backend(
+                    settings=resolved, uow_factory=runtime.uow_factory,
+                    credentials=managed_credential_service,
+                )
+            except Exception:
+                await runtime.close()
+                raise
+        if isinstance(effective_protection_backend, (DatabaseBackupBackend, LocalDrillBackend)):
+            async with local_protection_worker(
                 app, runtime, effective_protection_backend, interval_seconds=config.claim_interval_seconds,
             ):
                 yield
             return
+        if effective_protection_backend is None:
+            effective_protection_backend = NetworkBackupBackend(
+                environment=resolved.network_backup, uow_factory=runtime.uow_factory,
+                credentials=managed_credential_service,
+            )
         cursor_codec = create_cursor_codec(resolved)
         action_registry = ActionRegistry.load()
         model_catalogs = create_model_catalog_clients(
@@ -505,6 +519,18 @@ def create_aiops_worker_probe(
                 for index, worker in enumerate(workers)
             },
             "reconciler": reconciler,
+            "oem-incidents": OEMIncidentWorker(
+                uow_factory=runtime.uow_factory, registry=diagnostic_source_registry,
+                secrets=secret_store,
+                intake=SignalEventIntakeService(
+                    uow_factory=runtime.uow_factory,
+                    diagnostic_source_registry=diagnostic_source_registry,
+                    secret_store=secret_store,
+                    system_agent_id=resolved.runtime.system_aiops_agent_id,
+                    max_webhook_bytes=resolved.monitoring.max_webhook_bytes,
+                    payload_store=LocalSignalPayloadStore(Path(resolved.monitoring.payload_store_root)),
+                ),
+            ),
             "outbox-dispatcher": dispatcher,
             "workload-retention": retention_worker,
             "output-jobs": output_worker,

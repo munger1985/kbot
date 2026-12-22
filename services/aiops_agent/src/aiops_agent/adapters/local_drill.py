@@ -1,6 +1,6 @@
 """独立演练主机的本机恢复适配。批准范围由部署配置固定。"""
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ from aiops_agent.adapters.file_local_backup import _local_path, _run_local
 from aiops_agent.adapters.oracle_local_backup import _run_local as _run_oracle
 from aiops_agent.application.data_protection_backup import backup_storage_key
 from aiops_agent.application.data_protection_execution import DrillDestination, DrillPreflight, DrillRejected
-from aiops_agent.application.data_protection_jobs import ApprovedProtection
+from aiops_agent.application.data_protection_jobs import ApprovedProtection, _snapshot_binding
 from aiops_agent.application.data_protection_restore import render_restore, restore_preset
 from aiops_agent.application.managed_credentials import AIOpsManagedCredentialError
 from platform_core.contracts.aiops.data_protection import ProtectionPlanSettings
@@ -72,6 +72,8 @@ class _Site:
 
 
 class LocalDrillBackend:
+    backup_resource_ids = frozenset()
+
     def __init__(self, *, bindings, uow_factory, credentials, run=_run_local, run_oracle=_run_oracle,
                  read_machine=machine_id, verify_user=_isolated_user, read_only_mount=_read_only_mount,
                  engine_factory=native_drill.make_engine):
@@ -192,7 +194,7 @@ class _Runner:
     async def _prepare(self, request):
         work, settings = self._work, self._settings
         current, engine = await self._backend._binding(work.scope, work.resource_id, settings)
-        frozen = {**asdict(current), "target_id": str(current.target_id)}
+        frozen = _snapshot_binding(current)
         if (frozen != work.snapshot["approval"]["binding"] or request.destination != current.destination
             or request.backup != work.backup or request.simulated_failure_at != work.scheduled_at):
             raise DrillRejected("演练目标、凭据、版本或产物与冻结计划不符", code="BINDING_CHANGED")

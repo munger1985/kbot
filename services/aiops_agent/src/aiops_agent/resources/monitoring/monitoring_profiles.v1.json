@@ -159,6 +159,17 @@
       "metric_thresholds": {}
     },
     {
+      "profile_id": "container-overview",
+      "version": "1.0.0",
+      "purpose": "HOST",
+      "display_name": "容器实时总览",
+      "description": "独立容器的 CPU 核数及内存用量，不使用宿主机指标补齐。",
+      "capacity_warning_percent": 80,
+      "capacity_critical_percent": 90,
+      "resource_types": ["CONTAINER"],
+      "resource_metric_codes": ["container.cpu.usage", "container.memory.usage"]
+    },
+    {
       "profile_id": "host-overview",
       "version": "1.0.0",
       "purpose": "HOST",

@@ -22,6 +22,8 @@ class BusinessSystemEntity(BaseEntity):
     importance_level: Mapped[int] = mapped_column(Numeric(1, 0), nullable=False, default=3)
     responsibility_group_id: Mapped[UUID] = mapped_column(UUIDv7Type(), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
+    rto_seconds: Mapped[int | None] = mapped_column(Numeric(9, 0))
+    rpo_seconds: Mapped[int | None] = mapped_column(Numeric(9, 0))
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT")
     row_version: Mapped[int] = mapped_column(Numeric(19, 0), nullable=False, default=1)
     created_by: Mapped[str] = mapped_column(String(256), nullable=False)

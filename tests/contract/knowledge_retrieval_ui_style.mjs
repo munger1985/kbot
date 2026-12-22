@@ -155,7 +155,10 @@ try {
   await navigation.goto(`${origin}/ui/knowledge_retrieval/dashboard.html`);
   await navigation.waitForFunction(() => document.body.dataset.access === "ready");
   await navigation.locator("#knowledge-nav-trigger").click();
-  await navigation.locator("#knowledge-app-navigation").waitFor({ state: "visible" });
+  const sidebar = navigation.locator("#knowledge-app-navigation");
+  await sidebar.waitFor({ state: "visible" });
+  assert.equal(await sidebar.locator(".business-nav-group-count").count(), 0);
+  assert.equal(await sidebar.locator('[aria-controls="knowledge-nav-resources"] .business-nav-group-chevron').isVisible(), true);
   await navigation.locator('[aria-controls="knowledge-nav-resources"]').click();
   assert.equal(await navigation.locator("#knowledge-nav-resources").isVisible(), true);
   assert.equal(await navigation.locator("#knowledge-nav-workspace").isVisible(), false);

@@ -59,11 +59,11 @@
   function badge(value, text, tag = "span") { return `<${tag} class="status-pill ${({ good: "status-success", bad: "status-danger", warn: "status-warning" })[tone(value)]}">${esc(text || label(value))}</${tag}>`; }
   function unitLabel(unit = "") {
     return ({
-      state: "状态", percent: "%", count: "个", milliseconds: "毫秒",
+      state: "状态", percent: "%", count: "个", cores: "核", milliseconds: "毫秒",
       seconds: "秒", transactions_per_second: "次/秒",
       queries_per_second: "次/秒", waits_per_second: "次/秒",
       errors_per_second: "次/秒", bytes_per_second: "B/秒（自适应）",
-      bytes: "GB", "1": "",
+      bytes: "GB", bytes_as_mib: "MiB", "1": "",
     })[unit] ?? unit;
   }
   function formatValue(value, unit = "") {
@@ -74,6 +74,11 @@
       const text = number.toLocaleString("zh-CN", { maximumFractionDigits: Math.abs(number) >= 100 ? 1 : 2 });
       if (unit === "percent") return `${text} %`;
       if (unit === "bytes") return formatBytes(number);
+      if (unit === "bytes_as_mib") {
+        const scaled = number / (1024 ** 2);
+        return scaled !== 0 && Math.abs(scaled) < 0.01 ? `${scaled < 0 ? "-" : ""}<0.01 MiB`
+          : `${scaled.toLocaleString("zh-CN", { maximumFractionDigits: Math.abs(scaled) >= 100 ? 1 : 2 })} MiB`;
+      }
       if (unit === "bytes_per_second") return formatByteRate(number);
       const translatedUnit = unitLabel(unit);
       return `${text}${translatedUnit ? ` ${translatedUnit}` : ""}`;
@@ -110,6 +115,10 @@
     if (unit === "state") return Number(value) > 0 ? "可用" : "不可用";
     if (unit === "bytes") {
       return (Number(value) / (1024 ** 3)).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+    }
+    if (unit === "bytes_as_mib") {
+      const scaled = Number(value) / (1024 ** 2);
+      return scaled.toLocaleString("zh-CN", { maximumFractionDigits: Math.abs(scaled) >= 100 ? 1 : 2 });
     }
     if (unit === "bytes_per_second") return formatByteRate(Number(value));
     return Number(value).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
@@ -243,7 +252,7 @@
     document.getElementById("monitoring-window").closest("label").hidden = isExadataOEM;
     document.getElementById("monitoring-window").disabled = sourceById()?.monitoring_readiness !== "READY";
     document.getElementById("monitoring-window").value = state.window;
-    document.getElementById("monitoring-baseline").closest("label").hidden = state.profileId === "host-overview" || state.instances.find(item => item.instance_id === state.selected[0])?.resource_type_key === "EXADATA";
+    document.getElementById("monitoring-baseline").closest("label").hidden = ["host-overview", "container-overview"].includes(state.profileId) || state.instances.find(item => item.instance_id === state.selected[0])?.resource_type_key === "EXADATA";
     const isOEM = sourceById()?.source_type === "OEM";
     document.querySelector('#monitoring-baseline option[value="1d"]').hidden = isOEM;
     document.querySelectorAll('#monitoring-refresh-interval option[value="15"],#monitoring-refresh-interval option[value="30"]').forEach(option => { option.hidden = isOEM; });
@@ -285,7 +294,7 @@
       const result = state.view?.instances.find((item) => item.instance_id === instance.instance_id);
       const queryStatus = targetPickerStatus(instance, result);
       const statusClass = ({ good: "status-success", warn: "status-warning", bad: "status-danger" })[tone(queryStatus.value)];
-      return `<label class="monitoring-instance-option${selected ? " is-selected" : ""}"><input type="radio" name="monitoring-target" data-instance-id="${esc(instance.instance_id)}" data-owner-system-id="${esc(instance.business_system_id)}" aria-label="选择 ${esc(instance.display_name)}" ${selected ? "checked" : ""}><span><strong title="${esc(instance.display_name)}">${esc(instance.display_name)}</strong><small>${esc(instance.db_type || ({PHYSICAL_SERVER:"物理服务器",VIRTUAL_MACHINE:"虚拟机",CONTAINER:"容器内主机"}[instance.resource_type_key] || instance.resource_type_key))} · ${instance.sources.length} 个监控源</small><i class="${statusClass}" title="${esc(diagnosticGapText(instance))}">${esc(queryStatus.label)}</i></span></label>`;
+      return `<label class="monitoring-instance-option${selected ? " is-selected" : ""}"><input type="radio" name="monitoring-target" data-instance-id="${esc(instance.instance_id)}" data-owner-system-id="${esc(instance.business_system_id)}" aria-label="选择 ${esc(instance.display_name)}" ${selected ? "checked" : ""}><span><strong title="${esc(instance.display_name)}">${esc(instance.display_name)}</strong><small>${esc(instance.db_type || ({PHYSICAL_SERVER:"物理服务器",VIRTUAL_MACHINE:"虚拟机",CONTAINER:"容器"}[instance.resource_type_key] || instance.resource_type_key))} · ${instance.sources.length} 个监控源</small><i class="${statusClass}" title="${esc(diagnosticGapText(instance))}">${esc(queryStatus.label)}</i></span></label>`;
     };
     const cards = filteredInstanceGroups().map((group) => {
       const expanded = systemExpanded(group.key);
@@ -348,7 +357,9 @@
       { signal },
     );
     if (signal.aborted) return;
-    state.profiles = profiles.filter(item => state.instances.find(row => row.instance_id === targetId)?.resource_type_key !== "DATABASE" ? item.purpose === "HOST" : item.purpose !== "HOST");
+    const resourceType = state.instances.find(row => row.instance_id === targetId)?.resource_type_key;
+    state.profiles = profiles.filter(item => resourceType === "CONTAINER" ? item.profile_id === "container-overview"
+      : resourceType === "DATABASE" ? item.purpose !== "HOST" : item.profile_id === "host-overview");
     state.profileId = state.profiles.find((item) => item.is_default)?.profile_id
       || state.profiles[0]?.profile_id || "";
   }
@@ -887,7 +898,9 @@
   function renderPanels() {
     const node = document.getElementById("monitoring-panels");
     disposeCharts();
-    const panels = mergeCapacityPanels(state.view.panels || []);
+    const panels = mergeCapacityPanels(state.view.panels || []).map(panel => panel.metric_code === "container.memory.usage" && panel.unit === "bytes"
+      ? { ...panel, unit: "bytes_as_mib" }
+      : panel);
     state.visiblePanels = panels;
     if (!panels.length) {
       closeDataDrawer();
@@ -907,7 +920,7 @@
       const hasData = panel.series.some((series) => series.points.some((point) => numericValue(point.value) !== null));
       const thresholdHtml = threshold ? `<div class="monitoring-threshold-rail" style="--warning-at:${threshold.warningAt};--critical-at:${threshold.criticalAt};--current-at:${threshold.currentAt};--baseline-at:${threshold.baselineAt || "0%"}"><div class="monitoring-threshold-track"><i class="is-${toneValue}"></i>${threshold.baselineAt ? '<b title="所选周期基线"></b>' : ""}</div><div><span>0</span><span>关注 ${esc(threshold.warningLabel)}</span><span>紧张 ${esc(threshold.criticalLabel)}</span><span>${esc(threshold.maximumLabel)}</span></div></div>` : "";
       const heading = conclusionTitle(panel, toneValue, presentation);
-      return `<article class="monitoring-panel tone-${toneValue} ${panel.visualization === "CAPACITY_BAR" ? "is-capacity-comparison" : ""}"><header><div><h2 title="${esc(heading)}">${esc(heading)}</h2><p>${esc(cardSubtitle(panel, toneValue))}</p></div><div class="monitoring-panel-actions">${badge(statusValue, statusLabel)}<button class="row-action" type="button" aria-haspopup="dialog" data-panel-id="${esc(panel.panel_id)}">查看数据</button></div></header><p class="sr-only">${esc(panel.title)}，${panel.series.length} 个实例序列，数据质量${esc(qualityLabels[panel.quality])}。</p><div class="monitoring-current-value"><strong>${esc(snapshot ? formatValue(snapshot.current, snapshot.unit) : "—")}</strong><span>${esc(snapshot?.subject || "当前值")}</span></div>${state.profileId === "host-overview" ? "" : `<div class="monitoring-baseline"><span>${esc(baselineLabel())}均值 <strong>${esc(snapshot?.average === null || snapshot?.average === undefined ? "无有效采样" : formatValue(snapshot.average, snapshot.unit))}</strong></span><b>${esc(presentation.differenceText)}</b></div>`}${thresholdHtml}${panel.visualization === "CAPACITY_BAR" ? capacityPanelHtml(panel) : hasData ? `<div id="monitoring-chart-${index}" class="monitoring-chart-canvas" role="img" aria-label="${esc(panel.title)}趋势图"></div>` : '<div class="monitoring-no-data">无有效采样。缺失点保持为空，不按 0 绘制。</div>'}<footer><span>单位 ${esc(unitLabel(panel.unit) || "无量纲")}</span><span>覆盖率 ${(averageCoverage * 100).toFixed(1)} %</span></footer></article>`;
+      return `<article class="monitoring-panel tone-${toneValue} ${panel.visualization === "CAPACITY_BAR" ? "is-capacity-comparison" : ""}"><header><div><h2 title="${esc(heading)}">${esc(heading)}</h2><p>${esc(cardSubtitle(panel, toneValue))}</p></div><div class="monitoring-panel-actions">${badge(statusValue, statusLabel)}<button class="row-action" type="button" aria-haspopup="dialog" data-panel-id="${esc(panel.panel_id)}">查看数据</button></div></header><p class="sr-only">${esc(panel.title)}，${panel.series.length} 个实例序列，数据质量${esc(qualityLabels[panel.quality])}。</p><div class="monitoring-current-value"><strong>${esc(snapshot ? formatValue(snapshot.current, snapshot.unit) : "—")}</strong><span>${esc(snapshot?.subject || "当前值")}</span></div>${["host-overview", "container-overview"].includes(state.profileId) ? "" : `<div class="monitoring-baseline"><span>${esc(baselineLabel())}均值 <strong>${esc(snapshot?.average === null || snapshot?.average === undefined ? "无有效采样" : formatValue(snapshot.average, snapshot.unit))}</strong></span><b>${esc(presentation.differenceText)}</b></div>`}${thresholdHtml}${panel.visualization === "CAPACITY_BAR" ? capacityPanelHtml(panel) : hasData ? `<div id="monitoring-chart-${index}" class="monitoring-chart-canvas" role="img" aria-label="${esc(panel.title)}趋势图"></div>` : '<div class="monitoring-no-data">无有效采样。缺失点保持为空，不按 0 绘制。</div>'}<footer><span>单位 ${esc(unitLabel(panel.unit) || "无量纲")}</span><span>覆盖率 ${(averageCoverage * 100).toFixed(1)} %</span></footer></article>`;
     }).join("");
     panels.forEach((panel, index) => {
       const container = document.getElementById(`monitoring-chart-${index}`);

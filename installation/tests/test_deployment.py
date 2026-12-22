@@ -388,6 +388,21 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn("INSTALLATION_ERROR=DatabaseError", str(raised.exception))
         self.assertNotIn("do-not-echo", str(raised.exception))
 
+    def test_command_failure_reports_last_stage_and_safe_preflight_reason(self):
+        result = subprocess.CompletedProcess([], 1,
+            "INSTALLATION_STAGE=DDL_PARSE\nINSTALLATION_STAGE=DDL_PRIVILEGE_CHECK\n",
+            "INSTALLATION_ERROR=SchemaPreflightError INSTALLATION_REASON=DEFAULT_TABLESPACE_QUOTA_MISSING\n"
+            "password=do-not-echo connection=private-connection\n")
+        with patch.object(deployment.subprocess, "run", return_value=result):
+            with self.assertRaises(release.ReleaseError) as raised:
+                deployment.run(["docker", "compose", "run"])
+        message = str(raised.exception)
+        self.assertIn("阶段：DDL_PRIVILEGE_CHECK", message)
+        self.assertIn("INSTALLATION_REASON=DEFAULT_TABLESPACE_QUOTA_MISSING", message)
+        self.assertNotIn("阶段：DDL_PARSE", message)
+        self.assertNotIn("do-not-echo", message)
+        self.assertNotIn("private-connection", message)
+
     def test_process_acceptance_refuses_missing_workers(self):
         container = {"Id": "c1", "RestartCount": 0, "Config": {"Labels": {"com.docker.compose.service": "main-api"}}, "State": {"Status": "running", "Health": {"Status": "healthy"}}}
         with patch.object(deployment, "run", side_effect=[subprocess.CompletedProcess([], 0, "c1", ""), subprocess.CompletedProcess([], 0, json.dumps([container]), "")]):

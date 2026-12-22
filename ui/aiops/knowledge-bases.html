@@ -6,7 +6,8 @@
   <title>AIOps 运维知识库</title>
   <link rel="stylesheet" href="./css/aiops.css?v=20261020_3">
   <link rel="stylesheet" href="./css/aiops-forms.css?v=20261120_create_review">
-<link rel="stylesheet" href="./css/ammolite-shared.css?v=20261120_catalog"><link rel="stylesheet" href="./css/reference-knowledge-bases.css?v=20261124_edit_review"><link rel="stylesheet" href="./css/alignment.css?v=20261110_release1"></head>
+  <link rel="stylesheet" href="../shared/help-icon.css?v=20261125">
+<link rel="stylesheet" href="./css/ammolite-shared.css?v=20261211_clean_navigation"><link rel="stylesheet" href="./css/reference-knowledge-bases.css?v=20261124_edit_review"><link rel="stylesheet" href="./css/alignment.css?v=20261110_release1"></head>
 <body data-page="knowledge-bases">
   <main class="ops-main knowledge-bases-page">
     <header class="ops-head"><div><p class="eyebrow">AIOps 配置</p><h1>运维知识库</h1><p>运维资料和 Agent 按知识库划分使用范围。</p></div><a class="secondary-button related-page-link" href="./operations-knowledge.html"><span class="related-page-link-copy"><small>关联页面</small><strong>查看运维知识</strong></span><span class="related-page-link-arrow" aria-hidden="true">→</span></a></header>
@@ -20,7 +21,7 @@
     <form id="knowledge-base-form" class="admin-drawer-body knowledge-base-form">
       <section class="drawer-form-section"><header><span>01</span><div><strong>基本信息</strong><small>名称在当前 Domain 内不可重复。</small></div></header><label class="control-field form-span"><span class="field-label">知识库名称</span><input name="display_name" maxlength="256" required placeholder="例如：Oracle 数据库运维手册"></label><label class="control-field form-span"><span class="field-label">说明</span><textarea name="description" maxlength="1000" rows="5" placeholder="说明知识范围、适用团队或系统"></textarea></label></section>
       <section class="drawer-form-section">
-        <header><span>02</span><div><strong>解析模型</strong><small>仅绑定本库模型，审批资料时才选择解析方案。</small></div><button type="button" class="icon-button" data-knowledge-parse-help aria-haspopup="dialog" aria-expanded="false" aria-label="查看解析方案说明">?</button></header>
+        <header><span>02</span><div><strong>解析模型</strong><small>仅绑定本库模型，审批资料时才选择解析方案。</small></div><button type="button" class="icon-button" data-knowledge-parse-help aria-haspopup="dialog" aria-expanded="false" aria-label="查看解析方案说明"><span class="help-icon" aria-hidden="true"></span></button></header>
         <label class="control-field form-span"><span class="field-label">OCR 模型（可选）</span><select name="ocr"></select></label>
         <label class="control-field form-span"><span class="field-label">VLM 模型（可选）</span><select name="vlm"></select></label>
       </section>
@@ -45,6 +46,6 @@
       <footer class="admin-drawer-footer"><button id="cancel-knowledge-base" class="secondary-button" type="button" data-close>取消</button><button id="back-knowledge-base" class="secondary-button" type="button" hidden>上一步</button><button id="save-knowledge-base" class="primary-button" type="submit">下一步</button></footer>
     </form>
   </dialog>
-  <script src="../runtime-config.js"></script><script src="./js/aiops-auth.js"></script><script src="./js/aiops-shell.js?v=20261125_platform_users"></script><script src="../shared/knowledge-parse-strategy-help.js"></script><script src="../shared/knowledge-search-capabilities-review.js?v=20261120_search_directions"></script><script src="./js/aiops-knowledge-bases.js?v=20261125_model_bindings"></script>
+  <script src="../runtime-config.js"></script><script src="./js/aiops-auth.js"></script><script src="./js/aiops-shell.js?v=20261211_clean_navigation"></script><script src="../shared/knowledge-parse-strategy-help.js"></script><script src="../shared/knowledge-search-capabilities-review.js?v=20261120_search_directions"></script><script src="./js/aiops-knowledge-bases.js?v=20261125_model_bindings"></script>
 </body>
 </html>

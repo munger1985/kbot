@@ -148,6 +148,9 @@ class PrometheusAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
     async def discover_instances(
         self, request: InstanceDiscoveryRequest
     ) -> InstanceDiscoveryResult:
+        if request.container_only:
+            from .docker_containers import discover_prometheus
+            return await discover_prometheus(self, request)
         db_types = () if request.host_only else (request.db_types or tuple(self._DISCOVERY_SERIES))
         params: list[tuple[str, str | float]] = []
         for db_type in db_types:
@@ -375,6 +378,11 @@ class PrometheusAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
             source_locator_key.encode("utf-8")
         ).hexdigest()[:16]
         resource_scope = request.source_locator.get("resource_scope", "DATABASE")
+        container_labels = None
+        if resource_scope == "CONTAINER":
+            from .docker_containers import PROM_LABELS, require_locator
+            require_locator("PROMETHEUS", source_locator_key, request.source_locator)
+            container_labels = {"job": "cadvisor", **{key: request.source_locator[key] for key in PROM_LABELS}}
         host_target_key = request.source_locator_key if resource_scope == "HOST" else "__unbound_host_target__"
         for definition in request.metric_definitions:
             if definition.resource_scope != resource_scope:
@@ -416,6 +424,12 @@ class PrometheusAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
                 ).replace(
                     "${host_target}",
                     _escape_prometheus_label(host_target_key),
+                ) if container_labels is None else re.sub(
+                    r"\$\{(host_target|container_id|container_instance)\}",
+                    lambda match: _escape_prometheus_label(container_labels[{
+                        "host_target": "target_key", "container_id": "id", "container_instance": "instance",
+                    }[match[1]]]),
+                    query_template,
                 )
                 try:
                     raw_series, response_hash = await self._query_range(
@@ -423,6 +437,11 @@ class PrometheusAdapter(OracleServiceMetrics, BaseDiagnosticSourceAdapter):
                         query=query,
                         step=step,
                     )
+                    if container_labels is not None and any(
+                        not isinstance(labels, dict) or any(labels.get(k) != v for k, v in container_labels.items())
+                        for labels, _ in raw_series
+                    ):
+                        raise DiagnosticSourceAdapterError("SOURCE_TARGET_MISMATCH", "返回的指标不属于绑定容器")
                 except DiagnosticSourceAdapterError as exc:
                     query_errors.append(exc)
                     logger.warning(

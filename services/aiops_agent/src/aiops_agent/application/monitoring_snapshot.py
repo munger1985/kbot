@@ -227,6 +227,17 @@ class MonitoringSnapshotBuilder:
         }
 
 
+def oem_incidents_allowed(source, binding):
+    """数据库告警入站和监控就绪提示使用相同的授权交集。"""
+    scope = (binding.capability_scope_json or {}).get("capabilities")
+    return (
+        source.source_type == "OEM"
+        and source.status == "ENABLED"
+        and CAPABILITY_EVENT_QUERY in (source.declared_capabilities_json or {})
+        and (scope is None or (isinstance(scope, (list, tuple)) and CAPABILITY_EVENT_QUERY in scope))
+    )
+
+
 def freeze_source_config(source):
     """冻结监控源配置；不将明文凭据写入快照。"""
     return {

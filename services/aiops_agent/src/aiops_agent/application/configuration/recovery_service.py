@@ -35,7 +35,7 @@ _SOURCE_DB_TYPES = {
 _ASSURANCE_ORDER = {"BACKUP_METADATA": 1, "RESTORE_VALIDATE": 2, "DATABASE_OPEN": 3, "APPLICATION_VALIDATED": 4}
 
 
-def _drill_satisfies_profile(*, drill: RecoveryDrillEntity, profile: RecoveryProfileEntity | None) -> bool:
+def _drill_satisfies_profile(*, drill: RecoveryDrillEntity, profile: RecoveryProfileEntity | None, objectives: list) -> bool:
     return bool(
         profile is not None
         and drill.result == "PASS"
@@ -43,8 +43,13 @@ def _drill_satisfies_profile(*, drill: RecoveryDrillEntity, profile: RecoveryPro
         and drill.backup_source_type in set(profile.required_backup_source_types_json)
         and drill.achieved_rpo_seconds is not None
         and drill.achieved_rto_seconds is not None
-        and int(drill.achieved_rpo_seconds) <= int(profile.rpo_seconds)
-        and int(drill.achieved_rto_seconds) <= int(profile.rto_seconds)
+        and objectives
+        and all(
+            system.rpo_seconds is not None and system.rto_seconds is not None
+            and drill.achieved_rpo_seconds <= system.rpo_seconds
+            and drill.achieved_rto_seconds <= system.rto_seconds
+            for system in objectives
+        )
     )
 
 
@@ -57,8 +62,6 @@ def recovery_profile_view(entity: RecoveryProfileEntity) -> ResourceProtectionPr
         backup_frequency_hours=int(entity.backup_frequency_hours),
         backup_success_max_age_hours=int(entity.backup_success_max_age_hours),
         backup_retention_days=int(entity.backup_retention_days),
-        rpo_seconds=int(entity.rpo_seconds),
-        rto_seconds=int(entity.rto_seconds),
         drill_required=bool(entity.drill_required),
         required_drill_interval_days=int(entity.required_drill_interval_days),
         required_assurance_level=entity.required_assurance_level,
@@ -148,7 +151,7 @@ class RecoveryConfigurationMixin:
                 version_no=max((int(row.version_no) for row in versions), default=0) + 1,
                 backup_policy_enabled=request.backup_policy_enabled, backup_frequency_hours=request.backup_frequency_hours,
                 backup_success_max_age_hours=request.backup_success_max_age_hours, backup_retention_days=request.backup_retention_days,
-                rpo_seconds=request.rpo_seconds, rto_seconds=request.rto_seconds, drill_required=request.drill_required,
+                drill_required=request.drill_required,
                 required_drill_interval_days=request.required_drill_interval_days, required_assurance_level=request.required_assurance_level,
                 required_backup_source_types_json=list(request.required_backup_source_types), rto_clock_basis=request.rto_clock_basis,
                 source_note=request.source_note, status="ACTIVE", effective_at=now, confirmed_by=scope.actor_id,
@@ -230,7 +233,13 @@ class RecoveryConfigurationMixin:
             await uow.flush()
             profile = await uow.recovery.get_active_profile(resource_id=resource_id, **_scope_args(scope))
             assert uow.work_items is not None
-            await review_recovery_drill_work_items(uow=uow, scope=scope, target=target, profile=profile, drill=entity, verified=request.decision == "VERIFY", satisfies_policy=request.decision == "VERIFY" and bool(profile and profile.drill_required) and _drill_satisfies_profile(drill=entity, profile=profile), now=now)
+            objectives = []
+            if request.decision == "VERIFY" and profile and profile.drill_required:
+                assert uow.business_systems is not None
+                objectives = await uow.business_systems.recovery_objectives_for_resource(
+                    resource_id=resource_id, **_scope_args(scope),
+                )
+            await review_recovery_drill_work_items(uow=uow, scope=scope, target=target, profile=profile, drill=entity, verified=request.decision == "VERIFY", satisfies_policy=request.decision == "VERIFY" and bool(profile and profile.drill_required) and _drill_satisfies_profile(drill=entity, profile=profile, objectives=objectives), now=now)
             await add_configuration_event(uow=uow, scope=scope, aggregate_type="RECOVERY_DRILL", aggregate_id=entity.drill_id, event_type=f"RECOVERY_DRILL_{entity.status}", row_version=int(entity.row_version), details={"resource_id": str(resource_id)})
             return recovery_drill_view(entity)
         return await self._idempotent(scope=scope, operation="RECOVERY_DRILL_REVIEW", parent_resource=str(drill_id), idempotency_key=idempotency_key, payload={**request.model_dump(mode="json"), "row_version": expected_version}, response_type=RecoveryDrillView, handler=handler)
