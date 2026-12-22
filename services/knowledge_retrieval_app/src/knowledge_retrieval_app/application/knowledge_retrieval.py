@@ -1,7 +1,7 @@
 """本 App 召回、可续取回执与有界内容读取；不自行生成答案。"""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 from uuid import UUID
@@ -9,7 +9,7 @@ from uuid import UUID
 from knowledge_algorithms.contracts.errors import AlgorithmError, ErrorCode, require
 from knowledge_algorithms.contracts.identity import AuthorizedScope, RetrievalSnapshot, canonical_json, fingerprint
 from knowledge_algorithms.contracts.query import QueryMode
-from knowledge_algorithms.contracts.retrieval import EvidenceSet
+from knowledge_algorithms.contracts.retrieval import EvidenceSet, TEXT_BATCH_BYTES, TEXT_BATCH_ITEMS
 from knowledge_algorithms.contracts.wire import decode, encode
 from knowledge_algorithms.execution import Deadline
 from knowledge_algorithms.retrieval.engine import RetrievalEngine
@@ -142,12 +142,13 @@ class KnowledgeRetrievalService:
                        expected_snapshot=None, direct=False, independent_modalities=False, image_intent=None):
         backend, profile = await self.backend(access, scope, profile_ref, cursor=cursor,
                                                expected_snapshot=expected_snapshot, direct_query=query if direct else None)
-        fingerprints = {}
+        fingerprints, inputs = {}, {}
         async def image_reader(handle):
-            raw, descriptor = await self.query_image(access, scope, handle)
+            raw, descriptor = inputs[handle]
             return raw, descriptor["mime_type"]
         for handle in query.image_handles:
-            _, descriptor = await self.query_image(access, scope, handle)
+            inputs[handle] = await self.query_image(access, scope, handle)
+            _, descriptor = inputs[handle]
             fingerprints[handle] = (descriptor["sha256"], None)
         backend.image_fingerprints = fingerprints
         if image_intent is not None:
@@ -163,10 +164,18 @@ class KnowledgeRetrievalService:
         gateway = self.model_gateway_factory(access, image_reader=image_reader) if self.model_gateway_factory else None
         # 文字模式只查正文与表格，保留主命中的关联图；不改 Profile 身份，关联游标仍可续取。
         text_only = not query.image_handles and set(query.output_types) <= {"TEXT", "TABLE"}
+        # 文字找图与普通文字问答只展开主结果。附件、图文混合和覆盖目标仍使用完整候选。
+        images_only = not query.image_handles and set(query.output_types) <= {"FIGURE", "PHOTO", "REGION", "PAGE"}
+        primary_only = direct or (independent_modalities and (text_only or images_only) and not targets)
         evidence = await RetrievalEngine(backend, gateway).retrieve(
-            query, scope, profile, targets=targets, primary_relations_only=direct,
+            query, scope, profile, targets=targets, primary_relations_only=primary_only,
             independent_modalities=independent_modalities, prefer_exact_image=image_intent == "SOURCE",
             skip_directions=frozenset({"TEXT_TO_IMAGE"}) if text_only else frozenset())
+        if primary_only and not direct:
+            # 全量召回与排序仍在 trace 中；不为模型不会读取的候选签发回执和保留引用。
+            members = {key for group in evidence.groups for key in (group.anchor_key, *group.linked_keys)}
+            evidence = replace(evidence, evidence=tuple(item for item in evidence.evidence if item.key in members))
+        await Deadline(profile.timeout_seconds).run(backend.persist_evidence(evidence.evidence), stage="evidence_write")
         await self.validate(access, scope, expected_snapshot=evidence.snapshot)
         raw = json.dumps(encode(evidence), ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         stored = await self.store.put_bytes(raw, max_bytes=self.limits.max_object_bytes)
@@ -292,6 +301,47 @@ class KnowledgeRetrievalService:
         return tuple({"evidence_key": encode(key), "status": "AVAILABLE" if key in items else "NOT_IN_RECEIPT",
             "item": encode(items[key]) if key in items else None} for key in keys)
 
+    async def read_text_batch(self, access, *, retrieval_ref, stable_keys):
+        """按当前回执批读正文，不复用旧授权、候选排名或历史回答。"""
+        require(type(stable_keys) is list and 0 < len(stable_keys) <= min(TEXT_BATCH_ITEMS, self.limits.max_read_items)
+                and all(type(key) is str and len(key) == 64 for key in stable_keys)
+                and len(set(stable_keys)) == len(stable_keys), "批读证据身份或数量无效")
+        _, scope, evidence = await self.receipt(access, retrieval_ref)
+        by_key = {item.key.stable_key: item for item in evidence.evidence}
+        require(len(by_key) == len(evidence.evidence) and all(key in by_key for key in stable_keys),
+                "批读证据不在当前回执")
+        selected = [by_key[key] for key in stable_keys]
+        now = int(self.clock().timestamp())
+        for item in selected:
+            BINDING.check_owner(item.key.owner_binding_ref)
+            require(item.mime_type == "text/plain" and item.expires_at > now, "正文类型无效或已过期")
+        require(sum(item.byte_count for item in selected) <= min(TEXT_BATCH_BYTES, self.limits.max_payload_bytes),
+                "批读正文超出字节预算")
+
+        cached = self._published_metadata.peek((access.domain_id, access.tenant_id, evidence.snapshot.snapshot_ref))
+        texts = cached[0].text_payloads if cached else {}
+
+        async def read(item):
+            text = texts.get(item.content_handle)
+            raw = (text.encode("utf-8") if text is not None
+                   else await self.store.read(item.content_handle, max_bytes=item.byte_count))
+            require(len(raw) == item.byte_count and sha256(raw).hexdigest() == item.content_hash,
+                    "批读正文摘要或大小发生变化")
+            return raw.decode("utf-8")
+
+        rows = []
+        for offset in range(0, len(selected), 8):
+            batch = selected[offset:offset + 8]
+            values = await asyncio.gather(*(read(item) for item in batch), return_exceptions=True)
+            for item, value in zip(batch, values, strict=True):
+                if isinstance(value, asyncio.CancelledError):
+                    raise value
+                rows.append({"stable_key": item.key.stable_key, "text": value if isinstance(value, str) else None})
+        # 批次整体返回，期间撤权或换版则不发送任何正文。
+        await self.validate(access, scope, expected_snapshot=evidence.snapshot)
+        require(min(item.expires_at for item in selected) > int(self.clock().timestamp()), "批读正文已过期")
+        return rows
+
     async def stream_content(self, access, *, retrieval_ref, stable_key):
         _, scope, evidence = await self.receipt(access, retrieval_ref)
         matches = [item for item in evidence.evidence if item.key.stable_key == stable_key]
@@ -403,7 +453,6 @@ class KnowledgeRetrievalService:
 
 
     async def continue_relations(self, access, *, retrieval_ref, anchor_key, cursor):
-        from dataclasses import replace
         from knowledge_algorithms.contracts.query import QueryInput
         from knowledge_algorithms.contracts.retrieval import RelationRequest
         from knowledge_algorithms.references.relations import direct_figure_manifest, LinkedManifest, RelationType
@@ -437,6 +486,7 @@ class KnowledgeRetrievalService:
             selected.update({edge.relation_key: edge for edge in manifest.relations})
         fetched = await backend.load_evidence(tuple(key for key in dict.fromkeys(linked) if key not in items),
                                                 scope, evidence.snapshot)
+        await backend.persist_evidence(fetched.items)
         items.update({item.key: item for item in fetched.items})
         new_group = LinkedManifest(anchor_key, tuple(key for key in dict.fromkeys(linked) if key in items),
             tuple(selected.values()), "COMPLETE" if page.exhausted and not fetched.missing else "PARTIAL",

@@ -21,6 +21,31 @@ class PlatformNotificationRepository:
     def __init__(self, uow):
         self._uow = uow
 
+    async def emit_backup_ssh_host_changed(self, *, system, scope, run_id, recipients, now):
+        return await self._publish_for_recipients(
+            event_key=f"backup-ssh-host-changed:{run_id}:{system.business_system_id}",
+            recipients=recipients,
+            envelope_data=dict(
+                domain_id=scope["domain_id"], event_type="aiops.business_system.backup_ssh_host_changed",
+                resource_type="aiops_business_system", resource_id=str(system.business_system_id), resource_name=system.display_name,
+                initiator_actor_id=None, summary="发现 SSH 主机指纹变化，Oracle 备份已暂停。请查看数据保护中的预检结果。",
+                correlation_id=str(run_id), occurred_at=now,
+            ),
+        )
+
+    async def emit_business_system_lifecycle(self, *, system, scope, offline, recipients, summary, now):
+        event_type = "aiops.business_system.offline" if offline else "aiops.business_system.reonline"
+        return await self._publish_for_recipients(
+            event_key=f"business-system:{system.business_system_id}:{system.row_version}:{event_type}",
+            recipients=recipients,
+            envelope_data=dict(
+                domain_id=scope.domain_id, event_type=event_type, resource_type="aiops_business_system",
+                resource_id=str(system.business_system_id), resource_name=system.display_name,
+                initiator_actor_id=scope.actor_id, summary=f"「{system.display_name}」{summary}",
+                correlation_id=scope.trace_id, occurred_at=now,
+            ),
+        )
+
     async def emit_output_job_event(self, *, job, event_type, now, result=None):
         """任务身份独立于 Run；只给真实发起人投递安全摘要和受控定位。"""
         if event_type not in {"aiops.output_job.started", "aiops.output_job.failed", "aiops.case.draft_ready"}:

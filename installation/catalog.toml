@@ -2,43 +2,51 @@ schema_version = "kbot-image-catalog.v1"
 
 [[images]]
 id = "model_serving"
+schema_services = ["model_serving"]
 name = "kbot-model-serving"
 packages = ["kbot-model-serving"]
 cpu_torch = true
 
 [[images]]
 id = "knowledge_core"
+schema_services = []
 name = "kbot-knowledge-core"
 packages = ["kbot-knowledge-core"]
 cpu_torch = true
 
 [[images]]
 id = "knowledge_retrieval_app"
+schema_services = ["knowledge_retrieval_app"]
 name = "kbot-knowledge-retrieval-app"
 packages = ["kbot-knowledge-retrieval-app"]
 
 [[images]]
 id = "media_studio_app"
+schema_services = ["media_studio_app"]
 name = "kbot-media-studio-app"
 packages = ["kbot-media-studio-app"]
 
 [[images]]
 id = "agent_runtime"
+schema_services = ["agent_runtime"]
 name = "kbot-agent-runtime"
 packages = ["kbot-agent-runtime"]
 
 [[images]]
 id = "data_query"
+schema_services = ["data_query"]
 name = "kbot-data-query"
 packages = ["kbot-data-query"]
 
 [[images]]
 id = "aiops_agent"
+schema_services = ["aiops_agent"]
 name = "kbot-aiops-agent"
 packages = ["kbot-aiops-agent"]
 
 [[images]]
 id = "main_api"
+schema_services = ["main_api"]
 name = "kbot-main-api"
 packages = ["kbot-main-api"]
 

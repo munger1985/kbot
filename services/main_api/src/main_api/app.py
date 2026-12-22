@@ -39,6 +39,7 @@ from main_api.api import (
 )
 from main_api.config import get_main_api_settings
 from main_api.api.notification_delivery_auth import accepts_workspace_notification_session
+from main_api.api.oidc import OIDC_LOGOUT_PATH, OIDC_PUBLIC_PATHS, router as oidc_router
 from main_api.api.output_authority import OUTPUT_AUTHORITY_PATH, install_output_authority_boundary
 from main_api.api.system_models import router as system_models_router
 from main_api.application import (
@@ -55,6 +56,7 @@ from platform_clients import (
     DataQueryClientError,
 )
 from platform_core.middleware.log_middleware import log_requests
+from platform_core.contracts.aiops.data_protection import safe_backup_save_validation_detail
 from platform_core.security import (
     PortalApiKeyError,
     create_public_auth_middleware,
@@ -229,6 +231,7 @@ def create_main_api_app(
             ("POST", "/api/v1/auth/exchange"),
             ("POST", "/api/v1/auth/password"),
             ("POST", "/api/v1/auth/refresh"),
+            ("POST", OIDC_LOGOUT_PATH),
             ("POST", "/api/v1/auth/knowledge-first-domain"),
         } and not accepts_workspace_notification_session(request.method, request.url.path):
             raise PortalApiKeyError(
@@ -255,6 +258,7 @@ def create_main_api_app(
     }
     domainless_prefixes = {"/api/v1/platform/", "/api/v1/notification-delivery/entries/"}
     public_paths = {
+        *OIDC_PUBLIC_PATHS,
         "/health",
         "/healthz",
         "/readyz",
@@ -313,6 +317,7 @@ def create_main_api_app(
         )
     app.include_router(knowledge_router)
     app.include_router(auth_router)
+    app.include_router(oidc_router)
     app.include_router(app_api_clients_router)
     app.include_router(access_management_router)
     app.include_router(knowledge_retrieval_app_router)
@@ -556,7 +561,13 @@ def create_main_api_app(
         exc: RequestValidationError,
     ):
         # 敏感材料端点连未知字段名、校验消息也不回显或写日志。
-        sensitive_input = bool((getattr(request.scope.get("route"), "openapi_extra", None) or {}).get("x-sensitive-input"))
+        route = request.scope.get("route")
+        sensitive_input = bool((getattr(route, "openapi_extra", None) or {}).get("x-sensitive-input"))
+        backup_detail = (
+            safe_backup_save_validation_detail(exc.errors())
+            if sensitive_input and getattr(route, "name", None) == "save_data_protection_backup"
+            else None
+        )
         field_errors = [
             {
                 "location": list(item.get("loc", ())),
@@ -583,7 +594,7 @@ def create_main_api_app(
             status_code=422,
             code="REQUEST_VALIDATION_FAILED",
             title="请求字段校验失败",
-            detail="一个或多个请求字段无效",
+            detail=backup_detail or "一个或多个请求字段无效",
             field_errors=field_errors,
         )
 

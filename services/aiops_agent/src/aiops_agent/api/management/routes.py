@@ -25,8 +25,14 @@ from aiops_agent.application.configuration.source_connection_test import (
 from platform_core.contracts import AuthContext
 from platform_core.contracts.aiops.host_topology import HostTopologyView
 from aiops_agent.application.configuration.host_topology import read_host_topology
+from platform_core.contracts.aiops.host_ssh import (
+    HostSshConnectionResult, HostSshConnectionTest, HostSshKeyPreview, HostSshKeyReplacement,
+    HostSshProfileCatalog, HostSshProfileInput, OracleSshProfileBind,
+)
 from platform_core.contracts.aiops.data_protection import (
-    ProtectionBackupScheduleChange, ProtectionDrillScheduleChange, ProtectionPlanSave, ProtectionPlanView,
+    OracleBackupScript, OracleBackupScriptRequest, OracleScriptBackupReport, ProtectionBackupSave, ProtectionBackupScheduleChange,
+    OracleSshCatalog, OracleSshProfileBinding,
+    ProtectionDrillScheduleChange, ProtectionPlanSave, ProtectionPlanView,
 )
 from platform_core.contracts.aiops import (
     AgentBindingCreate,
@@ -144,6 +150,41 @@ async def patch_business_system(business_system_id: UUID, body: BusinessSystemIn
     result = await service.patch_business_system(scope=scope, business_system_id=business_system_id, request=body, expected_version=parse_etag(if_match))
     _etag(response, result.row_version)
     return result
+
+
+@router.get("/managed-resources/{resource_id}/ssh", response_model=HostSshProfileCatalog)
+async def get_managed_resource_ssh(resource_id: UUID, service: Service, scope: Scope) -> HostSshProfileCatalog:
+    return await service.get_managed_resource_ssh(scope=scope, resource_id=resource_id)
+
+
+@router.put(
+    "/managed-resources/{resource_id}/ssh", response_model=HostSshProfileCatalog, openapi_extra={"x-sensitive-input": True},
+)
+async def save_managed_resource_ssh(
+    resource_id: UUID, body: HostSshProfileInput, service: Service, scope: Scope,
+) -> HostSshProfileCatalog:
+    return await service.save_managed_resource_ssh(scope=scope, resource_id=resource_id, request=body)
+
+
+@router.post("/managed-resources/{resource_id}/ssh/test-connection", response_model=HostSshConnectionResult)
+async def test_managed_resource_ssh(
+    resource_id: UUID, body: HostSshConnectionTest, service: Service, scope: Scope,
+) -> HostSshConnectionResult:
+    return await service.test_managed_resource_ssh(scope=scope, resource_id=resource_id, request=body)
+
+
+@router.post("/managed-resources/{resource_id}/ssh/host-key-preview", response_model=HostSshKeyPreview)
+async def preview_managed_resource_ssh_key(
+    resource_id: UUID, body: HostSshConnectionTest, service: Service, scope: Scope,
+) -> HostSshKeyPreview:
+    return await service.preview_managed_resource_ssh_key(scope=scope, resource_id=resource_id, request=body)
+
+
+@router.post("/managed-resources/{resource_id}/ssh/host-key-replacement", response_model=HostSshConnectionResult)
+async def replace_managed_resource_ssh_key(
+    resource_id: UUID, body: HostSshKeyReplacement, service: Service, scope: Scope,
+) -> HostSshConnectionResult:
+    return await service.replace_managed_resource_ssh_key(scope=scope, resource_id=resource_id, request=body)
 
 
 @router.get("/managed-resources", response_model=tuple[ManagedResourceView, ...])
@@ -563,6 +604,24 @@ async def get_data_protection(resource_id: UUID, service: Service, scope: Scope)
     return await service.get_data_protection(scope=scope, resource_id=resource_id)
 
 
+@router.get(
+    "/data-protection/resources/{resource_id}/oracle-ssh", response_model=OracleSshCatalog,
+)
+async def get_oracle_ssh_catalog(
+    resource_id: UUID, service: Service, scope: Scope,
+) -> OracleSshCatalog:
+    return await service.get_oracle_ssh_catalog(scope=scope, resource_id=resource_id)
+
+
+@router.post(
+    "/data-protection/resources/{resource_id}/oracle-ssh/bindings", response_model=OracleSshProfileBinding, status_code=201,
+)
+async def bind_oracle_ssh_profile(
+    resource_id: UUID, body: OracleSshProfileBind, service: Service, scope: Scope,
+) -> OracleSshProfileBinding:
+    return await service.bind_oracle_ssh_profile(scope=scope, resource_id=resource_id, request=body)
+
+
 @router.put(
     "/data-protection/resources/{resource_id}", response_model=ProtectionPlanView,
     openapi_extra={"x-sensitive-input": True},
@@ -573,11 +632,35 @@ async def save_data_protection(
     return await service.save_data_protection(scope=scope, resource_id=resource_id, request=body)
 
 
+@router.put(
+    "/data-protection/resources/{resource_id}/backup", response_model=ProtectionPlanView,
+    openapi_extra={"x-sensitive-input": True},
+)
+async def save_data_protection_backup(
+    resource_id: UUID, body: ProtectionBackupSave, service: Service, scope: Scope,
+) -> ProtectionPlanView:
+    return await service.save_data_protection_backup(scope=scope, resource_id=resource_id, request=body)
+
+
 @router.put("/data-protection/resources/{resource_id}/backup-schedule", response_model=ProtectionPlanView)
 async def change_data_protection_backup_schedule(
     resource_id: UUID, body: ProtectionBackupScheduleChange, service: Service, scope: Scope,
 ) -> ProtectionPlanView:
     return await service.change_data_protection_backup_schedule(scope=scope, resource_id=resource_id, request=body)
+
+
+@router.post("/data-protection/resources/{resource_id}/oracle-backup-script", response_model=OracleBackupScript)
+async def prepare_oracle_backup_script(
+    resource_id: UUID, body: OracleBackupScriptRequest, service: Service, scope: Scope,
+) -> OracleBackupScript:
+    return await service.prepare_oracle_backup_script(scope=scope, resource_id=resource_id, request=body)
+
+
+@router.post("/data-protection/resources/{resource_id}/oracle-backup-report", response_model=ProtectionPlanView)
+async def import_oracle_backup_report(
+    resource_id: UUID, body: OracleScriptBackupReport, service: Service, scope: Scope,
+) -> ProtectionPlanView:
+    return await service.import_oracle_backup_report(scope=scope, resource_id=resource_id, report=body)
 
 
 @router.put("/data-protection/resources/{resource_id}/drill-schedule", response_model=ProtectionPlanView)

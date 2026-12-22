@@ -116,6 +116,8 @@ class ConfigurationServiceBase:
         credential_cipher: ManagedCredentialCipher,
         managed_credential_service: AIOpsManagedCredentialService,
         target_connection_tester: TargetConnectionTester,
+        oracle_backup_target_observer=None,
+        host_ssh_tester=None,
         protection_backend: ProtectionBackend | None = None,
         local_drill_resource_ids: frozenset[UUID] = frozenset(),
         diagnostic_source_catalog: DiagnosticSourceAdapterCatalogPort | None = None,
@@ -136,6 +138,8 @@ class ConfigurationServiceBase:
         self._protection_backend = protection_backend
         self._local_drill_resource_ids = local_drill_resource_ids
         self._target_connection_tester = target_connection_tester
+        self._oracle_backup_target_observer = oracle_backup_target_observer
+        self._host_ssh_tester = host_ssh_tester
         self._diagnostic_source_catalog = diagnostic_source_catalog
         self._diagnostic_source_registry = diagnostic_source_registry
         self._now = now or _utc_now

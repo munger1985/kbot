@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>监控源</title>
   <link rel="stylesheet" href="./css/aiops.css?v=20261020_3"><link rel="stylesheet" href="./css/aiops-forms.css?v=20261010-6">
-  <link rel="stylesheet" href="./css/ammolite-shared.css?v=20261110_release1"><link rel="stylesheet" href="./css/reference-diagnostic-sources.css?v=20261030_1"><link rel="stylesheet" href="./css/alignment.css?v=20261110_release1">
+  <link rel="stylesheet" href="./css/ammolite-shared.css?v=20261211_clean_navigation"><link rel="stylesheet" href="./css/reference-diagnostic-sources.css?v=20261030_1"><link rel="stylesheet" href="./css/alignment.css?v=20261110_release1">
 </head>
 <body data-page="diagnostic-sources">
   <main class="ops-main aiops-page aiops-config-page">
@@ -23,7 +23,8 @@
           <label id="source-token-field" class="control-field form-span"><span class="field-label">访问令牌（可选）</span><input name="access_token" type="password" autocomplete="new-password"><small class="field-help">仅用于 KBot 主动访问上方监控源 Endpoint；服务端要求 Bearer Token 时才填写。保存后不会再次显示。</small></label>
           <label id="source-oem-username-field" class="control-field" hidden><span class="field-label">OEM 用户名（可选）</span><input name="source_username" autocomplete="off"></label>
           <label id="source-oem-password-field" class="control-field" hidden><span class="field-label">OEM 密码（可选）</span><input name="source_password" type="password" autocomplete="new-password"><small class="field-help">用户名和密码需同时填写；编辑时同时留空保持原凭据，保存后不会回显。</small></label>
-          <label id="source-standard-mappings-field" class="control-field form-span" hidden><span class="field-label">OEM 标准指标映射（JSON）</span><textarea name="standard_metric_mappings" rows="8" spellcheck="false">{}</textarea><small class="field-help">仅用于标准指标与 Agent 证据；原生总览不依赖此映射。逐项审核目标类型、原生组/列、单位、换算和完整维度；空对象表示未配置，不自动猜测。</small></label>
+          <small id="source-mapping-hint" class="field-help form-span" hidden>原生监控无需映射。若 Agent 需要标准指标证据，保存后可在编辑监控源时配置。</small>
+          <details id="source-standard-mappings-field" class="form-span" hidden></details>
           <label id="source-native-transport-field" class="control-field form-span" hidden><span class="field-label">普通 OEM 有维度历史通道</span><select name="native_metric_transport"><option value="OEM_REST">OEM REST（默认）</option><option value="EMCLI">原厂 EMCLI（只读，最多7天）</option></select><small class="field-help">独立于 Exadata；仅对有维度数值历史使用，不在失败后自动切换。</small></label>
           <label id="source-native-timezone-field" class="control-field" hidden><span class="field-label">普通 OEM EMCLI 时区</span><input name="native_emcli_timezone" placeholder="UTC"></label>
           <label id="source-native-pin-field" class="control-field" hidden><span class="field-label">普通 OEM 叶证书 SHA256</span><input name="native_emcli_certificate_sha256" pattern="[0-9a-f]{64}" maxlength="64" autocomplete="off"></label>
@@ -42,6 +43,6 @@
     <div id="source-webhook-content"></div>
   </dialog>
 
-  <script src="../runtime-config.js"></script><script src="./js/aiops-auth.js"></script><script src="./js/aiops-shell.js?v=20261125_platform_users"></script><script src="./js/aiops-configurations.js?v=20261116_async_checks"></script>
+  <script src="../runtime-config.js"></script><script src="./js/aiops-auth.js"></script><script src="./js/aiops-shell.js?v=20261211_clean_navigation"></script><script src="./js/oem-mappings.js"></script><script src="./js/aiops-configurations.js?v=20261222_oem"></script>
 </body>
 </html>

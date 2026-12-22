@@ -27,6 +27,7 @@ class PublishedKnowledgeBackend:
                  primary_cursor=None, image_fingerprints=None, vector_batches=None, materialize=None,
                  candidate_filter=None):
         self.index, self.items, self.relations = index, items, tuple(relations)
+        self._relation_index = None
         self.scope, self.fixed_snapshot, self.subject_ref = scope, snapshot, subject_ref
         self.expires_at, self.profile_hash = expires_at, profile_hash
         self.codec, self.validate, self.clock = cursor_codec, validate, clock
@@ -130,11 +131,14 @@ class PublishedKnowledgeBackend:
         for key in keys:
             self.binding.check_owner(key.owner_binding_ref)
         items = tuple(self.items[key] for key in keys if key in self.items)
+        return EvidenceBatch(items,
+                             tuple((key, "EVIDENCE_NOT_IN_ALLOWED_VIEW") for key in keys if key not in self.items))
+
+    async def persist_evidence(self, items):
+        """仅在回执范围确定后写入不可变正文，避免逐个落盘未入选候选。"""
         if self.materialize is not None:
             for item in items:
                 await self.materialize(item)
-        return EvidenceBatch(items,
-                             tuple((key, "EVIDENCE_NOT_IN_ALLOWED_VIEW") for key in keys if key not in self.items))
 
     async def revalidate(self, keys, scope, snapshot):
         await self.check(scope, snapshot)
@@ -143,20 +147,43 @@ class PublishedKnowledgeBackend:
         return ValidationResult(tuple(key for key in keys if key in self.items),
                                 tuple((key, "EVIDENCE_NOT_IN_ALLOWED_VIEW") for key in keys if key not in self.items))
 
+    async def follow_relations_batch(self, requests, scope, snapshot):
+        """在同一个冻结视图中一次核权，每个锚点独立分页、签发游标。"""
+        await self.check(scope, snapshot)
+        return tuple(self._relation_page(request) for request in requests)
+
     async def follow_relations(self, request, scope, snapshot):
         await self.check(scope, snapshot)
+        return self._relation_page(request)
+
+    def _relation_page(self, request):
         require(0 < request.limit <= 1000 and all(key in self.items for key in request.source_keys),
                 "关联请求超出允许对象或分页预算")
+        if self._relation_index is None:
+            outgoing, incoming = {}, {}
+            for index, edge in enumerate(self.relations):
+                outgoing.setdefault(edge.source_key, []).append(index)
+                incoming.setdefault(edge.target_key, []).append(index)
+            self._relation_index = outgoing, incoming
+        outgoing, incoming = self._relation_index
+
+        def positions(keys, mapping):
+            return {i for key in keys for i in mapping.get(key, ())}
+
         sources = set(request.source_keys)
-        figures = sources | {edge.target_key for edge in self.relations
-                             if edge.source_key in sources and (edge.relation_type.value in {"REFERS_TO", "CAPTION_OF"}
-                                or edge.relation_type.value == "PART_OF" and edge.basis == "EXPLICIT_TRANSCRIPTION_REGION")}
-        parents = {edge.target_key for edge in self.relations
-                   if edge.source_key in figures and edge.relation_type.value == "PART_OF"}
-        edges = tuple(sorted((edge for edge in self.relations if (
-            edge.source_key in sources or edge.target_key in figures
-            or edge.source_key in figures | parents and edge.relation_type.value in {"HAS_ASSET", "PART_OF"})),
-            key=lambda edge: edge.relation_key))
+        selected = positions(sources, outgoing)
+        figures = sources.copy()
+        for i in selected:
+            edge = self.relations[i]
+            if edge.relation_type.value in {"REFERS_TO", "CAPTION_OF"} or (
+                    edge.relation_type.value == "PART_OF" and edge.basis == "EXPLICIT_TRANSCRIPTION_REGION"):
+                figures.add(edge.target_key)
+        parents = {self.relations[i].target_key for i in positions(figures, outgoing)
+                   if self.relations[i].relation_type.value == "PART_OF"}
+        selected.update(positions(figures, incoming))
+        selected.update(i for i in positions(figures | parents, outgoing)
+                        if self.relations[i].relation_type.value in {"HAS_ASSET", "PART_OF"})
+        edges = sorted((self.relations[i] for i in selected), key=lambda edge: edge.relation_key)
         binding = self.cursor_binding(role="RELATION",
             query_hash=fingerprint(sorted(key.stable_key for key in sources)), mode="RELATION", order=["relation_key"])
         start = 0

@@ -12,7 +12,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -216,6 +216,62 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             evidence_set=self.evidence, content_port=self.port, question="问题", budget=PayloadCost(10000,10,10000),
             **kwargs)
 
+    async def test_prefetch_respects_byte_limit_and_rejects_replaced_keys(self):
+        from agent_runtime.adapters.app_knowledge import AppEvidenceContentPort
+        from knowledge_algorithms.contracts.retrieval import TEXT_BATCH_BYTES
+        await self.setup_evidence(owner="knowledge_retrieval")
+        items = [replace(item, byte_count=TEXT_BATCH_BYTES // 2 + 1) for item in self.evidence.evidence]
+        client = SimpleNamespace(owner="knowledge_retrieval", read_text_batch=AsyncMock(side_effect=[
+            {"items": [{"stable_key": item.key.stable_key, "text": None}]} for item in items]))
+        port = AppEvidenceContentPort(client=client, auth_context=None, retrieval_ref="current",
+                                      evidence_set=self.evidence)
+        await port.prefetch_text(items)
+        self.assertEqual(client.read_text_batch.await_count, 2)
+        client.read_text_batch = AsyncMock(return_value={"items": [
+            {"stable_key": items[1].key.stable_key, "text": "wrong"}]})
+        with self.assertRaises(AlgorithmError):
+            await port.prefetch_text(items[:1])
+
+    async def test_batch_matches_streamed_evidence_order_and_citations(self):
+        from agent_runtime.adapters.app_knowledge import AppEvidenceContentPort
+        await self.setup_evidence(owner="knowledge_retrieval")
+        backend = FakeBackend(owner="knowledge_retrieval")
+        keys = [backend.add(f"{i:03}", cost=3) for i in range(95)]
+        backend.rows = {"lexical": tuple((key, 100 - i) for i, key in enumerate(keys))}
+        profile = retrieval_profile(max_primary_count=100, payload_budget=PayloadCost(10000, 0, 10000))
+        self.evidence = await RetrievalEngine(backend, None).retrieve(
+            QueryInput(QueryMode.RELEVANCE, 95, ("TEXT",), text="x"), backend.scope, profile)
+        self.composer.max_items = 100
+        values = {key.stable_key: f"{i:03}" for i, key in enumerate(keys)}
+        reads = []
+
+        async def content(key, *, max_bytes):
+            reads.append(key)
+            yield values[key.stable_key].encode()
+
+        self.port.content = content
+        baseline = await self.compose()
+        self.assertEqual(len(reads), 95)
+        parts = self.gateway.calls[-1]["evidence_parts"]
+
+        async def batch(ref, stable_keys, **kwargs):
+            return {"items": [{"stable_key": key, "text": values[key]} for key in stable_keys]}
+
+        client = SimpleNamespace(owner="knowledge_retrieval", read_text_batch=AsyncMock(side_effect=batch))
+        port = AppEvidenceContentPort(client=client, auth_context=None, retrieval_ref="current",
+                                      evidence_set=self.evidence)
+        port.revalidate = self.port.revalidate
+        self.port = port
+        result = await self.compose()
+        self.assertEqual(client.read_text_batch.await_count, 1)
+        self.assertEqual(result.delivery, baseline.delivery)
+        self.assertEqual(result.answer, baseline.answer)
+        self.assertEqual(self.gateway.calls[-1]["evidence_parts"], parts)
+        values[keys[0].stable_key] = "bad"
+        partial = await self.compose()
+        self.assertIn((keys[0], "MATERIALIZATION_FAILED"), partial.excluded)
+        self.assertEqual(len(self.gateway.calls[-1]["evidence_parts"]), 94)
+
     async def test_actual_text_bytes_sent_and_ordered_citations_audited(self):
         await self.setup_evidence()
         result = await self.compose()
@@ -229,7 +285,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     def _model_frame(text):
         return ("data: " + json.dumps({"choices": [{"delta": {"content": text}}]}, ensure_ascii=False)).encode()
 
-    async def _stream_skill(self, lines):
+    async def _stream_skill(self, lines, *, followup=None):
         await self.setup_evidence(owner="knowledge_retrieval")
         model_id, run_id, turn_id = str(uuid4()), uuid4(), uuid4()
 
@@ -238,6 +294,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((method, path), ("POST", "/internal/v1/chat/completions"))
             self.assertIs(auth_context, self)
             self.assertEqual((payload["stream"], payload["max_tokens"]), (True, 1234))
+            self.sent_question = payload["messages"][-1]["content"]
             yield SimpleNamespace(content_type="text/event-stream", content=lines)
 
         self.composer.gateway = KnowledgeEvidenceModelGateway(client=SimpleNamespace(response=response),
@@ -253,9 +310,49 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
                                   "payload_budget": encode(PayloadCost(10000, 0, 10000))}},
             input_artifacts=(SimpleNamespace(artifact_type="RETRIEVAL_EVIDENCE", artifact_id=uuid4(),
                                              security_level=0, payload=encode(artifact)),))
+        if followup:
+            question, history, rewrite, required = followup
+            context.original_input = question
+            context.config_snapshot["route"] = {"context_required": required}
+            context.config_snapshot["conversation"] = {"context": {"recent_items": history}}
+            context.input_artifacts += (SimpleNamespace(artifact_type="CONTEXT_REWRITE",
+                payload={"standalone_query": rewrite}, artifact_id=uuid4(), security_level=0),)
         app = AppKnowledgeComposerSkill(composer_factory=lambda context, text_only: self.composer,
                                         content_port_factory=lambda *args: self.port)
         return ResponseComposerSkill(model_client=None, prompt_resolver=None, app_knowledge=app).execute_stream(context)
+
+    async def test_followup_model_input_preserves_user_facts_and_corrections(self):
+        async def lines():
+            yield self._model_frame("标准依据 [D1]") + b"\n"
+            yield b"\n"
+            yield b"data: [DONE]\n"
+            yield b"\n"
+
+        history = []
+        for question, rewrite, required in (
+            ("首次等备件2小时，实际修复1小时，如何计算MTTR？", "首次故障", False),
+            ("又修了3小时，平均多少？", "计算两次故障的平均修复时间", True),
+            ("更正：第二次包含等待1小时。", "重新计算第二次更正后的MTTR", None),
+            ("两次等待归哪类？", "可用性中的维修延时分类", True),
+            ("晶片直径怎么测？", "独立问题", False),
+        ):
+            stream = await self._stream_skill(lines(), followup=(question, history, rewrite, required))
+            async for _ in stream:
+                pass
+            sent = self.sent_question
+            self.assertIn(question, sent)
+            self.assertIn("[D1]", sent)
+            self.assertNotIn("旧回答", sent)
+            if required is not False:
+                self.assertIn(rewrite, sent)
+                for item in history:
+                    if item["role"] == "USER":
+                        self.assertIn(item["content"]["text"], sent)
+            else:
+                self.assertEqual(sent.split("\n\n")[0], question)
+                self.assertNotIn("又修了3小时", sent)
+            history.extend([{"role": "USER", "content": {"text": question}},
+                            {"role": "ASSISTANT", "content": {"text": "旧回答 [D9]"}}])
 
     async def test_model_stream_previews_before_completion_and_finalizes_verified_citations(self):
         release = asyncio.Event()

@@ -1,7 +1,7 @@
 """原生备份适配离线测试：仅模拟数据库查询和已安装工具。"""
 
 from contextlib import asynccontextmanager
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
@@ -11,13 +11,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from aiops_agent.adapters import mysql_local_backup, postgresql_local_backup
+from aiops_agent.adapters import database_backup, mysql_local_backup, postgresql_local_backup
 from aiops_agent.adapters.file_local_backup import FileLocalBackupBackend
 from aiops_agent.application.data_protection_backup import render_backup
 from aiops_agent.application.data_protection_execution import BackupArtifact, DrillRejected, valid_backup_chain
-from aiops_agent.application.data_protection_jobs import ProtectionJobs, ProtectionWork
+from aiops_agent.application.data_protection_jobs import ProtectionJobs, ProtectionWork, _snapshot_binding
 from aiops_agent.bootstrap.data_protection import local_protection_backend
-from aiops_agent.config import AIOpsOracleLocalBackupConfig, AIOpsPgBackRestConfig, AIOpsSettings, AIOpsXtraBackupConfig
+from aiops_agent.config import AIOpsPgBackRestConfig, AIOpsSettings, AIOpsXtraBackupConfig, NativeBackupEnvironment
 from platform_core.config import load_settings
 from platform_core.contracts.aiops.data_protection import ProtectionPlanSettings
 from platform_core.identity import uuid7
@@ -66,7 +66,8 @@ def native(tmp_path):
         credentials = SimpleNamespace(read=AsyncMock(return_value={
             "auth_mode": "DATABASE_PASSWORD", "username": "backup_user", "password": _SECRET,
         }))
-        common = dict(target_id=target_id, executable=str(executable), data_directory=str(data), backup_root=str(root))
+        common = dict(target_id=target_id, worker_id="backup-host", executable=str(executable),
+                      data_directory=str(data), backup_root=str(root))
         state = SimpleNamespace(
             tool=tool, run=run, credentials=credentials, resource_id=resource_id, scope=scope, uow=uow,
             uow_factory=uow_factory, data=data, root=root, target=target, row=row, run_id=uuid7(),
@@ -229,7 +230,7 @@ async def _preflight(state, operation="BACKUP"):
 
 async def _work(state):
     approval = await _preflight(state)
-    binding = {**asdict(approval), "target_id": str(approval.target_id)}
+    binding = _snapshot_binding(approval)
     now = datetime.now(UTC)
     return (
         ProtectionWork(
@@ -481,82 +482,107 @@ async def test_job_rechecks_frozen_source_before_writing(native, fault):
     assert all(call.args[1][-1] in {"--version", "info"} for call in state.run.await_args_list)
 
 
-def test_deployment_config_opt_in_without_new_process(tmp_path):
+@pytest.mark.asyncio
+async def test_packaged_backup_worker_contains_only_deployment_environment(tmp_path):
+    directory = Path(__file__).resolve().parents[3] / "scripts/deployment/aiops_data_protection"
+    worker = load_settings(AIOpsSettings, service="aiops_agent", config_file=directory / "backup-worker.toml.example")
+    assert worker.worker.protection_backup_only and worker.native_backup.oracle
+    assert "target_id" not in worker.native_backup.oracle.model_dump()
+    empty = NativeBackupEnvironment()
+    with pytest.raises(ValueError, match="缺少原生备份工具配置"):
+        await local_protection_backend(settings=worker.model_copy(update={"native_backup": empty}), uow_factory=None, credentials=None)
     path = tmp_path / "deployment.toml"
-    base = "environment = 'development'\n"
-    path.write_text(base)
-    settings = load_settings(AIOpsSettings, service="aiops_agent", config_file=path)
-    assert local_protection_backend(settings=settings, uow_factory=None, credentials=None) is None
-    postgres, mysql = uuid7(), uuid7()
-    path.write_text(base + f"""
-[aiops.file_local_backups."{postgres}"]
-tool = "PGBACKREST"
-target_id = "{uuid7()}"
-executable = "/usr/bin/pgbackrest"
-data_directory = "/var/lib/pgsql/data"
-backup_root = "/srv/backup/pg"
-config_file = "/etc/pgbackrest/pgbackrest.conf"
-stanza = "main"
-socket_directory = "/run/postgresql"
-system_identifier = "7439954591938921111"
-
-[aiops.file_local_backups."{mysql}"]
-tool = "XTRABACKUP"
-target_id = "{uuid7()}"
-executable = "/usr/bin/xtrabackup"
-data_directory = "/var/lib/mysql"
-backup_root = "/srv/backup/mysql"
-checksum_executable = "/usr/bin/innochecksum"
-socket = "/run/mysqld/mysqld.sock"
-server_uuid = "{uuid7()}"
+    path.write_text("""environment = 'development'
+[aiops.native_backup.oracle]
+oracle_home = "/opt/oracle/dbhome"
+backup_root = "/srv/backup/oracle"
+target_id = "01900000-0000-7000-8000-000000000002"
 """)
-    settings = load_settings(AIOpsSettings, service="aiops_agent", config_file=path)
-    assert isinstance(settings.file_local_backups[postgres], AIOpsPgBackRestConfig)
-    assert isinstance(settings.file_local_backups[mysql], AIOpsXtraBackupConfig)
+    with pytest.raises(ValueError, match="target_id"):
+        load_settings(AIOpsSettings, service="aiops_agent", config_file=path)
+
+
+@pytest.mark.parametrize("config, error", [
+    ('[aiops]\nworker = "backup-host"\n', r"\[aiops\]\.worker 必须是对象"),
+    ('[aiops.worker]\nservice_port = 18111\n', r"\[aiops\.worker\] 包含未知字段：service_port"),
+])
+def test_deployment_worker_options_do_not_override_topology(tmp_path, config, error):
+    path = tmp_path / "deployment.toml"
+    path.write_text("environment = 'development'\n" + config)
+    with pytest.raises(ValueError, match=error):
+        load_settings(AIOpsSettings, service="aiops_agent", config_file=path)
 
 
 @pytest.mark.asyncio
-async def test_shared_worker_routes_only_explicit_backup_resources(native):
-    state = native("PGBACKREST", "18")
-    oracle, mysql = uuid7(), uuid7()
-    oracle_config = AIOpsOracleLocalBackupConfig(
-        target_id=uuid7(), oracle_home="/opt/oracle", oracle_sid="orcl", dbid=12345,
-        db_unique_name="orcl", backup_root="/srv/oracle",
-    )
-    mysql_config = AIOpsXtraBackupConfig(
-        target_id=uuid7(), tool="XTRABACKUP", executable="/usr/bin/xtrabackup", data_directory="/var/lib/mysql",
-        backup_root="/srv/mysql", checksum_executable="/usr/bin/innochecksum", socket="/run/mysql.sock", server_uuid=uuid7(),
-    )
+@pytest.mark.parametrize("tool", ["PGBACKREST", "XTRABACKUP"])
+async def test_worker_resolves_saved_execution_without_toml_resource_ids(native, monkeypatch, tool):
+    from aiops_agent.application import data_protection_jobs
+    from aiops_agent.application.backup_workers import BackupWorkerLease
+    from aiops_agent.bootstrap import data_protection
+
+    state = native(tool, "18" if tool == "PGBACKREST" else "8.0")
+    lease = BackupWorkerLease(uuid7(), uuid7(), state.scope, "test-digest")
+    worker_id = str(lease.worker_id)
+    state.config = state.config.model_copy(update={"worker_id": worker_id})
+    state.backend._bindings[state.resource_id] = state.config
+    monkeypatch.setattr(data_protection, "registration_digest", lambda: lease.digest)
+    acquire = AsyncMock(return_value=lease)
+    monkeypatch.setattr(data_protection, "acquire_backup_worker", acquire)
+    check_lease = AsyncMock(return_value=True)
+    monkeypatch.setattr(database_backup, "assert_worker_lease", check_lease)
+    monkeypatch.setattr(data_protection_jobs, "assert_worker_lease", check_lease)
+    source_keys = (("data_directory", "socket_directory", "port", "system_identifier") if tool == "PGBACKREST"
+                   else ("data_directory", "socket", "server_uuid"))
+    execution = state.config.model_dump(mode="json", include={"tool", "worker_id", *source_keys})
+    env_key = "postgresql" if tool == "PGBACKREST" else "mysql"
+    env = {"backup_root": str(state.root), "data_root": str(state.data), "socket_root": str(state.data.parent / "sock"),
+           **state.config.model_dump(include={"executable", "config_file", "checksum_executable"})}
     settings = SimpleNamespace(
-        oracle_local_backups={oracle: oracle_config},
-        file_local_backups={state.resource_id: state.config, mysql: mysql_config},
+        worker=SimpleNamespace(protection_backup_only=True),
+        native_backup=NativeBackupEnvironment.model_validate({env_key: env}),
     )
-    merged = local_protection_backend(settings=settings, uow_factory=state.uow_factory, credentials=state.credentials)
-    assert merged.backup_resource_ids == {oracle, mysql, state.resource_id}
-    work, invocation = await _work(state)
-    oracle_runner = merged._routes[oracle]
-    file_runner = merged._routes[state.resource_id]
-    oracle_runner.backup = AsyncMock(return_value="oracle")
-    file_runner.backup = AsyncMock(side_effect=lambda work, _: work.resource_id)
-    assert await merged.backup(replace(work, resource_id=oracle), invocation) == "oracle"
-    assert await merged.backup(work, invocation) == state.resource_id
-    assert await merged.backup(replace(work, resource_id=mysql), invocation) == mysql
-    oracle_runner.backup.assert_awaited_once()
-    assert file_runner.backup.await_count == 2
-    with pytest.raises(DrillRejected):
-        await merged.backup(replace(work, resource_id=uuid7()), invocation)
-    with pytest.raises(DrillRejected):
-        await merged.backup(replace(work, operation="DRILL"), invocation)
-    with pytest.raises(DrillRejected):
-        await merged.drill_runner(work)
-    jobs = ProtectionJobs(uow_factory=state.uow_factory, backend=merged)
+    backend = await local_protection_backend(settings=settings, uow_factory=state.uow_factory, credentials=state.credentials)
+    acquire.assert_awaited_once_with(uow_factory=state.uow_factory, digest=lease.digest, tools=(tool,))
+    jobs = ProtectionJobs(uow_factory=state.uow_factory, backend=backend)
     assert await jobs.claim("DRILL") is None
     state.uow.protection_plans.due_plan.assert_not_awaited()
+    state.uow.protection_plans.pending_backup = AsyncMock(return_value=None)
+    check_lease.return_value = False
     assert await jobs.claim("BACKUP") is None
-    assert state.uow.protection_plans.due_plan.await_args.kwargs["resource_ids"] == merged.backup_resource_ids
-    settings.oracle_local_backups[state.resource_id] = oracle_config
-    with pytest.raises(ValueError, match="不能登记多个"):
-        local_protection_backend(settings=settings, uow_factory=None, credentials=None)
+    await jobs.confirm_pending_backup()
+    state.uow.protection_plans.due_plan.assert_not_awaited()
+    state.uow.protection_plans.pending_backup.assert_not_awaited()
+    check_lease.return_value = True
+    assert await jobs.claim("BACKUP") is None
+    assert state.uow.protection_plans.due_plan.await_args.kwargs["worker_id"] == worker_id
+    assert state.uow.protection_plans.due_plan.await_args.kwargs["worker_scope"] == state.scope
+    await jobs.confirm_pending_backup()
+    state.uow.protection_plans.pending_backup.assert_awaited_once_with(None, worker_id=worker_id, worker_scope=state.scope)
+
+    def file_adapter(*, bindings, **kwargs):
+        assert bindings == {state.resource_id: state.config}
+        return state.backend
+
+    monkeypatch.setattr(database_backup, "FileLocalBackupBackend", file_adapter)
+    def saved(**changes):
+        return ProtectionPlanSettings.model_validate({
+            **state.settings.model_dump(), "backup_execution": {**execution, **changes},
+        })
+
+    args = dict(scope=state.scope, actor_id=str(uuid7()), resource_id=state.resource_id, operation="BACKUP")
+    with pytest.raises(DrillRejected):
+        await backend.preflight(**{**args, "scope": {**state.scope, "domain_id": uuid7()}}, settings=saved())
+    check_lease.return_value = False
+    with pytest.raises(DrillRejected):
+        await backend.preflight(**args, settings=saved())
+    check_lease.return_value = True
+    for bad in ({"worker_id": "other-worker"}, {"data_directory": "/wrong/data"}, {"data_directory": f"{state.data}/../other"}):
+        with pytest.raises(DrillRejected):
+            await backend.preflight(**args, settings=saved(**bad))
+    state.run.assert_not_awaited()
+    approved = await backend.preflight(**args, settings=saved())
+    assert approved.target_id == state.target.target_id and approved.backup_worker_id == worker_id
+    assert approved.source_identity == {source_keys[-1]: execution[source_keys[-1]]}
 
 
 @pytest.mark.asyncio

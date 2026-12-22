@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>知识检索 · Agent 管理</title>
-  <link rel="stylesheet" href="./css/knowledge.css?v=20261120_agent_tooltip">
-  <link rel="stylesheet" href="./css/ammolite-shared.css?v=20261120">
+  <link rel="stylesheet" href="./css/knowledge.css?v=20261125_help_icon">
+  <link rel="stylesheet" href="./css/ammolite-shared.css?v=20261211_clean_navigation">
   <link rel="stylesheet" href="./css/reference-agents.css?v=20261105_3">
   <link rel="stylesheet" href="./css/alignment.css?v=20261123_agent_buttons">
+  <link rel="stylesheet" href="../shared/help-icon.css?v=20261125">
 </head>
 <body class="business-app-knowledge_retrieval" data-page="agents">
 <main class="knowledge-main platform-home-page knowledge-retrieval-page agent-management-page">
@@ -55,7 +56,7 @@
           <div class="knowledge-field">
             <div class="agent-field-help">
               <label for="agent-x-search-llm">X Search LLM</label>
-              <button id="agent-x-search-help" class="icon-button agent-field-help-trigger" type="button" aria-label="X Search LLM 说明" aria-describedby="agent-x-search-tooltip">?</button>
+              <button id="agent-x-search-help" class="icon-button inline-help-button" type="button" aria-label="X Search LLM 说明" aria-describedby="agent-x-search-tooltip"><span class="help-icon" aria-hidden="true"></span></button>
               <span id="agent-x-search-tooltip" role="tooltip">仅可选择 Grok 模型；X Search 是 Grok 原生能力。</span>
             </div>
             <select id="agent-x-search-llm"></select>
@@ -90,7 +91,7 @@
 <script src="../runtime-config.js"></script>
 <script src="./js/knowledge-auth.js?v=20261105_3"></script>
 <script src="./js/knowledge-api.js?v=20261120"></script>
-<script src="./js/knowledge-shell.js?v=20261124_search_label"></script>
+<script src="./js/knowledge-shell.js?v=20261211_clean_navigation"></script>
 <script src="./js/knowledge-agents.js?v=20261123_agent_buttons"></script>
 </body>
 </html>

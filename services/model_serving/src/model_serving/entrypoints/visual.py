@@ -80,7 +80,12 @@ async def lifespan(app: FastAPI):
     logger.info(f"正在启动 [{SERVICE_NAME}] | 进程号：{os.getpid()} | {datetime.now()}")
 
     try:
-        await visual_service.initialize()
+        await visual_service.initialize(keep_resident=config.keep_resident)
+        if config.warmup_on_start:
+            try:
+                await visual_service.warmup()
+            except Exception as exc:
+                logger.warning("视觉模型预热未完成，首次请求将按需加载 | error_type={}", type(exc).__name__)
         logger.success(
             f"[{SERVICE_NAME}] initialized in {time.time() - start_time:.1f}s"
         )

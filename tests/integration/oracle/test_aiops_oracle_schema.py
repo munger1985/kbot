@@ -121,6 +121,20 @@ class AIOpsOracleSchemaTest(unittest.TestCase):
             r"THEN\s+TURN_ID\s+END\s*\)",
         )
 
+    def test_protection_run_plan_foreign_key_has_non_unique_leading_index(self) -> None:
+        definition = {
+            "constraint": "FK_OPS_PROT_RUN_PLAN",
+            "index": "IX_OPS_PROT_RUN_RESOURCE",
+            "table": "KBOT_OPS_PROTECTION_RUN",
+            "columns": ["RESOURCE_ID"],
+        }
+        self.assertIn(definition, self.manifest["foreign_key_indexes"])
+        self.assertRegex(
+            self.upper_sql,
+            r"\bCREATE\s+INDEX\s+IX_OPS_PROT_RUN_RESOURCE\s+"
+            r"ON\s+KBOT_OPS_PROTECTION_RUN\s*\(\s*RESOURCE_ID\s*\)",
+        )
+
     def test_oracle_26ai_physical_adaptations_are_explicit(self) -> None:
         self.assertNotRegex(self.upper_sql, r"\bMODE\s+VARCHAR2\b")
         self.assertIn("EXECUTION_KIND VARCHAR2(16 CHAR)", self.upper_sql)

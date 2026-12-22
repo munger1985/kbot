@@ -32,6 +32,10 @@ class PublishedMetadataCache:
             return self._entries[key][2]
         return None
 
+    def peek(self, key):
+        """仅取未过期的已发布元数据；调用方须独立验证当前范围和快照。"""
+        return self._lookup(key)
+
     async def get(self, key, build):
         cached = self._lookup(key)
         if cached is not None:

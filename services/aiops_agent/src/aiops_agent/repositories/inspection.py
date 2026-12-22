@@ -59,6 +59,29 @@ class InspectionRepository(AIOpsRepository):
     ) -> InspectionPlanEntity:
         return await self._add(entity)
 
+    async def lock_system_plans(self, *, business_system_id, domain_id):
+        self._check_active()
+        statement = select(InspectionPlanEntity).where(
+            InspectionPlanEntity.business_system_id == business_system_id,
+            InspectionPlanEntity.domain_id == domain_id,
+        ).order_by(InspectionPlanEntity.inspection_plan_id).with_for_update().execution_options(populate_existing=True)
+        return list((await self._session.execute(statement)).scalars())
+
+    async def skip_queued_for_offline(self, *, inspection_plan_id, now):
+        self._check_active()
+        result = await self._session.execute(update(InspectionFireEntity).where(
+            InspectionFireEntity.inspection_plan_id == inspection_plan_id,
+            InspectionFireEntity.status == "QUEUED",
+        ).values(status="SKIPPED", skip_reason="BUSINESS_SYSTEM_OFFLINE", completed_at=now, updated_at=now))
+        return result.rowcount
+
+    async def lock_plan_for_dispatch(self, *, inspection_plan_id):
+        self._check_active()
+        statement = select(InspectionPlanEntity.inspection_plan_id).where(
+            InspectionPlanEntity.inspection_plan_id == inspection_plan_id,
+        ).with_for_update()
+        return (await self._session.execute(statement)).scalar_one_or_none()
+
     async def list_system_period_sources(
         self, *, domain_id, business_system_id: UUID,
         period_start: datetime, period_end: datetime,
@@ -531,7 +554,7 @@ class InspectionRepository(AIOpsRepository):
             InspectionFireEntity.inspection_fire_id == inspection_fire_id
         )
         if lock:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         return (await self._session.execute(statement)).scalar_one_or_none()
 
     async def get_fire_scoped(

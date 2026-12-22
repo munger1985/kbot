@@ -11,7 +11,7 @@ const instrumented = source.replace(/\}\)\(\);\s*$/, `globalThis.workspaceTest =
   seed(value) {
     system = value.system; resources = value.resources; relations = value.relations || []; sources = value.sources || [];
     detail = value.detail || null; draftId = value.draftId || ''; draftRevision = value.draftRevision || 0;
-    loading = false; step = 2; furthest = 2; dirty = true; workspaceReadOnly = false;
+    loading = false; step = 1; furthest = 1; dirty = true; workspaceReadOnly = false;
   },
   state() { return { system, resources, relations, draftId, draftRevision, saving, dirty, workspaceReadOnly }; },
 };})();`);
@@ -22,7 +22,9 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 function fixture(id = 'new') {
   const nodes = new Map(), calls = [], notifications = [], navigations = [];
   const node = id => {
-    if (!nodes.has(id)) nodes.set(id, { hidden: false, disabled: false, dataset: {}, style: {}, classList: { toggle() {} }, addEventListener() {}, querySelectorAll() { return []; }, querySelector() { return null; }, close() {}, append() {} });
+    if (!nodes.has(id)) nodes.set(id, { hidden: false, disabled: false, dataset: {}, style: {}, classList: { toggle() {} }, addEventListener() {}, contains() { return false; }, querySelectorAll() { return []; }, querySelector(selector) {
+      return ['.resource-tree', '#resource-tree-search', '.deployment-workspace'].includes(selector) ? node(selector) : null;
+    }, close() {}, append() {} });
     return nodes.get(id);
   };
   const location = { href: `http://fixture/ui/aiops/business-system-workspace.html?id=${id}&domainId=domain-42&view=edit&draft=old-draft` };
@@ -39,6 +41,8 @@ function fixture(id = 'new') {
     crypto: { getRandomValues(bytes) { return bytes.fill(1); } }, addEventListener() {}, setTimeout() {},
   };
   runInNewContext(readFileSync(new URL("../../ui/aiops/js/aiops-hardware-resources.js", import.meta.url), "utf8"), context);
+  runInNewContext(readFileSync(new URL("../../ui/aiops/js/aiops-backup-resource-graph.js", import.meta.url), "utf8"), context);
+  runInNewContext(readFileSync(new URL("../../ui/aiops/js/aiops-deployment-workspace.js", import.meta.url), "utf8"), context);
   runInNewContext(instrumented, context, { filename: file });
   return { api: context.workspaceTest, node, calls, notifications, navigations, location, handle(value) { handler = value; } };
 }
@@ -71,8 +75,8 @@ for (const sourceType of ['OEM', 'PROMETHEUS', 'ZABBIX']) {
       f.api.seed({ system: copy(system), resources: members, sources: [{ ...monitor, source_type: sourceType }] });
       const before = copy(item.database);
       const html = f.api.resourceEditorHtml(item);
-      const selects = [...html.matchAll(/<select\b[^>]*(?:name="candidate_ref"|data-rac-field="candidate_ref")[^>]*>([\s\S]*?)<\/select>/g)];
-      assert.equal(selects.length, mode === 'NEW' && deployment === 'RAC' ? 2 : 1);
+      const selects = [...html.matchAll(/<select\b[^>]*name="candidate_ref"[^>]*>([\s\S]*?)<\/select>/g)];
+      assert.equal(selects.length, 1, '一个节点抽屉只编辑该节点的一条监控映射');
       for (const [, options] of selects) {
         assert.ok(options.includes(`value="${candidate.candidate_ref}" selected`));
         assert.ok(options.includes(candidate.display_name));
@@ -407,15 +411,15 @@ console.log('通过：草稿恢复、三引擎发布、OEM 分页候选与短期
   f.api.seed({ system: copy(system), resources: [item, other], sources: [monitor] });
   const html = f.api.resourceEditorHtml(item);
   assert.match(html, /RAC 节点编号/);
-  assert.match(html, /name="rac_cluster_name"/);
+  assert.doesNotMatch(html, /name="rac_cluster_name"|增加 RAC 节点|移除整个集群/);
   assert.match(html, /name="host"/);
   assert.match(html, /name="source_id"/);
   f.api.updateResourceField(item, { name: 'source_id', value: '' });
   assert.equal(other.database.source_id, 'source-1');
-  const previousName = other.display_name;
-  f.api.updateResourceField(item, { name: 'rac_cluster_name', value: 'ERP RAC 新名称' });
-  assert.equal(other.rac_cluster_name, 'ERP RAC 新名称');
-  assert.equal(other.display_name, previousName, '改集群名称不能覆盖已有节点资源名称');
+  f.api.updateResourceField(item, { name: 'owner_group_id', value: 'group-3' });
+  f.api.updateResourceField(item, { name: 'location_name', value: '备用机房' });
+  assert.equal(other.owner_group_id, 'group-2');
+  assert.equal(other.location_name, '生产机房');
 }
 console.log('通过：已有数据库字段完整性、原绑定回显、OEM 改绑发布、密码留空和连接测试、多映射保留、RAC 节点隔离。');
 

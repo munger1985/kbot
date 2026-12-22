@@ -69,13 +69,31 @@ def drill_report_input(run):
     settings, result = run.snapshot_json["settings"], run.result_json or {}
     verified = run.status == "SUCCEEDED" and result.get("database_verified") is True
     t0 = run.scheduled_at.astimezone(UTC)
-    rto, rpo = evaluate_protection_metrics(
+    measurements = dict(
         simulated_failure_at=t0, verified_at=_time(result.get("verified_at")),
         recovery_coordinate=result.get("recovery_coordinate"),
         recovered_at_earliest=_time(result.get("recovered_at_earliest")),
         recovered_at_latest=_time(result.get("recovered_at_latest")),
-        target_rto=settings["rto_seconds"], target_rpo=settings["rpo_seconds"],
         database_verified=verified, latest_recovery_scenario=True,
+    )
+    recommendation_args = []
+    system_results = []
+    for objective in run.snapshot_json.get("system_objectives", ()):
+        system_rto, system_rpo = evaluate_protection_metrics(
+            **measurements, target_rto=objective["rto_seconds"], target_rpo=objective["rpo_seconds"],
+        )
+        recommendation_args.append((system_rto, system_rpo))
+        system_results.append({
+            "business_system_id": objective["business_system_id"], "display_name": objective["display_name"],
+            "rto": asdict(system_rto), "rpo": asdict(system_rpo),
+            "rto_text": _metric_text("RTO", system_rto), "rpo_text": _metric_text("RPO", system_rpo),
+        })
+    # 仅历史运行保留当时已冻结的库级目标，不查询现值改写历史。
+    historical = "system_objectives" not in run.snapshot_json
+    rto, rpo = recommendation_args[0] if len(system_results) == 1 else evaluate_protection_metrics(
+        **measurements,
+        target_rto=settings.get("rto_seconds") if historical else None,
+        target_rpo=settings.get("rpo_seconds") if historical else None,
     )
     claimed = _time(run.snapshot_json["claimed_at"])
     stages = {key: result.get(key) for key in ("retrieval_seconds", "restore_seconds", "verification_seconds")}
@@ -99,7 +117,11 @@ def drill_report_input(run):
         "recovered_at_latest": result.get("recovered_at_latest"),
         "rto": asdict(rto), "rpo": asdict(rpo),
         "rto_text": _metric_text("RTO", rto), "rpo_text": _metric_text("RPO", rpo),
-        "recommendations": _recommendations(run.status, rto, rpo, stages),
+        "system_objectives": system_results,
+        "recommendations": tuple(dict.fromkeys(
+            item for pair in recommendation_args or [(rto, rpo)]
+            for item in _recommendations(run.status, *pair, stages)
+        )),
     }
 
 
@@ -155,7 +177,10 @@ async def publish_next_drill_report(*, uow_factory, now):
                 f"产物：{backup_description}；连续日志："
                 f"{'已验证' if evidence['backup']['continuous_logs_verified'] is True else '未证明连续'}。",
                 f"验证坐标：{evidence['coordinate_kind'] or '未验证'} {evidence['coordinate'] or ''}。",
-                evidence["rto_text"], evidence["rpo_text"],
+                *((
+                    f"{system['display_name']}：{system['rto_text']}{system['rpo_text']}"
+                    for system in evidence["system_objectives"]
+                ) if evidence["system_objectives"] else (evidence["rto_text"], evidence["rpo_text"])),
             )),
             gaps=({"code": "REPORT_CONTRACT", "detail": evidence["message"] or summary},) if status == "PARTIAL" else (),
             evidence_refs=({"artifact_id": str(raw.artifact_id), "content_hash": raw.content_hash,

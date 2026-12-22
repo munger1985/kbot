@@ -173,7 +173,7 @@ PG 的两条旧知识索引记录完整保留，新增可空字段均为空。
 ## 备份与恢复注意
 
 本机持久目录：
-`/home/chris/.local/state/ammolite/schema-alignment/20261117-mYxu2i/`
+`/home/chris/backups/database/schema-change-history/20261117-mYxu2i/`
 
 目录 0700，备份/清单 0600；不得提交到 Git 或输出其业务行内容。
 

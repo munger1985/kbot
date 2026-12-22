@@ -51,6 +51,9 @@ def _event(
 
 
 _EVENTS = (
+    _event("aiops.business_system.backup_ssh_host_changed", "aiops", "RESULT", "WARNING", "Oracle SSH 备份已暂停"),
+    _event("aiops.business_system.offline", "aiops", "RESULT", "INFO", "业务系统已下线"),
+    _event("aiops.business_system.reonline", "aiops", "RESULT", "INFO", "业务系统已重新上线"),
     _event("aiops.proposal.invalidated", "aiops", "RESULT", "WARNING", "AIOps 变更方案已失效", work_item_action="aiops.proposal.review", resolve_work_item=True, work_item_resolution="CANCELLED"),
     _event("aiops.diagnostic.input_cancelled", "aiops", "RESULT", "WARNING", "AIOps 人工交互已取消", work_item_action="aiops.run.input", resolve_work_item=True, work_item_resolution="CANCELLED"),
     _event("aiops.execution.unknown", "aiops", "RESULT", "CRITICAL", "AIOps 变更执行结果未知，需核验"),

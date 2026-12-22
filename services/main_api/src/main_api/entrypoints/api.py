@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import sys
+import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 
 import aiohttp
@@ -11,7 +12,10 @@ import uvicorn
 from fastapi import FastAPI
 from loguru import logger
 
+from main_api.api.oidc import OIDC_PREFIX
 from main_api.app import create_main_api_app
+from main_api.application.keycloak_oidc import KeycloakOidcClient
+from main_api.application.oidc import OidcLoginService
 from main_api.application.output_authority import OutputAuthorityService
 from main_api.application import (
     AccessManagementService,
@@ -77,6 +81,13 @@ async def lifespan(app: FastAPI):
     """初始化 Main API 自有数据库和跨服务 Client。"""
     app.state.service_name = config.service_name
     app.state.main_api_settings = settings
+    oidc = settings.keycloak_oidc
+    oidc_secret = os.getenv(oidc.client_secret_env) if oidc.enabled else None
+    if oidc.enabled and not oidc_secret:
+        raise RuntimeError(f"启用 OIDC 必须设置环境变量 {oidc.client_secret_env}")
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, _OidcAccessLogFilter) for item in access_logger.filters):
+        access_logger.addFilter(_OidcAccessLogFilter())
     LogManager(LogConfig(
         service="main_api",
         process="api",
@@ -107,6 +118,7 @@ async def lifespan(app: FastAPI):
     app.state.user_auth_service = UserAuthService(
         uow_factory=uow_factory,
         codec=create_user_token_codec(settings=settings),
+        oidc_issuer=oidc.issuer if oidc.enabled else None,
     )
     api_key_pepper = os.getenv(settings.security.api_key_pepper_env)
     if not api_key_pepper:
@@ -128,6 +140,13 @@ async def lifespan(app: FastAPI):
             total=settings.knowledge_core.timeout_seconds,
         )
     )
+    if oidc_secret:
+        app.state.oidc_redirect_uri = oidc.redirect_uri
+        app.state.oidc_login_service = OidcLoginService(
+            uow_factory=uow_factory, user_auth=app.state.user_auth_service,
+            provider=KeycloakOidcClient(config=oidc, client_secret=oidc_secret, http=client_session),
+            session_ttl_seconds=settings.security.user_jwt_ttl_seconds,
+        )
     app.state.knowledge_library_client = KnowledgeLibraryClient(
         base_url=settings.knowledge_retrieval_app.base_url, caller_service=config.service_name,
         audience=settings.knowledge_retrieval_app.audience, timeout_seconds=600, session=client_session)
@@ -190,6 +209,18 @@ async def lifespan(app: FastAPI):
 
 
 app = create_main_api_app(lifespan=lifespan)
+
+
+class _OidcAccessLogFilter(logging.Filter):
+    """移除 Uvicorn 访问日志中 OIDC URL 的查询串。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+            path = args[2].partition("?")[0]
+            if path.startswith(f"{OIDC_PREFIX}/"):
+                record.args = (*args[:2], path, *args[3:])
+        return True
 
 
 if __name__ == "__main__":

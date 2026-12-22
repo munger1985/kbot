@@ -1,0 +1,75 @@
+.system-workspace .resource-tree { overflow:auto; padding:16px; }
+.system-workspace .resource-tree header { padding:0 0 12px; }
+.resource-tree input[type="search"] { width:100%; margin-top:10px; }
+.resource-tree .resource-tree-switch,.backup-graph-heading .resource-tree-switch { display:flex; gap:4px; padding:3px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface); }
+.resource-tree-switch button { flex:1; white-space:nowrap; padding:6px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--muted); }
+.resource-tree-switch button[aria-pressed="true"] { color:var(--accent-strong); background:var(--accent-soft); font-weight:700; }
+.resource-tree-group { padding:0; margin:0 0 10px; list-style:none; }
+.resource-tree-group li { margin:0; }
+.resource-tree-group h3 { margin:8px 0 4px; color:var(--muted); font-size:var(--type-meta); }
+.resource-tree-item { display:grid; width:100%; min-width:0; gap:2px; padding:7px 8px; border:1px solid transparent; border-radius:var(--radius-sm); background:transparent; text-align:left; color:var(--text); }
+.resource-tree-item strong,.resource-tree-item small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.resource-tree-item small { color:var(--muted); font-size:var(--type-meta); }
+.resource-tree-item:hover,.resource-tree-item[aria-pressed="true"] { border-color:var(--line); background:var(--accent-soft); }
+.resource-tree-note { color:var(--muted); margin:8px 0; }
+.resource-tree-add { display:grid; gap:8px; padding-top:12px; border-top:1px solid var(--line); }
+.resource-tree-add select { width:100%; }
+.resource-tree-panel { overflow:auto; }
+.resource-tree-detail { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; padding:20px; align-items:stretch; }
+.resource-tree-section { min-width:0; padding:16px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface); }
+.resource-tree-section h3 { margin:0 0 10px; overflow-wrap:anywhere; }
+.resource-tree-panel>header { flex-wrap:wrap; align-items:start; }
+.resource-tree-panel>header div { min-width:0; overflow-wrap:anywhere; }
+.resource-tree-section p { color:var(--muted); }
+.resource-tree-section dl,.backup-resource-summary { display:grid; gap:9px; margin:0 0 14px; }
+.resource-tree-section dl div { display:grid; grid-template-columns:minmax(5em,30%) minmax(0,1fr); gap:8px; }
+.resource-tree-section dt { color:var(--muted); }
+.resource-tree-section dd { margin:0; overflow-wrap:anywhere; }
+.resource-tree-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.backup-graph-heading { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:14px 18px; border-bottom:1px solid var(--line); }
+.backup-graph-heading h3 { margin:0; }
+.backup-graph-heading label { display:grid; gap:3px; font-size:var(--type-meta); }
+.backup-graph-square { overflow:auto; max-width:100%; background:radial-gradient(circle,var(--line) 1px,transparent 1.4px) 2px 2px/20px 20px,var(--surface-muted); }
+.backup-graph-stage { position:relative; min-width:660px; width:100%; }
+.backup-graph-lane { position:absolute; left:24px; right:22px; display:flex; gap:10px; align-items:center; color:var(--muted); font-size:var(--type-meta); font-weight:700; }
+.backup-graph-lane::after { content:""; flex:1; height:1px; background:var(--line); }
+.backup-graph-edges { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.backup-graph-edges path { fill:none; stroke:var(--muted); stroke-width:1.5px; }
+.backup-graph-edges .protection-edge { stroke:var(--accent); stroke-width:2px; stroke-dasharray:6 4; }
+.backup-graph-edges marker path { fill:var(--muted); stroke:none; }
+.backup-graph-edges marker .protection-arrow { fill:var(--accent); }
+.backup-graph-edges text { fill:var(--muted); stroke:var(--surface-muted); stroke-width:8px; paint-order:stroke; font-size:var(--type-meta); }
+.backup-graph-node { position:absolute; box-sizing:border-box; width:20.65217%; height:64px; display:grid; align-content:center; gap:4px; padding:9px 10px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface); color:var(--text); text-align:left; }
+button.backup-graph-node { grid-template-columns:20px minmax(0,1fr); column-gap:7px; }
+.backup-graph-node svg { grid-row:span 2; align-self:center; color:var(--accent); }
+.backup-graph-node strong,.backup-graph-node small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.backup-graph-node small { color:var(--muted); }
+.backup-graph-node.protection-node { border-style:dashed; }
+.backup-graph-node[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent); }
+.backup-graph-legends { display:flex; gap:14px; flex-wrap:wrap; padding:10px 18px; border-top:1px solid var(--line); color:var(--muted); font-size:var(--type-meta); }
+.backup-graph-legends .protection-label { color:var(--accent-strong); }
+.backup-graph-note { margin:0; padding:8px 18px; color:var(--muted); overflow-wrap:anywhere; }
+.backup-graph-production { border-top:1px solid var(--line); }
+.backup-graph-production>summary { cursor:pointer; padding:12px 18px; font-weight:700; }
+dialog.oracle-ssh-config { position:fixed; inset:0 0 0 auto; margin:0; max-height:100dvh; max-width:100vw; border:0; border-left:1px solid var(--line); }
+dialog.oracle-ssh-config:not([open]) { display:none; }
+dialog.oracle-ssh-config::backdrop { background:rgb(20 35 27 / 26%); }
+.oracle-ssh-config .resource-drawer-body { display:grid; gap:16px; padding:20px; }
+.oracle-ssh-config fieldset { display:grid; gap:10px; min-width:0; padding:14px; border:1px solid var(--line); }
+.oracle-ssh-config label { display:grid; gap:4px; min-width:0; }
+.oracle-ssh-config .editor-grid { display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 1fr); gap:12px; }
+.oracle-ssh-config :is(input,textarea,select) { width:100%; min-width:0; }
+.oracle-ssh-config [data-error] { color:var(--danger); }
+.oracle-ssh-config .ssh-connection-test { display:flex; flex-wrap:wrap; gap:8px; }
+.oracle-ssh-config .ssh-key-review { display:grid; gap:12px; padding:14px; border:1px solid var(--line); }
+.oracle-ssh-config .ssh-key-review :is(h3,p,dl,dd) { margin:0; }
+.oracle-ssh-config .ssh-key-review dl { display:grid; gap:8px; }
+.oracle-ssh-config .ssh-key-review dd { overflow-wrap:anywhere; }
+.oracle-ssh-config .ssh-key-review .ssh-key-consent { display:flex; align-items:center; gap:8px; }
+.oracle-ssh-config .ssh-key-consent input { width:auto; }
+.oracle-ssh-config > .ops-toast { top:max(16px, env(safe-area-inset-top)); bottom:auto; max-width:min(420px, calc(100vw - 32px)); pointer-events:none; }
+.oracle-ssh-config [hidden] { display:none !important; }
+@media(max-width:980px) {
+  .resource-tree { max-height:570px; }
+  .resource-tree-detail { grid-template-columns:1fr; }
+}

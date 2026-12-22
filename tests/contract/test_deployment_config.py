@@ -13,6 +13,21 @@ from scripts.deployment.check_deployment import TOPOLOGY_PATH
 
 
 class DeploymentConfigTest(unittest.TestCase):
+    def test_oracle_network_backup_tls_loads_from_shared_deployment_section(self):
+        from aiops_agent.config import AIOpsSettings
+        from platform_core.config import load_settings
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "deployment.toml"
+            path.write_text(
+                "[aiops.network_backup]\noracle_tns_admin='/opt/oracle/test-network'\n",
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"ENV_FILE": str(path.with_name("missing.env"))}, clear=True):
+                settings = load_settings(AIOpsSettings, service="aiops_agent", config_file=path)
+
+        self.assertEqual("/opt/oracle/test-network", settings.network_backup.oracle_tns_admin)
+
     def test_deployment_summary_uses_canonical_topology(self):
         self.assertTrue(TOPOLOGY_PATH.is_file())
         self.assertNotIn(

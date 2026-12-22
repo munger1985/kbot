@@ -178,8 +178,8 @@ async def ensure_recovery_drill_work_item(
     source_labels = "、".join(profile.required_backup_source_types_json)
     summary = (
         f"按恢复策略 v{int(profile.version_no)} 完成恢复演练；最低保障等级 "
-        f"{profile.required_assurance_level}，备份来源 {source_labels}，"
-        f"目标 RPO {int(profile.rpo_seconds)} 秒、RTO {int(profile.rto_seconds)} 秒。"
+        f"{profile.required_assurance_level}，备份来源 {source_labels}；"
+        "按关联业务系统的恢复目标判断是否达标。"
     )
     if item is None:
         item_id = uuid7()

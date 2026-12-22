@@ -29,6 +29,10 @@
 
 ## 2. 身份与会话模型
 
+如部署启用了[现有 Keycloak 门户接入](../operations/keycloak-portal-sso.md)，外部门户可另通过
+`/api/v1/auth/oidc/start` 进入工作台。OIDC 只提供认证入口，继续复用以下根会话及业务换票，
+本地密码入口不变；OIDC 会话有固定期限，不能通过续签延长。
+
 ### 2.1 统一工作台根会话
 
 调用：

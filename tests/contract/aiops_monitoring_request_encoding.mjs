@@ -60,7 +60,7 @@ try {
       business_system_id: item.business_system_id, display_name: item.business_system_name,
       resources: [{ ...item, sources: [source] }],
     }))
-    const profile = { profile_id: hardware ? 'host-overview' : 'database-overview', version: '1.0.0',
+    const profile = { profile_id: resourceType === 'CONTAINER' ? 'container-overview' : hardware ? 'host-overview' : 'database-overview', version: '1.0.0',
       display_name: '测试指标范围', description: '', purpose: hardware ? 'HOST' : 'OVERVIEW', is_default: true,
       metric_codes: [], supported_db_types: ['ORACLE'], supported_database_versions: {}, resolved_variant_ids: [],
       capacity_warning_percent: 80, capacity_critical_percent: 90 }

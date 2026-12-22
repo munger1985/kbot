@@ -10,10 +10,11 @@ import pytest
 from pydantic import ValidationError
 
 from aiops_agent.adapters.oracle_local_backup import OracleLocalBackupBackend, piece_manifest
-from aiops_agent.application.data_protection_backup import backup_storage_key, render_backup
+from aiops_agent.application.data_protection_backup import backup_storage_key, render_backup, render_work_backup
 from aiops_agent.application.data_protection_execution import BackupArtifact, DrillRejected
-from aiops_agent.application.data_protection_jobs import ProtectionJobs, ProtectionWork
-from aiops_agent.config import AIOpsOracleLocalBackupConfig, AIOpsSettings
+from aiops_agent.application.data_protection_jobs import ProtectionJobs, ProtectionWork, _snapshot_binding
+from aiops_agent.adapters import database_backup
+from aiops_agent.config import AIOpsOracleLocalBackupConfig, AIOpsSettings, NativeBackupEnvironment
 from platform_core.config import load_settings
 from platform_core.contracts.aiops.data_protection import ProtectionBackupIdentityInput, ProtectionPlanSettings
 from platform_core.identity import uuid7
@@ -26,6 +27,8 @@ INVENTORY = (
     "AIOPS_SET|24|D|NO|YES|NO\n"
     "AIOPS_DATAFILES|YES\n"
 )
+PDB_GUID = "1234567890ABCDEF" * 2
+PDB_READY = f"AIOPS_PDB|{PDB_GUID}|READ WRITE|1"
 
 
 @pytest.fixture
@@ -41,7 +44,7 @@ def local_backup(tmp_path):
     scope = {"domain_id": 18}
     config = AIOpsOracleLocalBackupConfig(
         target_id=target_id, oracle_home=str(home), oracle_sid="TESTCDB", dbid=12345,
-        db_unique_name="TESTCDB", backup_root=str(directory),
+        db_unique_name="TESTCDB", backup_root=str(directory), worker_id="oracle-backup",
     )
     source = SimpleNamespace(
         target_id=target_id, status="ENABLED", db_type="ORACLE", deployment_type="SINGLE_INSTANCE",
@@ -80,6 +83,46 @@ async def _preflight(fixture):
     )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("permit_cdb", [False, True])
+async def test_worker_resolves_oracle_binding_from_saved_plan(local_backup, monkeypatch, permit_cdb):
+    from aiops_agent.application.backup_workers import BackupWorkerLease
+
+    state = local_backup
+    expected = state.backend._bindings[state.resource_id]
+    lease = BackupWorkerLease(uuid7(), uuid7(), state.scope, "test-digest")
+    monkeypatch.setattr(database_backup, "assert_worker_lease", AsyncMock(return_value=True))
+    state.target.oracle_container_scope = "PDB"
+    state.target.oracle_pdb_name = "ORDERS"
+    state.tool.side_effect = [(0, READY), (0, PDB_READY)]
+    worker = database_backup.DatabaseBackupBackend(
+        lease=lease, uow_factory=state.uow_factory, credentials=state.credentials,
+        environment=NativeBackupEnvironment(oracle={
+            "oracle_home": expected.oracle_home, "backup_root": expected.backup_root,
+            "permit_cdb_from_pdb": permit_cdb,
+        }),
+    )
+    execution = expected.model_dump(include={"dbid", "db_unique_name", "oracle_sid"})
+    settings = ProtectionPlanSettings.model_validate({
+        **state.settings.model_dump(), "oracle_backup_scope": "DATABASE",
+        "backup_execution": {"tool": "RMAN", "worker_id": str(lease.worker_id), **execution,
+                             "pdb_guid": PDB_GUID, "allow_cdb_backup": True},
+    })
+    monkeypatch.setattr(database_backup, "OracleLocalBackupBackend", lambda **kwargs: OracleLocalBackupBackend(
+        **kwargs, run_local=state.tool, os_user=lambda: "oracle",
+    ))
+    args = dict(scope=state.scope, actor_id=str(uuid7()), resource_id=state.resource_id, settings=settings, operation="BACKUP")
+    if not permit_cdb:
+        with pytest.raises(DrillRejected) as denied:
+            await worker.preflight(**args)
+        assert denied.value.code == "ORACLE_CDB_BACKUP_NOT_AUTHORIZED"
+        state.tool.assert_not_awaited()
+    else:
+        approval = await worker.preflight(**args)
+        assert approval.target_id == state.target.target_id and not approval.oracle_pdb_name
+        assert approval.source_identity == {"dbid": "12345", "db_unique_name": "TESTCDB", "pdb_guid": PDB_GUID}
+
+
 def test_backup_os_auth_requires_only_explicit_username():
     assert ProtectionBackupIdentityInput(auth_mode="ORACLE_OS", username="oracle").password is None
     with pytest.raises(ValidationError):
@@ -88,36 +131,23 @@ def test_backup_os_auth_requires_only_explicit_username():
         ProtectionBackupIdentityInput(username="oracle")
 
 
-def test_oracle_bindings_are_opt_in_via_existing_deployment_config(tmp_path):
-    resource_id, target_id = uuid7(), uuid7()
+def test_per_database_registration_is_not_valid_toml_configuration(tmp_path):
     path = tmp_path / "deployment.toml"
-    base = "environment = 'development'\n"
-    path.write_text(base, encoding="utf-8")
-    assert load_settings(AIOpsSettings, service="aiops_agent", config_file=path).oracle_local_backups == {}
-    path.write_text(
-        base + f"""
-[aiops.oracle_local_backups."{resource_id}"]
-target_id = "{target_id}"
-oracle_home = "/opt/oracle/dbhome"
-oracle_sid = "TESTCDB"
-dbid = 12345
-db_unique_name = "TESTCDB"
-backup_root = "/srv/db_backups/testcdb"
-""",
-        encoding="utf-8",
-    )
-    settings = load_settings(AIOpsSettings, service="aiops_agent", config_file=path)
-    assert settings.oracle_local_backups[resource_id].target_id == target_id
-    assert settings.oracle_local_backups[resource_id].backup_root == "/srv/db_backups/testcdb"
+    path.write_text(f"""environment = 'development'
+[aiops.oracle_local_backups."{uuid7()}"]
+target_id = "{uuid7()}"
+""")
+    with pytest.raises(ValueError, match="oracle_local_backups"):
+        load_settings(AIOpsSettings, service="aiops_agent", config_file=path)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("probe", "expected_code"), [
     (READY.replace("|ARCHIVELOG|", "|NOARCHIVELOG|"), "ORACLE_ARCHIVELOG_REQUIRED"),
-    (READY.replace("|12345|", "|54321|"), "UNVERIFIED"),
-    (READY.replace("CDB$ROOT", "PDB01"), "UNVERIFIED"),
-    (READY.replace("|PRIMARY|", "|PHYSICAL STANDBY|"), "UNVERIFIED"),
-    (READY.replace("|FALSE", "|TRUE"), "UNVERIFIED"),
+    (READY.replace("|12345|", "|54321|"), "BACKUP_SOURCE_MISMATCH"),
+    (READY.replace("CDB$ROOT", "PDB01"), "BACKUP_SOURCE_MISMATCH"),
+    (READY.replace("|PRIMARY|", "|PHYSICAL STANDBY|"), "BACKUP_SOURCE_MISMATCH"),
+    (READY.replace("|FALSE", "|TRUE"), "BACKUP_SOURCE_MISMATCH"),
     (READY.replace("|19.3.0.0.0|", "|23.26.0.0.0|"), "BACKUP_VERSION_MISMATCH"),
 ])
 async def test_preflight_stops_before_rman_on_unsupported_database(local_backup, probe, expected_code):
@@ -141,6 +171,84 @@ async def test_configured_oracle_26ai_requires_full_release_and_uses_26ai_preset
     binding = await _preflight(local_backup)
     assert binding.db_version == "26ai" and binding.template_key == "rman.oracle26ai.backup"
     assert all("i.version_full" in call.args[3] for call in local_backup.tool.await_args_list)
+
+
+def _pdb_fixture(local_backup, selected, *, allow_cdb=False, guid=PDB_GUID):
+    local_backup.target.oracle_container_scope = "PDB"
+    local_backup.target.oracle_pdb_name = "orders"
+    local_backup.settings = local_backup.settings.model_copy(update={"oracle_backup_scope": selected})
+    config = local_backup.backend._bindings[local_backup.resource_id]
+    config.pdb_guid = guid
+    config.allow_cdb_backup = allow_cdb
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("selected", "allowed", "guid", "pdb_facts", "code"), [
+    (None, True, PDB_GUID, PDB_READY, "ORACLE_PDB_SCOPE_REQUIRED"),
+    ("DATABASE", False, PDB_GUID, PDB_READY, "ORACLE_CDB_BACKUP_NOT_AUTHORIZED"),
+    ("PDB", False, None, PDB_READY, "ORACLE_PDB_IDENTITY_UNVERIFIED"),
+    ("PDB", False, "F" * 32, PDB_READY, "ORACLE_PDB_IDENTITY_UNVERIFIED"),
+    ("DATABASE", True, "F" * 32, PDB_READY, "ORACLE_PDB_IDENTITY_UNVERIFIED"),
+    ("PDB", False, PDB_GUID, "", "ORACLE_PDB_IDENTITY_UNVERIFIED"),
+    ("PDB", False, PDB_GUID, PDB_READY.replace("READ WRITE", "MOUNTED"), "ORACLE_PDB_IDENTITY_UNVERIFIED"),
+    ("PDB", False, PDB_GUID, PDB_READY[:-1] + "0", "ORACLE_PDB_LOCAL_UNDO_REQUIRED"),
+])
+async def test_pdb_refuses_to_run_or_expand_without_matching_authorization(local_backup, selected, allowed, guid, pdb_facts, code):
+    _pdb_fixture(local_backup, selected, allow_cdb=allowed, guid=guid)
+    local_backup.tool.side_effect = [(0, READY), (0, pdb_facts)]
+    with pytest.raises(DrillRejected) as rejected:
+        await _preflight(local_backup)
+    assert rejected.value.code == code
+    assert all(call.args[1] == "sqlplus" for call in local_backup.tool.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("container", "selected", "catalog_covers_pdb"), [
+    ("PDB", "PDB", True), ("PDB", "PDB", False), ("PDB", "DATABASE", True), ("NON_CDB", None, True),
+])
+async def test_oracle_uses_approved_backup_scope_and_checks_catalog(local_backup, container, selected, catalog_covers_pdb):
+    if container == "PDB":
+        _pdb_fixture(local_backup, selected, allow_cdb=selected == "DATABASE")
+        # 共享 Undo 只禁止 PDB 单独备份，整库备份保留现有行为。
+        local_backup.tool.side_effect = [(0, READY), (0, PDB_READY if selected == "PDB" else PDB_READY[:-1] + "0")]
+    else:
+        local_backup.target.oracle_container_scope = "NON_CDB"
+        local_backup.tool.return_value = (0, READY.replace("|YES|CDB$ROOT|", "|NO|TESTDB|"))
+    approval = _snapshot_binding(await _preflight(local_backup))
+    run_id, now = uuid7(), datetime.now(UTC)
+    work = ProtectionWork(run_id, local_backup.resource_id, local_backup.scope, "BACKUP", now, now + timedelta(hours=1),
+                          {"settings": local_backup.settings.model_dump(mode="json"), "approval": {"binding": approval}})
+    invocation = render_work_backup(local_backup.settings, work, db_version="19c")
+    if selected == "PDB":
+        assert approval["oracle_pdb_guid"] == PDB_GUID
+        assert "PLUGGABLE DATABASE ORDERS PLUS ARCHIVELOG" in invocation.command_file
+        with pytest.raises(ValueError, match="已核验"):
+            render_backup(local_backup.settings, run_id, db_version="19c", oracle_pdb_name="ORDERS; EXIT")
+        with pytest.raises(ValueError, match="已核验"):
+            render_backup(local_backup.settings, run_id, db_version="19c")
+    else:
+        assert "oracle_pdb_guid" not in approval and "oracle_pdb_name" not in approval
+        assert "BACKUP AS BACKUPSET DATABASE TAG" in invocation.command_file
+
+    async def command(config, executable, args, script):
+        if executable == "sqlplus":
+            if selected == "PDB":
+                assert "f.con_id=(select con_id from v$pdbs where name='ORDERS' and guid=" in script
+                assert f"d.guid=hextoraw('{PDB_GUID}')" in script
+                assert f"d.guid is null or d.guid<>hextoraw('{PDB_GUID}')" in script
+            else:
+                assert "v$pdbs" not in script
+            return 0, INVENTORY.replace("AIOPS_DATAFILES|YES", "AIOPS_DATAFILES|NO") if not catalog_covers_pdb else INVENTORY
+        if script == invocation.command_file:
+            (Path(invocation.output_directory) / "p.bkp").write_bytes(b"fixture")
+            return 0, ""
+        assert script.startswith("VALIDATE BACKUPSET 21, 22, 23, 24;")
+        return 0, "validation complete\n" * 4
+
+    local_backup.tool.side_effect = command
+    result = await local_backup.backend.backup(work, invocation)
+    assert (result.exit_code == 0) == catalog_covers_pdb
+    assert bool(result.artifact) == catalog_covers_pdb
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,26 @@
+# 合并到备份 Worker 自己的部署 TOML，不要用于中心 API 或通用 Worker。
+# 此文件不是完整部署配置：沿用对应产品的数据库连接、凭据解密、日志和服务端点配置。
+# Worker ID 由注册服务生成。部署时只注入独立的 KBOT_AIOPS_BACKUP_WORKER_TOKEN Secret。
+[aiops.worker]
+protection_backup_only = true
+service_host = "127.0.0.1"
+
+# 只保留当前 Worker 支持的工具环境。不要填写业务系统、资源或源实例信息。
+[aiops.native_backup.oracle]
+oracle_home = "/opt/oracle/dbhome"
+backup_root = "/srv/aiops-backups/oracle"
+permit_cdb_from_pdb = false
+
+# [aiops.native_backup.postgresql]
+# executable = "/usr/bin/pgbackrest"
+# config_file = "/etc/pgbackrest/pgbackrest.conf"
+# data_root = "/var/lib/postgresql"
+# socket_root = "/run/postgresql"
+# backup_root = "/srv/aiops-backups/postgresql"
+
+# [aiops.native_backup.mysql]
+# executable = "/usr/bin/xtrabackup"
+# checksum_executable = "/usr/bin/innochecksum"
+# data_root = "/var/lib/mysql"
+# socket_root = "/run/mysqld"
+# backup_root = "/srv/aiops-backups/mysql"

@@ -5,6 +5,9 @@
     const params = item.route_params || {};
     const scope = String(domainId ?? "");
     if (!/^[1-9]\d*$/.test(scope) || String(item.domain_id) !== scope || String(params.domain_id) !== scope) return null;
+    if (item.route_key === "aiops.business_system.lifecycle") {
+      return isUuid(params.business_system_id) ? "./dashboard.html" : null;
+    }
     if (item.route_key === "aiops.run.detail") {
       if (!isUuid(params.run_id)) return null;
       const query = new URLSearchParams({ runId: params.run_id });
@@ -87,7 +90,8 @@
             }
             if (href(item, domainId)) {
               const action = document.createElement("button"); action.type = "button"; action.className = "row-action";
-              action.textContent = "查看结果"; action.onclick = () => openItem(item); article.append(action);
+              action.textContent = item.route_key === "aiops.business_system.lifecycle" ? "进入 AIOps" : "查看结果";
+              action.onclick = () => openItem(item); article.append(action);
             }
             list.append(article);
           });

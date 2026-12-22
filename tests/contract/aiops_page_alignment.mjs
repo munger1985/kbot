@@ -22,7 +22,7 @@ const { createServer: createViteServer } = await import(require.resolve("vite"))
 const vue = (await import(require.resolve("@vitejs/plugin-vue"))).default;
 const manifest = JSON.parse(readFileSync(resolve(root, "ui/aiops/reference-pages.json"), "utf8"));
 const pages = (process.env.AIOPS_PAGES || "business-systems,business-system-workspace,knowledge-bases,responsibility-groups,knowledge-tags,agents,cases,report-templates,monitoring,operations-knowledge,knowledge-search,chat,dashboard,work-item-detail,situations,inspections,inspection-detail,reports,recovery-drills,inspection-plans,inspection-plan-detail,runs,run-detail,report-detail,diagnostic-sources,diagnostic-source-detail").split(',');
-const eligiblePages = Object.entries(manifest.pages).filter(([, entry]) => entry.sources.length).map(([page]) => page);
+const eligiblePages = Object.entries(manifest.pages).filter(([, entry]) => entry.sources.length && !entry.dedicated_browser_spec).map(([page]) => page);
 for (const page of pages) assert.ok(eligiblePages.includes(page), `${page} 尚无可验收的生产页面基准`);
 if (!process.env.AIOPS_PAGES) assert.deepEqual([...pages].sort(), eligiblePages.sort(), "默认整套回归不得遗漏已具备基准的页面");
 const artifacts = mkdtempSync(resolve(tmpdir(), "aiops-page-alignment-"));
@@ -233,9 +233,14 @@ function installFixture(data) {
     if (suffix.endsWith("/business-systems")) return { items: rows(globalThis.fixtureBusinessSystem || data.system) };
     if (suffix.endsWith('/business-systems/system-1') && location.pathname.includes('business-system-workspace')) {
       const mode=new URLSearchParams(location.search).get('interaction'),rac=mode==='rac';
-      return {...data.system,status:mode?'DISABLED':'ENABLED',description:'生产核心系统的数据库运维。',resources:(rac?[1,2,3]:[1,2]).map(index=>({system_resource_id:`system-resource-${index}`,architecture_layer_key:'DATA',status:'ACTIVE',display_order:index-1,row_version:1,resource:{resource_id:`resource-${index}`,row_version:1,display_name:rac&&index<3?`MES 主库 · 节点 ${index}`:index===1?'MES 数据库':'MES 备库',owner_group_id:'group-1',resource_type_key:'DATABASE',database:{target_id:`target-${index}`,db_type:'ORACLE',version_code:'19c',environment:'PROD',deployment_type:rac&&index<3?'RAC':'SINGLE_INSTANCE',rac_node_number:rac&&index<3?index:null,db_role:index===(rac?3:2)?'STANDBY':'PRIMARY',connectivity_status:'CONNECTED',monitoring_ready:true,oracle_container_scope:'NON_CDB',endpoint:{host:`db${index}.internal`,port:1521,service:'MES',tls_enabled:false},diagnostic_username:'readonly_user'}}})),relations:rac?[{relation_id:'rac-1',row_version:1,relation_type_key:'ORACLE_RAC',display_name:'MES 主库',origin:'DISCOVERY',attributes:{auto_inferred:true,inference_rule:'RAC_DEPLOYMENT'},participants:[1,2].map(index=>({system_resource_id:`system-resource-${index}`,participant_role:'MEMBER',display_order:index-1}))}]:[]};
+      return {...data.system,validation_issues:[],status:mode?'DISABLED':'ENABLED',description:'生产核心系统的数据库运维。',resources:(rac?[1,2,3]:[1,2]).map(index=>({system_resource_id:`system-resource-${index}`,architecture_layer_key:'DATA',status:'ACTIVE',display_order:index-1,row_version:1,resource:{resource_id:`resource-${index}`,row_version:1,display_name:rac&&index<3?`MES 主库 · 节点 ${index}`:index===1?'MES 数据库':'MES 备库',owner_group_id:'group-1',resource_type_key:'DATABASE',database:{target_id:`target-${index}`,db_type:'ORACLE',version_code:'19c',environment:'PROD',deployment_type:rac&&index<3?'RAC':'SINGLE_INSTANCE',rac_node_number:rac&&index<3?index:null,db_role:index===(rac?3:2)?'STANDBY':'PRIMARY',connectivity_status:'CONNECTED',monitoring_ready:true,oracle_container_scope:'NON_CDB',endpoint:{host:`db${index}.internal`,port:1521,service:'MES',tls_enabled:false},diagnostic_username:'readonly_user'}}})),relations:rac?[{relation_id:'rac-1',row_version:1,relation_type_key:'ORACLE_RAC',display_name:'MES 主库',origin:'DISCOVERY',attributes:{auto_inferred:true,inference_rule:'RAC_DEPLOYMENT'},participants:[1,2].map(index=>({system_resource_id:`system-resource-${index}`,participant_role:'MEMBER',display_order:index-1}))}]:[]};
     }
     if (suffix.endsWith('/business-systems/system-1')) return {...data.system,resources:[{status:'ACTIVE',resource:{resource_id:'resource-1',display_name:'MES 数据库',resource_type_key:'DATABASE',lifecycle_status:'ACTIVE',database:{target_id:'target-1',db_type:'ORACLE',version_code:'19c'}}},{status:'ACTIVE',resource:{resource_id:'resource-2',display_name:'生产 PostgreSQL',resource_type_key:'DATABASE',lifecycle_status:'ACTIVE',database:{target_id:'target-2',db_type:'POSTGRESQL',version_code:'16'}}}]};
+    if (location.pathname.includes('business-system-workspace') && /\/data-protection\/resources\/resource-[1-3]$/.test(suffix)) {
+      return suffix.endsWith('resource-1')
+        ? {status:'DRAFT',can_edit_backup:true,settings:{tool:'RMAN_SCRIPT',backup_execution:{tool:'RMAN_SCRIPT'},backup_directory:'/srv/fixture/repository'}}
+        : {status:'NOT_ENROLLED',can_edit_backup:true,settings:{tool:'RMAN_SCRIPT'}};
+    }
     if (/\/managed-resources\/resource-[12]\/protection-profile$/.test(suffix)) return globalThis.fixtureRecoveryNoProfile?null:{...data.recoveryProfile,required_backup_source_types:[suffix.includes('resource-2')?'POSTGRESQL_BASEBACKUP':'ORACLE_RMAN']};
     if (/\/managed-resources\/resource-[12]\/recovery-drills$/.test(suffix)) return {items:rows({...data.recoveryDrill,status:globalThis.fixtureRecoveryStatus || 'SUBMITTED'})};
     if (suffix.endsWith('/targets')) return {items:location.pathname.includes('reports')&&!location.search.includes('empty=1')?[data.target,{...data.target,target_id:'postgres-1',display_name:'生产 PostgreSQL',db_type:'POSTGRESQL'},{...data.target,target_id:'mysql-1',display_name:'生产 MySQL',db_type:'MYSQL'}]:rows(data.target)};
@@ -503,7 +508,7 @@ try {
   await context.addInitScript(installFixture, fixture);
   await context.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.fulfill({contentType:'text/css',body:''}));
   const kbot = await context.newPage(), reference = await context.newPage();
-  for (const [name, page] of [["KBot", kbot], ["Ammolite", reference]]) page.on("pageerror", (error) => { errors.push(`${name}: ${error.message}`); console.error(`${name}: ${error.message}`); });
+  for (const [name, page] of [["KBot", kbot], ["Ammolite", reference]]) page.on("pageerror", (error) => { errors.push(`${name}: ${error.message}`); console.error(`${name}: ${error.stack || error.message}`); });
   reference.on("console", (message) => { if (message.type() === "error") console.error(`Ammolite 控制台：${message.text()}`); });
   reference.on("requestfailed", (request) => { if (!/fonts\.(googleapis|gstatic)\.com/.test(request.url())) console.error(`Ammolite 加载失败：${request.url()} ${request.failure()?.errorText}`); });
   await kbot.route("**/aiops-auth.js*", (route) => route.fulfill({ contentType: "text/javascript", body: "" }));
@@ -931,18 +936,76 @@ try {
       continue;
     }
     if(name==='business-system-workspace') {
+      if (!empty) for(const [platform,page] of [['KBot4',kbot],['Ammolite',reference]]) {
+        await page.locator('.resource-tree').waitFor().catch(async cause => {
+          throw new Error(`${platform} 未默认进入资源树：${JSON.stringify(await page.evaluate(() => ({
+            requests:fixtureRequests.map(row=>row.path), errors:fixtureFailures, workspace:document.querySelector('.workspace-content')?.innerText.slice(0,200),
+          })))}`,{cause});
+        });
+        await page.locator('.wizard-steps button').first().click();
+      }
       for(const page of [kbot,reference]) await page.locator('.business-step input[name="display_name"],.business-step input').first().waitFor();
       for(const width of [1440,1024,900,420]) {await Promise.all([kbot,reference].map(page=>page.setViewportSize({width,height:1000})));await compareRegions(kbot,reference,['.system-workspace','.workspace-head','.workspace-head h1','.wizard-steps','.wizard-steps button','.workspace-content','.step-surface','.form-section','.section-copy','.form-grid','.description-field','.workspace-actions'],{page:name,width,empty,state:'business'});}
-      for(const page of [kbot,reference]) {if(empty) await page.locator('.business-step input').fill('MES 新业务系统');if(empty||interaction) await page.getByRole('button',{name:'下一步',exact:true}).click();else await page.locator('.wizard-steps button').nth(1).click();}
-      for(const width of [1440,1024,900,420]) {await Promise.all([kbot,reference].map(page=>page.setViewportSize({width,height:1000})));await compareRegions(kbot,reference,['.composition-layout','.layer-nav','.layer-nav header','.layer-nav button','.resource-panel','.resource-panel > header','.resource-card-grid','.resource-card-shell','.resource-card','.resource-card dl','.resource-add-card'],{page:name,width,empty,state:'composition'});}
-      for(const page of [kbot,reference]) await page.getByRole('tab',{name:'接入层',exact:false}).click();
-      await compareRegions(kbot,reference,['.composition-layout','.layer-coming-soon'],{page:name,width:420,empty,state:'planned-layer'});
-      for(const page of [kbot,reference]) await page.getByRole('tab',{name:'数据层',exact:false}).click();
+      for(const page of [kbot,reference]) {if(empty) await page.locator('.business-step input').first().fill('MES 新业务系统');if(empty||interaction) await page.getByRole('button',{name:'下一步',exact:true}).click();else await page.locator('.wizard-steps button').nth(1).click();}
+      for(const width of [1440,1024,900,420]) {await Promise.all([kbot,reference].map(page=>page.setViewportSize({width,height:1000})));await compareRegions(kbot,reference,['.composition-layout','.resource-tree','.resource-tree header','.resource-tree-item','.deployment-workspace','.deployment-toolbar','.deployment-legend','.deployment-relations','.resource-tree-add'],{page:name,width,empty,state:'composition'});}
+      if (!empty) for(const page of [kbot,reference]) {
+        await page.getByRole('button',{name:'仅备份链路',exact:true}).click();
+        await page.locator('.resource-tree-item').first().waitFor();
+        assert.equal(await page.locator('.resource-tree-item').count(),1);
+        await page.getByRole('button',{name:'全部资源',exact:true}).click();
+      }
       if(empty) {
-        for(const page of [kbot,reference]) await page.getByRole('button',{name:'＋ 添加资源',exact:true}).click();
-        for(const width of [1440,1024,900,420]) {await Promise.all([kbot,reference].map(page=>page.setViewportSize({width,height:1000})));await compareRegions(kbot,reference,['.resource-config-drawer','.resource-config-drawer .admin-drawer-header','.resource-drawer-body','.resource-type-field','.resource-type-summary','.resource-config-drawer .admin-drawer-footer'],{page:name,width,empty,state:'resource-catalog'});}
-        for(const page of [kbot,reference]) await page.getByRole('button',{name:'配置数据库',exact:true}).click();
-      } else for(const page of [kbot,reference]) {await page.locator('.resource-card').first().click();await page.locator('.snapshot-status').waitFor();}
+        for(const page of [kbot,reference]) await page.locator('.deployment-toolbar').getByRole('button',{name:'＋ 添加资源',exact:true}).click();
+        for(const width of [1440,1024,900,420,320]) {
+          await Promise.all([kbot,reference].map(async page=>{
+            await page.setViewportSize({width,height:1000});
+            const body = page.locator('.resource-picker-body');
+            assert.ok(await body.evaluate(node=>node.scrollWidth<=node.clientWidth),'资源卡片不能在抽屉内横向溢出');
+          }));
+          await compareRegions(kbot,reference,['.resource-config-drawer','.resource-config-drawer .admin-drawer-header','.resource-picker-body','.resource-picker','.resource-picker-layer','.resource-picker-choices','.resource-picker-card','.resource-picker-selection','.resource-picker-footer'],{page:name,width,empty,state:'resource-catalog'});
+        }
+        for(const [platform,page] of [['kbot',kbot],['ammolite',reference]]) {
+          const previousTheme = await page.evaluate(()=>document.documentElement.dataset.theme);
+          for(const [theme,width] of [['light',1440],['dark',1440],['dark',390]]) {
+            await page.setViewportSize({width,height:900});
+            await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
+            await page.locator('.resource-config-drawer').screenshot({path:resolve(artifacts,`${platform}-resource-picker-${theme}-${width}.png`)});
+          }
+          await page.evaluate(theme=>{
+            if (theme === undefined) delete document.documentElement.dataset.theme;
+            else document.documentElement.dataset.theme=theme;
+          },previousTheme);
+        }
+        for(const page of [kbot,reference]) {
+          await page.getByRole('group',{name:'按拓扑层选择资源'}).getByText('数据库',{exact:true}).click();
+          await page.getByRole('button',{name:'配置数据库',exact:true}).click();
+        }
+      } else for (const page of [kbot,reference]) {
+        await page.locator('.resource-tree-item').first().click();
+        const detail = page.locator('.deployment-detail-body');
+        const insets = [];
+        for (const width of [1440,420]) {
+          await page.setViewportSize({width,height:1000});
+          insets.push(await detail.evaluate(body => {
+            const bounds = body.getBoundingClientRect();
+            return ['.resource-tree-detail','.resource-relations'].map(selector => {
+              const child = body.querySelector(selector).getBoundingClientRect();
+              return [Math.round(child.left - bounds.left), Math.round(bounds.right - child.right)];
+            });
+          }));
+        }
+        await page.getByRole('button',{name:interaction?'编辑资源':'查看配置',exact:true}).click();
+        await page.locator('.snapshot-status').waitFor();
+        for (const [index,width] of [1440,420].entries()) {
+          await page.setViewportSize({width,height:1000});
+          const standard = await page.locator('.resource-drawer-body').evaluate(body => {
+            const style = getComputedStyle(body);
+            return [parseFloat(style.paddingLeft), parseFloat(style.paddingRight)];
+          });
+          assert.ok(standard.every(value => value > 0),'标准抽屉正文应有留白');
+          assert.deepEqual(insets[index],[standard,standard],`节点卡片和资源关系应与配置抽屉对齐（${width}px）`);
+        }
+      }
       for(const width of [1440,1024,900,420]) {await Promise.all([kbot,reference].map(async page=>{await page.setViewportSize({width,height:1000});await page.locator('.resource-drawer-body').evaluate(node=>{node.scrollTop=0;});}));await compareRegions(kbot,reference,['.resource-config-drawer','.resource-config-drawer .admin-drawer-header','.resource-drawer-body','.resource-drawer-form','.editor-grid','.database-grid','.connection-layout','.connection-field-group','.connection-row','.readonly-detail-section','.readonly-detail-section dl','.snapshot-settings','.snapshot-body','.snapshot-status','.resource-config-drawer .admin-drawer-footer'],{page:name,width,empty,state:'resource-editor'});}
       if(empty) {
         for(const page of [kbot,reference]) {
@@ -966,7 +1029,7 @@ try {
         for(const page of [kbot,reference]) await page.locator('.resource-config-drawer').getByText('容器范围',{exact:true}).locator('..').locator('select').selectOption('PDB');
         for(const width of [1440,420]) {await Promise.all([kbot,reference].map(async page=>{await page.setViewportSize({width,height:1000});await page.locator('.resource-drawer-body').evaluate(node=>{node.scrollTop=0;});}));await compareRegions(kbot,reference,['.connection-access-row','.resource-drawer-editor-footer'],{page:name,width,empty,state:'oracle-pdb'});}
         for(const page of [kbot,reference]) await page.locator('.resource-config-drawer').getByText('部署形态',{exact:true}).locator('..').locator('select').selectOption('RAC');
-        for(const width of [1440,420]) {await Promise.all([kbot,reference].map(async page=>{await page.setViewportSize({width,height:1000});await page.locator('.resource-drawer-body').evaluate(node=>{node.scrollTop=0;});}));await compareRegions(kbot,reference,['.editor-grid','.database-grid','.rac-editor','.rac-guidance','.rac-node-list','.rac-node-card','.rac-node-card header','.rac-node-card .editor-grid','.rac-add-node','.resource-drawer-editor-footer'],{page:name,width,empty,state:'new-rac'});}
+        for(const width of [1440,420]) {await Promise.all([kbot,reference].map(async page=>{await page.setViewportSize({width,height:1000});await page.locator('.resource-drawer-body').evaluate(node=>{node.scrollTop=0;});}));await compareRegions(kbot,reference,['.editor-grid','.database-grid','.rac-guidance','.connection-layout','.resource-drawer-editor-footer'],{page:name,width,empty,state:'new-rac-node'});}
       }
       if(interaction) {
         for(const page of [kbot,reference]) await page.locator('.snapshot-toggle input').check();
@@ -977,42 +1040,85 @@ try {
           await page.evaluate(()=>{fixtureHoldWrites=true;});
           await page.locator('.snapshot-actions').getByRole('button',{name:'测试连接并刷新能力',exact:true}).click();
           await page.waitForFunction(()=>typeof fixtureReleaseWrite==='function');
-          assert.ok(await page.getByRole('button',{name:'保存草稿',exact:true}).isDisabled(),'能力刷新期间不得保存草稿');
+          assert.ok(await page.locator('.workspace-actions').getByText('保存草稿',{exact:true}).isDisabled(),'能力刷新期间不得保存草稿');
           assert.ok(await page.locator('.snapshot-actions button').isDisabled(),'能力刷新期间不得重复提交');
           await page.evaluate(()=>{fixtureHoldWrites=false;fixtureReleaseWrite();});
           await page.locator('.snapshot-error').waitFor();
           assert.equal(await page.locator('.snapshot-toggle input').isChecked(),true,'刷新失败不能丢失暂存策略');
           assert.equal(await page.getByLabel('跟踪 SQL 上限').inputValue(),'80');
-          assert.equal(await page.getByRole('button',{name:'保存草稿',exact:true}).isDisabled(),false,'刷新完成后恢复保存草稿');
+          assert.equal(await page.locator('.snapshot-actions button').isDisabled(),false,'刷新完成后恢复采集操作');
         }
       }
-      for(const page of [kbot,reference]) await page.locator('.resource-config-drawer .admin-drawer-header button').click();
-      for(const page of [kbot,reference]) {if(empty||interaction) await page.getByRole('button',{name:'下一步',exact:true}).click();else await page.locator('.wizard-steps button').nth(2).click();}
-      for(const width of [1440,1024,900,420]) {await Promise.all([kbot,reference].map(page=>page.setViewportSize({width,height:1000})));await compareRegions(kbot,reference,['.topology-step','.topology-layout','.topology-canvas','.topology-heading','.unified-graph','.standalone-strip','.topology-node','.topology-hint','.topology-properties','.topology-properties-body','.topology-properties-body > header','.resource-readonly-note','.resource-relations','.topology-properties-actions'],{page:name,width,empty,state:'topology'});}
-      if(interaction) {
-        for(const width of [1440,1024,900,420]) {
-          await Promise.all([kbot,reference].map(page=>page.setViewportSize({width,height:1000})));
-          for(const page of [kbot,reference]) {await page.locator('.graph-edge-label').waitFor();assert.equal(await page.locator('.topology-node').count(),interaction==='rac'?3:2,'同一数据库在统一画布中只能出现一次');}
-          await compareRegions(kbot,reference,['.graph-stage','.graph-group','.graph-group.cluster','.graph-group header','.topology-toolbar','.topology-node','.graph-edge-label'],{page:name,width,empty,state:`related-${interaction}`});
-          const paths=await Promise.all([kbot,reference].map(page=>page.locator('.graph-edge > path').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('d').match(/-?\d+(?:\.\d+)?/g).map(Number)))));
-          assert.equal(paths[0].length,paths[1].length);
-          for(let i=0;i<paths[0].length;i++) for(let j=0;j<paths[0][i].length;j++) assert.ok(Math.abs(paths[0][i][j]-paths[1][i][j])<=1,`${width}px 拓扑曲线坐标应与参照相同`);
+      for(const page of [kbot,reference]) {
+        if (interaction === 'offline') {
+          const role = page.locator('.resource-config-drawer').getByText('数据库角色',{exact:true}).locator('..').locator('select');
+          await role.selectOption('UNKNOWN');
+          await role.selectOption('PRIMARY');
         }
-        for(const page of [kbot,reference]) {await page.locator('.graph-edge-label').dispatchEvent('click');await page.locator('.relation-sentence').waitFor();}
-        await compareRegions(kbot,reference,['.topology-properties','.topology-properties-body','.inferred-relation-note','.relation-sentence','.relation-sentence label','.relation-editor-help'],{page:name,width:420,empty,state:'inferred-relation'});
+        const drawer = page.locator('.resource-config-drawer');
+        await drawer.getByRole('button',{name:empty||interaction?'完成':'关闭',exact:true}).click();
+      }
+      if (empty) {
+        for (const page of [kbot,reference]) {
+          await page.locator('.deployment-relations summary').click();
+          await page.locator('.deployment-relations').getByRole('button',{name:/^RAC 集群/}).click();
+          await page.getByLabel('RAC 名称',{exact:true}).fill('业务库 RAC');
+        }
+        for (const width of [1440,420]) {
+          await Promise.all([kbot,reference].map(page=>page.setViewportSize({width,height:1000})));
+          await compareRegions(kbot,reference,['.topology-properties-body','.inferred-relation-note','.rac-relation-members','.rac-relation-members article','.rac-add-node','.deployment-drawer-footer'],{page:name,width,empty,state:'rac-cluster'});
+        }
+        for (const page of [kbot,reference]) {
+          await page.locator('.resource-config-drawer').getByRole('button',{name:'完成',exact:true}).click();
+          const list = page.locator('.deployment-relations');
+          if (await list.evaluate(node=>node.open)) await list.locator('summary').click();
+        }
+      }
+      for(const width of [1440,1024,900,420]) {
+        await Promise.all([kbot,reference].map(page=>page.setViewportSize({width,height:1000})));
+        await compareRegions(kbot,reference,['.deployment-workspace','.deployment-toolbar','.deployment-scroll','.deployment-canvas','.deployment-tier-label','.deployment-node','.deployment-relations'],{page:name,width,empty,state:'topology'});
+      }
+      if(interaction) {
+        const relationships = page => page.locator('.deployment-workspace [data-deployment-relation]').filter({hasText:'Data Guard'});
+        const relationship = page => relationships(page).first();
+        for(const page of [kbot,reference]) {
+          assert.equal(await page.locator('.deployment-node').count(),interaction==='rac'?3:2,'同一数据库实例在画布中只出现一次');
+          const list = page.locator('.deployment-relations');
+          await list.locator('summary').click();
+          if (interaction === 'rac') {
+            await list.getByRole('button',{name:/^RAC 集群/}).click();
+            await page.getByLabel('集群角色').selectOption('UNKNOWN');
+            await page.getByLabel('集群角色').selectOption('PRIMARY');
+            await page.locator('.resource-config-drawer').getByRole('button',{name:'完成',exact:true}).click();
+            if (!await list.evaluate(node=>node.open)) await list.locator('summary').click();
+          }
+          const ids = await relationships(page).evaluateAll(rows => rows.map(row => row.dataset.deploymentRelation));
+          assert.equal(new Set(ids).size,1,'RAC 的各实例连线应打开同一条 Data Guard 关系');
+          await relationship(page).click();
+          await page.locator('.relation-sentence').waitFor();
+        }
+        await compareRegions(kbot,reference,['.topology-properties-body','.inferred-relation-note','.relation-sentence','.relation-sentence label','.relation-editor-help'],{page:name,width:420,empty,state:'inferred-relation'});
         for(const page of [kbot,reference]) await page.locator('.relation-sentence select').nth(1).selectOption('OGG');
-        await compareRegions(kbot,reference,['.relation-override-note','.relation-sentence','.topology-properties-actions'],{page:name,width:420,empty,state:'manual-override'});
-        for(const page of [kbot,reference]) {await page.getByRole('button',{name:'恢复自动推导',exact:true}).click();await page.getByRole('button',{name:'删除关系',exact:true}).click();await page.getByRole('button',{name:'恢复自动识别',exact:true}).click();}
-        for(const page of [kbot,reference]) {await page.locator('.graph-edge-label').waitFor();assert.equal(await page.locator('.graph-edge').count(),1);}
-        if(interaction==='rac') {
-          for(const page of [kbot,reference]) await page.locator('.graph-group.cluster header button').click();
-          await compareRegions(kbot,reference,['.inferred-relation-note','.relation-readonly-summary','.rac-relation-members','.rac-relation-members article'],{page:name,width:420,empty,state:'fixed-rac'});
-          for(const page of [kbot,reference]) assert.equal(await page.getByRole('button',{name:'删除关系',exact:true}).count(),0,'受管 RAC 不能在拓扑中删除');
+        await compareRegions(kbot,reference,['.relation-override-note','.relation-sentence'],{page:name,width:420,empty,state:'manual-override'});
+        for(const page of [kbot,reference]) {
+          await page.getByRole('button',{name:'恢复自动推导',exact:true}).click();
+          await page.getByRole('button',{name:'删除关系',exact:true}).click();
+          await page.getByRole('button',{name:'恢复自动识别',exact:true}).click();
+          if (!await page.locator('.deployment-relations').evaluate(node => node.open)) await page.locator('.deployment-relations summary').click();
+          await relationship(page).waitFor();
+          if(interaction==='rac') {
+            await page.locator('.deployment-relations').getByRole('button',{name:/^RAC 集群/}).click();
+            assert.equal(await page.getByRole('button',{name:'删除关系',exact:true}).count(),0,'受管 RAC 不应使用普通关系删除入口');
+            assert.ok(await page.getByRole('button',{name:'移除整个集群',exact:true}).isVisible());
+            await page.getByRole('button',{name:'关闭关系详情',exact:true}).click();
+          }
+          await relationship(page).click();
+          await page.getByRole('button',{name:'确认关系',exact:true}).click();
         }
         for(const page of [kbot,reference]) {await page.evaluate(()=>{fixtureHoldWrites=true;});await page.getByRole('button',{name:'保存草稿',exact:true}).click();await page.waitForFunction(()=>typeof fixtureReleaseWrite==='function');assert.ok(await page.getByRole('button',{name:'保存草稿',exact:true}).isDisabled());}
         for(const page of [kbot,reference]) {
           const call=await page.evaluate(()=>fixtureRequests.find(item=>item.method==='POST'&&item.path.endsWith('/business-system-drafts'))),body=JSON.parse(call.body);
-          assert.equal(body.mode,'EDIT');assert.equal(body.business_system_id,'system-1');assert.equal(body.payload.resources[0].workload_snapshot.policy.top_statement_limit,80);assert.equal(body.payload.resources[0].workload_snapshot.policy.enabled,true);assert.equal(body.payload.relations.filter(item=>item.relation_type_key==='DATA_GUARD').length,1);assert.ok(Array.isArray(body.payload.dismissed_inference_keys));
+          assert.equal(body.mode,'EDIT');assert.equal(body.business_system_id,'system-1');assert.equal(body.payload.resources[0].workload_snapshot.policy.top_statement_limit,80);assert.equal(body.payload.resources[0].workload_snapshot.policy.enabled,true);assert.deepEqual(body.payload.relations.filter(item=>item.relation_type_key==='DATA_GUARD').map(item=>item.confirmation_status),['CONFIRMED']);assert.ok(Array.isArray(body.payload.dismissed_inference_keys));
           await page.evaluate(()=>{fixtureHoldWrites=false;fixtureReleaseWrite();});await page.getByRole('button',{name:'保存草稿',exact:true}).waitFor();
           await page.waitForFunction(()=>!document.querySelector('.workspace-actions button').disabled);
         }

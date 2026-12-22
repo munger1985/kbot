@@ -424,8 +424,6 @@ class ResourceProtectionProfileUpsert(AIOpsContract):
     backup_frequency_hours: int = Field(default=24, ge=1, le=8760)
     backup_success_max_age_hours: int = Field(default=26, ge=1, le=8760)
     backup_retention_days: int = Field(default=30, ge=1, le=3650)
-    rpo_seconds: int = Field(ge=0, le=31_536_000)
-    rto_seconds: int = Field(ge=60, le=31_536_000)
     drill_required: bool
     required_drill_interval_days: int = Field(ge=1, le=3650)
     required_assurance_level: RecoveryAssuranceLevel
@@ -836,7 +834,7 @@ class InstanceDiscoveryRequest(AIOpsContract):
 
     schema_version: str = PUBLIC_SCHEMA_VERSION
     db_types: tuple[DatabaseType, ...] = ()
-    resource_scope: Literal["DATABASE", "HOST"] = "DATABASE"
+    resource_scope: Literal["DATABASE", "HOST", "CONTAINER"] = "DATABASE"
     page_size: int = Field(default=50, ge=1, le=100)
     cursor: str | None = Field(default=None, min_length=1, max_length=8192)
 
@@ -864,11 +862,30 @@ class HostDiscoveryCandidate(AIOpsContract):
     locator_key: str = Field(min_length=1, max_length=512)
 
 
+class ContainerCandidateFacts(AIOpsContract):
+    """发现时的展示线索，不参与容器身份或保存校验。"""
+
+    name: str = Field(min_length=1, max_length=256)
+    host_key: str = Field(min_length=1, max_length=512)
+    host_name: str = Field(min_length=1, max_length=256)
+    host_binding_key: str | None = Field(default=None, min_length=1, max_length=512)
+    image: str | None = Field(default=None, min_length=1, max_length=384)
+    short_id: str | None = Field(default=None, min_length=1, max_length=12)
+    category: Literal["DATABASE", "OBSERVABILITY", "OTHER"] = "OTHER"
+    database_type: DatabaseType | None = None
+    database_certainty: Literal["KNOWN_IMAGE", "HINT"] | None = None
+
+
+class ContainerDiscoveryCandidate(HostDiscoveryCandidate):
+    container: ContainerCandidateFacts
+
+
 class InstanceDiscoveryPage(CursorPage):
     schema_version: str = PUBLIC_SCHEMA_VERSION
     source_id: UUIDv7
     items: tuple[InstanceDiscoveryCandidate, ...] = ()
     host_items: tuple[HostDiscoveryCandidate, ...] = ()
+    container_items: tuple[ContainerDiscoveryCandidate, ...] = ()
 
 
 class InstanceMappingItem(AIOpsContract):

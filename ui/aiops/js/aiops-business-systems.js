@@ -4,7 +4,7 @@
   const api = "/api/v1/apps/aiops";
   const shell = globalThis.KBotAIOpsShell;
   const request = (path, options) => KBotAIOpsAuth.request(`${api}${path}`, options);
-  const state = { items: [], groupsById: new Map(), status: "", search: "", busyId: "" };
+  const state = { items: [], groupsById: new Map(), status: "", search: "", busyId: "", canRestoreSchedules: false };
   const environmentLabels = { PROD: "生产", STG: "预发布", DEV: "开发" };
   const importanceLabels = { 1: "低", 2: "一般", 3: "重要", 4: "关键", 5: "核心" };
   const architectureLabels = {
@@ -14,6 +14,7 @@
     DATA_GUARD: "Data Guard",
     RAC_DATA_GUARD: "RAC + Data Guard",
     MYSQL_REPLICATION: "MySQL 主从复制",
+    MYSQL_GROUP_REPLICATION: "MySQL Group Replication",
     POSTGRES_STREAMING: "PostgreSQL 流复制",
     OGG: "Oracle GoldenGate",
     DEBEZIUM_CDC: "Debezium CDC",
@@ -52,7 +53,7 @@
 
   function card(item, groupsById) {
     const importanceLevel = Math.min(5, Math.max(1, Number(item.importance_level) || 1));
-    const stepLabels = { BUSINESS_INFO: "业务信息", SYSTEM_COMPOSITION: "系统构成", TOPOLOGY_CONFIRMATION: "拓扑确认" };
+    const stepLabels = { BUSINESS_INFO: "业务信息", SYSTEM_COMPOSITION: "系统构成", TOPOLOGY_CONFIRMATION: "系统构成" };
     const labels = item.draft_id
       ? `<span>${shell.escape(stepLabels[item.current_step] || "业务信息")}</span>`
       : (item.architecture_labels || []).length
@@ -85,7 +86,7 @@
   function addCard(empty) {
     const help = empty
       ? "当前暂无业务系统；从业务信息开始建立第一个系统"
-      : "登记业务归属，再接入数据库、应用服务、中间件、网络或存储资源";
+      : "登记业务归属，再建立主机、容器、数据库、应用与存储的承载关系";
     return `<a class="management-catalog-add-card business-system-add-card" href="./business-system-workspace.html?id=new" data-write-ready>
       <span class="management-catalog-add-mark" aria-hidden="true">+</span><strong>新增业务系统</strong><small>${help}</small>
     </a>`;
@@ -132,15 +133,17 @@
     return shell.confirmAction({ title, message, confirmLabel, tone: danger ? "danger" : "warning" });
   }
 
-  async function command(item, action, reason = null) {
+  async function command(item, action, reason = null, restoreSchedules = false) {
     state.busyId = item.business_system_id;
     try {
       await request(`/business-systems/${encodeURIComponent(item.business_system_id)}/${action}`, {
         method: "POST",
         headers: { "If-Match": `"rv-${item.row_version}"`, "Idempotency-Key": KBotAIOpsAuth.uuid() },
-        body: JSON.stringify(reason ? { reason } : {}),
+        body: JSON.stringify(reason ? { reason } : { restore_schedules: restoreSchedules }),
       });
-      shell.toast(action === "enable" ? (item.status === "DRAFT" ? "业务系统已上线" : "业务系统已重新上线") : "业务系统已下线");
+      shell.toast(action === "disable" ? "业务系统已下线，调度处理结果见通知中心"
+        : item.status === "DRAFT" ? "业务系统已上线" : restoreSchedules ? "业务系统已重新上线，计划恢复情况见通知中心"
+        : "业务系统已重新上线。暂停的计划需手动恢复");
       await load();
     } catch (error) { shell.toast(error.message); }
     finally { state.busyId = ""; }
@@ -149,8 +152,16 @@
   async function enable(item) {
     if (!item || state.busyId) return;
     const first = item.status === "DRAFT";
-    if (!await confirmAction(first ? "上线业务系统？" : "重新上线业务系统？", `确认${first ? "上线" : "重新上线"}“${item.display_name}”？系统会先校验资源与拓扑配置。`, first ? "确认上线" : "重新上线")) return;
-    await command(item, "enable");
+    const result = await shell.confirmActionWithOption({
+      title: first ? "上线业务系统？" : "重新上线业务系统？",
+      message: `确认${first ? "上线" : "重新上线"}“${item.display_name}”？系统会先校验资源与拓扑配置。${first ? "" : "默认不恢复暂停的计划。"}`,
+      confirmLabel: first ? "确认上线" : "重新上线", tone: "warning",
+      option: !first && state.canRestoreSchedules ? {
+        label: "恢复下线时暂停的计划",
+        description: "只恢复仍符合条件的计划，不补跑离线期间的任务。备份和演练重新预检通过后才启用。",
+      } : undefined,
+    });
+    if (result.confirmed) await command(item, "enable", null, result.optionSelected);
   }
 
   async function removeDraft(item) {
@@ -186,7 +197,7 @@
     if (!item || state.busyId) return;
     const result = await shell.confirmActionWithReason({
       title: "下线业务系统？", tone: "danger", confirmLabel: "确认下线",
-      message: `确认下线“${item.display_name}”？下线后不再作为运行中的业务系统展示；资源、拓扑与历史数据保持不变。`,
+      message: `确认下线“${item.display_name}”？将暂停本系统巡检和独占数据库的备份、恢复演练。共享数据库继续保护，保留产物与历史，结果会发到通知中心。`,
       reason: { label: "下线原因", maxLength: 1000, placeholder: "请说明本次下线的业务背景或变更依据" },
     });
     if (result.confirmed) await command(item, "disable", result.reason);
@@ -211,5 +222,8 @@
 
   document.getElementById("refresh-systems").onclick = load;
   document.getElementById("system-search").oninput = (event) => { state.search = event.target.value; render(); };
-  shell.ready.then(load).catch((error) => shell.toast(error.message));
+  shell.ready.then(access => {
+    state.canRestoreSchedules = (access.permissions || []).includes("aiops:plan_manage");
+    return load();
+  }).catch((error) => shell.toast(error.message));
 })();

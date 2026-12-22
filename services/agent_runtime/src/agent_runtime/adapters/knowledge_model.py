@@ -1,5 +1,6 @@
 """Runtime 唯一证据模型请求适配器；发送正文/图像字节，不发送预览 URL。"""
 
+import asyncio
 import base64
 import json
 import re
@@ -10,6 +11,11 @@ from loguru import logger
 from knowledge_algorithms.contracts.errors import require
 from platform_clients.knowledge_computation import KnowledgeComputationClientError
 from agent_runtime.application.knowledge_delivery import ModelEvidenceReply, EvidenceDeliveryError
+
+
+# 小于外层回答任务的 120 秒，预留证据准备、撤销和交付审计时间。
+VERIFY_FIRST_SECONDS, VERIFY_TOTAL_SECONDS = 20, 30
+VISION_FIRST_SECONDS, VISION_TOTAL_SECONDS = 45, 75
 
 
 class KnowledgeEvidenceModelGateway:
@@ -71,11 +77,14 @@ class KnowledgeEvidenceModelGateway:
             raise EvidenceDeliveryError("FAILED") from exc
         try:
             endpoint = "/internal/v1/inference" if self.supports_images else "/internal/v1/chat/completions"
+            if self.supports_images:
+                response = await self._vision_answer(endpoint, payload, on_preview, verify=False)
+            elif on_preview is not None:
+                response = await self._stream_answer(endpoint, {**payload, "stream": True}, on_preview)
+            else:
+                response = await self.client.json("POST", endpoint, auth_context=self.auth_context, payload=payload)
             if on_preview is not None:
-                body = await self._stream_answer(endpoint, {**payload, "stream": True}, on_preview)
-                return self._reply(body, int(self.clock()))
-            response = await self.client.json("POST", endpoint,
-                                              auth_context=self.auth_context, payload=payload)
+                return self._reply(response, int(self.clock()))
         except KnowledgeComputationClientError as exc:
             logger.warning("知识回答模型请求失败 | error_code={} | stage={} | upstream_status={} | question_image_count={}",
                            exc.code, exc.stage or "model_delivery", exc.status_code, len(question_images))
@@ -88,6 +97,32 @@ class KnowledgeEvidenceModelGateway:
         except (KeyError, IndexError, TypeError, ValueError):
             return ModelEvidenceReply("", (), sent_at)
         return self._reply(body, sent_at)
+
+    async def _vision_answer(self, endpoint, payload, on_preview, *, verify):
+        first, total = ((VERIFY_FIRST_SECONDS, VERIFY_TOTAL_SECONDS) if verify
+                        else (VISION_FIRST_SECONDS, VISION_TOTAL_SECONDS))
+        clock = asyncio.get_running_loop().time
+        start = clock()
+        stage = "first_content" if on_preview else "completion"
+        request = {**payload, "timeout": total, "verification_copy": verify}
+        try:
+            async with asyncio.timeout_at(start + (first if on_preview else total)) as budget:
+                if on_preview is None:
+                    return await self.client.json("POST", endpoint, auth_context=self.auth_context, payload=request)
+
+                async def preview(text):
+                    nonlocal stage
+                    if stage == "first_content" and text.strip():
+                        stage = "completion"
+                        budget.reschedule(start + total)
+                    await on_preview(text)
+
+                return await self._stream_answer(endpoint, {**request, "stream": True}, preview)
+        except TimeoutError as exc:
+            logger.warning("知识视觉回答超时 | stage={} | verify={} | duration_ms={:.1f}",
+                           stage, verify, (clock() - start) * 1000)
+            # 未确认模型是否已收到，不能标记为成功，也不能向外层抛出可重试的任务超时。
+            raise EvidenceDeliveryError("UNKNOWN_DELIVERY") from exc
 
     @staticmethod
     def _reply(body, sent_at):

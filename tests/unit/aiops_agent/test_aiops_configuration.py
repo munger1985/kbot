@@ -662,6 +662,8 @@ class SystemDrivenInspectionPlanTest(unittest.IsolatedAsyncioTestCase):
             idempotency_key="inspection-create-1",
         )
 
+        self.assertEqual(uow.business_systems.get_scoped.await_args_list[0].kwargs,
+                         dict(business_system_id=SYSTEM_ID, domain_id=100, lock=True))
         self.assertEqual(1, len(added))
         self.assertEqual(agent_id, added[0].agent_id)
         self.assertEqual("ACTIVE", added[0].status)

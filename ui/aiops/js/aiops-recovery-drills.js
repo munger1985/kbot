@@ -39,8 +39,8 @@
   function renderProfile() {
     const profile = state.profile, badge = document.getElementById("recovery-workspace-state");
     badge.className = `status-pill ${profile?.drill_required ? "status-success" : "status-muted"}`;
-    badge.textContent = profile ? profile.drill_required ? `策略 v${profile.version_no}` : "无需定期演练" : "未配置策略";
-    const facts = [["RPO",profile ? seconds(profile.rpo_seconds) : "未配置"],["RTO",profile ? seconds(profile.rto_seconds) : "未配置"],["演练要求",profile?.drill_required ? `每 ${profile.required_drill_interval_days} 天` : "不要求定期演练"],["最低等级",profile?.drill_required ? assuranceLabels[profile.required_assurance_level] || profile.required_assurance_level : "不适用"]];
+    badge.textContent = profile ? profile.drill_required ? `人工演练策略 v${profile.version_no}` : "无需定期演练" : "未配置人工演练策略";
+    const facts = [["演练要求",profile?.drill_required ? `每 ${profile.required_drill_interval_days} 天` : "不要求定期演练"],["最低等级",profile?.drill_required ? assuranceLabels[profile.required_assurance_level] || profile.required_assurance_level : "不适用"]];
     document.getElementById("recovery-profile-summary").innerHTML = facts.map(([label,value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("");
   }
   function renderHistory() {

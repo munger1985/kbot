@@ -33,6 +33,20 @@ class BusinessSystemRepository(BusinessSystemDeletionRepositoryMixin, AIOpsRepos
     async def add_resource_source_binding(self, entity):
         return await self._add(entity)
 
+    async def recovery_objectives_for_resource(self, *, resource_id: UUID, domain_id: int):
+        """同一资源可能服务多个业务系统；只取当前域内在线的有效关联。"""
+        self._check_active()
+        statement = select(BusinessSystemEntity).join(
+            BusinessSystemResourceEntity,
+            BusinessSystemResourceEntity.business_system_id == BusinessSystemEntity.business_system_id,
+        ).where(
+            BusinessSystemResourceEntity.resource_id == resource_id,
+            BusinessSystemResourceEntity.status == "ACTIVE",
+            BusinessSystemEntity.domain_id == domain_id,
+            BusinessSystemEntity.status == "ENABLED",
+        )
+        return list((await self._session.scalars(statement.order_by(BusinessSystemEntity.business_system_id))).unique())
+
     async def list_resource_source_bindings(self, resource_id, *, active_only=True):
         self._check_active()
         statement = select(ResourceSourceBindingEntity).where(ResourceSourceBindingEntity.resource_id == resource_id)
@@ -373,6 +387,68 @@ class BusinessSystemRepository(BusinessSystemDeletionRepositoryMixin, AIOpsRepos
         )
 
         return list((await self._session.execute(statement.order_by(BusinessSystemEntity.business_system_id, ManagedResourceEntity.resource_id, ResourceRelationEntity.relation_id).limit(limit))).all())
+
+    async def backup_storage_is_in_system(
+        self, *, resource_id: UUID, storage_resource_id: UUID, domain_id: int,
+    ) -> bool:
+        """源数据库和存储须同时接入当前域内同一运行中的业务系统。"""
+        self._check_active()
+        source = aliased(BusinessSystemResourceEntity)
+        destination = aliased(BusinessSystemResourceEntity)
+        storage = ManagedResourceEntity
+        statement = (
+            select(storage.resource_id).select_from(BusinessSystemEntity)
+            .join(source, source.business_system_id == BusinessSystemEntity.business_system_id)
+            .join(destination, destination.business_system_id == BusinessSystemEntity.business_system_id)
+            .join(storage, storage.resource_id == destination.resource_id)
+            .where(
+                source.resource_id == resource_id, source.status == "ACTIVE", destination.status == "ACTIVE",
+                storage.resource_id == storage_resource_id, storage.resource_type_key == "STORAGE",
+                storage.lifecycle_status == "ACTIVE", storage.domain_id == domain_id,
+                BusinessSystemEntity.domain_id == domain_id, BusinessSystemEntity.status == "ENABLED",
+            )
+        )
+        return (await self._session.execute(statement.limit(1))).scalar_one_or_none() is not None
+
+    async def list_workload_host_rows(
+        self, *, resource_id: UUID, business_system_id: UUID | None, limit: int,
+        domain_id: int,
+    ) -> list[tuple[ManagedResourceEntity, UUID]]:
+        """只读取启用系统内已确认的直接承载边。"""
+        self._check_active()
+        host_link = aliased(BusinessSystemResourceEntity)
+        workload_link = aliased(BusinessSystemResourceEntity)
+        host_participant = aliased(RelationParticipantEntity)
+        workload_participant = aliased(RelationParticipantEntity)
+        workload = aliased(ManagedResourceEntity)
+        statement = (
+            select(ManagedResourceEntity, BusinessSystemEntity.business_system_id)
+            .select_from(ResourceRelationEntity)
+            .join(BusinessSystemEntity, BusinessSystemEntity.business_system_id == ResourceRelationEntity.business_system_id)
+            .join(workload_participant, workload_participant.relation_id == ResourceRelationEntity.relation_id)
+            .join(workload_link, (workload_link.system_resource_id == workload_participant.system_resource_id)
+                  & (workload_link.business_system_id == BusinessSystemEntity.business_system_id))
+            .join(workload, workload.resource_id == workload_link.resource_id)
+            .join(host_participant, host_participant.relation_id == ResourceRelationEntity.relation_id)
+            .join(host_link, (host_link.system_resource_id == host_participant.system_resource_id)
+                  & (host_link.business_system_id == BusinessSystemEntity.business_system_id))
+            .join(ManagedResourceEntity, ManagedResourceEntity.resource_id == host_link.resource_id)
+            .where(
+                workload.resource_id == resource_id,
+                workload.domain_id == domain_id, ManagedResourceEntity.domain_id == domain_id,
+                BusinessSystemEntity.domain_id == domain_id, BusinessSystemEntity.status == "ENABLED",
+                workload.lifecycle_status == "ACTIVE", ManagedResourceEntity.lifecycle_status == "ACTIVE",
+                workload_link.status == "ACTIVE", host_link.status == "ACTIVE",
+                ResourceRelationEntity.relation_type_key == "RUNS_ON",
+                ResourceRelationEntity.confirmation_status == "CONFIRMED",
+                workload_participant.participant_role == "WORKLOAD", host_participant.participant_role == "HOST",
+            )
+        )
+        if business_system_id is not None:
+            statement = statement.where(BusinessSystemEntity.business_system_id == business_system_id)
+        return list((await self._session.execute(
+            statement.order_by(ManagedResourceEntity.resource_id, BusinessSystemEntity.business_system_id).limit(limit)
+        )).all())
 
     async def list_relations(self, business_system_id: UUID) -> list[ResourceRelationEntity]:
         self._check_active()

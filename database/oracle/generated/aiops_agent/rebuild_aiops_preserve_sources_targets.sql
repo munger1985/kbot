@@ -30,12 +30,12 @@ BEGIN
       FROM KBOT_V_OPS_SCHEMA_VERSION;
 
     IF l_component <> 'AIOPS'
-       OR l_schema_version <> 62
-       OR l_contract_version <> 'aiops-oracle-v62-single-file-upload' THEN
+       OR l_schema_version <> 65
+       OR l_contract_version <> 'aiops-oracle-v65-backup-worker-registry' THEN
         raise_application_error(
             -20100,
-            '仅支持 AIOPS/62/'
-            || 'aiops-oracle-v62-single-file-upload，当前为 '
+            '仅支持 AIOPS/65/'
+            || 'aiops-oracle-v65-backup-worker-registry，当前为 '
             || l_component || '/' || l_schema_version || '/' || l_contract_version
         );
     END IF;
@@ -278,6 +278,8 @@ SELECT
     DISPLAY_NAME,
     ENVIRONMENT,
     IMPORTANCE_LEVEL,
+    RTO_SECONDS,
+    RPO_SECONDS,
     RESPONSIBILITY_GROUP_ID,
     DESCRIPTION,
     STATUS,
@@ -375,8 +377,6 @@ SELECT
     BACKUP_FREQUENCY_HOURS,
     BACKUP_SUCCESS_MAX_AGE_HOURS,
     BACKUP_RETENTION_DAYS,
-    RPO_SECONDS,
-    RTO_SECONDS,
     DRILL_REQUIRED,
     REQUIRED_DRILL_INTERVAL_DAYS,
     REQUIRED_ASSURANCE_LEVEL,
@@ -749,6 +749,8 @@ CREATE TABLE KBOT_OPS_BUSINESS_SYSTEM (
     DISPLAY_NAME VARCHAR2(256 CHAR) NOT NULL,
     ENVIRONMENT VARCHAR2(16 CHAR) NOT NULL,
     IMPORTANCE_LEVEL NUMBER(1) NOT NULL,
+    RTO_SECONDS NUMBER(9,0),
+    RPO_SECONDS NUMBER(9,0),
     RESPONSIBILITY_GROUP_ID RAW(16) NOT NULL,
     DESCRIPTION CLOB,
     STATUS VARCHAR2(16 CHAR) NOT NULL,
@@ -2390,8 +2392,8 @@ CREATE PROPERTY GRAPH KBOT_OPS_RESOURCE_GRAPH
 CREATE OR REPLACE VIEW KBOT_V_OPS_SCHEMA_VERSION AS
 SELECT
     'AIOPS' AS COMPONENT,
-    62 AS SCHEMA_VERSION,
-    'aiops-oracle-v62-single-file-upload' AS CONTRACT_VERSION
+    65 AS SCHEMA_VERSION,
+    'aiops-oracle-v65-backup-worker-registry' AS CONTRACT_VERSION
 FROM DUAL;
 
 COMMENT ON COLUMN KBOT_OPS_RUN.FINAL_ARTIFACT_ID IS
@@ -3473,6 +3475,20 @@ CREATE TABLE KBOT_OPS_KNOWLEDGE_CONFIG (
 -- KBot 4.0 AIOps：数据库资源保护目标和人工恢复演练证据。
 -- 业务枚举、版本单活、状态迁移和唯一性由应用事务负责。
 
+CREATE TABLE KBOT_OPS_BACKUP_WORKER (
+    REGISTRATION_DIGEST VARCHAR2(64 CHAR) PRIMARY KEY,
+    WORKER_ID RAW(16) NOT NULL,
+    DOMAIN_ID NUMBER(38) NOT NULL,
+    DISPLAY_NAME VARCHAR2(128 CHAR) NOT NULL,
+    TOOLS_JSON JSON NOT NULL,
+    SESSION_ID RAW(16),
+    LEASE_UNTIL TIMESTAMP(6) WITH TIME ZONE,
+    CONSTRAINT FK_OPS_BACKUP_WORKER_DOMAIN FOREIGN KEY (DOMAIN_ID)
+        REFERENCES KBOT_PLATFORM_DOMAIN (DOMAIN_ID)
+);
+
+CREATE INDEX IX_OPS_BACKUP_WORKER_SCOPE ON KBOT_OPS_BACKUP_WORKER (DOMAIN_ID, WORKER_ID);
+
 CREATE TABLE KBOT_OPS_PROTECTION_PLAN (
     RESOURCE_ID RAW(16) PRIMARY KEY,
     DOMAIN_ID NUMBER(38) NOT NULL,
@@ -3502,6 +3518,7 @@ CREATE TABLE KBOT_OPS_PROTECTION_RUN (
 );
 
 CREATE INDEX IX_OPS_PROT_RUN_PENDING ON KBOT_OPS_PROTECTION_RUN (STATUS, DEADLINE_AT);
+CREATE INDEX IX_OPS_PROT_RUN_RESOURCE ON KBOT_OPS_PROTECTION_RUN (RESOURCE_ID);
 
 CREATE TABLE KBOT_OPS_RECOVERY_PROFILE (
     RECOVERY_PROFILE_ID RAW(16) PRIMARY KEY,
@@ -3512,8 +3529,6 @@ CREATE TABLE KBOT_OPS_RECOVERY_PROFILE (
     BACKUP_FREQUENCY_HOURS NUMBER(10) NOT NULL,
     BACKUP_SUCCESS_MAX_AGE_HOURS NUMBER(10) NOT NULL,
     BACKUP_RETENTION_DAYS NUMBER(10) NOT NULL,
-    RPO_SECONDS NUMBER(19) NOT NULL,
-    RTO_SECONDS NUMBER(19) NOT NULL,
     DRILL_REQUIRED NUMBER(1) NOT NULL,
     REQUIRED_DRILL_INTERVAL_DAYS NUMBER(10) NOT NULL,
     REQUIRED_ASSURANCE_LEVEL VARCHAR2(32 CHAR) NOT NULL,
@@ -4636,6 +4651,8 @@ INSERT INTO KBOT_OPS_BUSINESS_SYSTEM (
     DISPLAY_NAME,
     ENVIRONMENT,
     IMPORTANCE_LEVEL,
+    RTO_SECONDS,
+    RPO_SECONDS,
     RESPONSIBILITY_GROUP_ID,
     DESCRIPTION,
     STATUS,
@@ -4652,6 +4669,8 @@ SELECT
     DISPLAY_NAME,
     ENVIRONMENT,
     IMPORTANCE_LEVEL,
+    RTO_SECONDS,
+    RPO_SECONDS,
     RESPONSIBILITY_GROUP_ID,
     DESCRIPTION,
     STATUS,
@@ -4807,8 +4826,6 @@ INSERT INTO KBOT_OPS_RECOVERY_PROFILE (
     BACKUP_FREQUENCY_HOURS,
     BACKUP_SUCCESS_MAX_AGE_HOURS,
     BACKUP_RETENTION_DAYS,
-    RPO_SECONDS,
-    RTO_SECONDS,
     DRILL_REQUIRED,
     REQUIRED_DRILL_INTERVAL_DAYS,
     REQUIRED_ASSURANCE_LEVEL,
@@ -4834,8 +4851,6 @@ SELECT
     BACKUP_FREQUENCY_HOURS,
     BACKUP_SUCCESS_MAX_AGE_HOURS,
     BACKUP_RETENTION_DAYS,
-    RPO_SECONDS,
-    RTO_SECONDS,
     DRILL_REQUIRED,
     REQUIRED_DRILL_INTERVAL_DAYS,
     REQUIRED_ASSURANCE_LEVEL,
@@ -5115,6 +5130,7 @@ BEGIN
           'KBOT_OPS_AGENT_VERSION_KNOW_BASE',
           'KBOT_OPS_RECOVERY_PROFILE',
           'KBOT_OPS_RECOVERY_DRILL',
+          'KBOT_OPS_BACKUP_WORKER',
           'KBOT_OPS_PROTECTION_PLAN',
           'KBOT_OPS_PROTECTION_RUN',
           'KBOT_OPS_RESPONSIBILITY_GROUP',
@@ -5293,7 +5309,7 @@ BEGIN
       INTO l_component, l_schema_version, l_contract_version
       FROM KBOT_V_OPS_SCHEMA_VERSION;
 
-    IF l_table_count <> 104 OR l_view_count <> 10 THEN
+    IF l_table_count <> 105 OR l_view_count <> 10 THEN
         raise_application_error(
             -20001,
             'AIOps 对象数量错误：表=' || l_table_count || '，视图=' || l_view_count
@@ -5319,7 +5335,7 @@ BEGIN
         raise_application_error(-20005, 'KBOT_OPS_RUN.WORKFLOW_KIND 缺失或允许为空。');
     END IF;
     IF l_required_column_count <> 30 THEN
-        raise_application_error(-20008, 'Schema 62 必需列缺失或允许为空。');
+        raise_application_error(-20008, 'Schema 65 必需列缺失或允许为空。');
     END IF;
     IF l_report_summary_count <> 1 THEN
         raise_application_error(-20013, 'KBOT_OPS_REPORT.SUMMARY 必须为 CLOB。');
@@ -5332,8 +5348,8 @@ BEGIN
         raise_application_error(-20014, 'AIOps 属性图集合不符合 Schema 合同。');
     END IF;
     IF l_component <> 'AIOPS'
-       OR l_schema_version <> 62
-       OR l_contract_version <> 'aiops-oracle-v62-single-file-upload' THEN
+       OR l_schema_version <> 65
+       OR l_contract_version <> 'aiops-oracle-v65-backup-worker-registry' THEN
         raise_application_error(
             -20006,
             'AIOps Schema 合同错误：'
@@ -5342,8 +5358,8 @@ BEGIN
     END IF;
 
     dbms_output.put_line(
-        '验证通过：104 张表、10 个视图，Schema Version '
-        || '62，合同 aiops-oracle-v62-single-file-upload。'
+        '验证通过：105 张表、10 个视图，Schema Version '
+        || '65，合同 aiops-oracle-v65-backup-worker-registry。'
     );
 END;
 /

@@ -10,13 +10,25 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from aiops_agent.application.configuration.common import ConfigurationScope, add_configuration_event
+from aiops_agent.application.configuration.business_system_schedules import (
+    lifecycle_summary, pause_system_schedules, resume_system_schedules,
+)
 from aiops_agent.application.configuration.business_system_deletion import BusinessSystemDeletionMixin
 from aiops_agent.application.configuration.database_resource_edit import (
     apply_database_connection, apply_resource_monitoring, validate_existing_oem_bindings,
 )
 from aiops_agent.application.configuration.projections import _source_binding_view
 from aiops_agent.application.configuration.resource_monitoring import apply_hardware_monitoring
-from aiops_agent.application.errors import resource_not_found, state_conflict, validation_failed
+from aiops_agent.application.errors import AIOpsApplicationError, resource_not_found, state_conflict, validation_failed
+from aiops_agent.application.host_ssh_profiles import (
+    OracleSshHostKeyChanged, get_host_ssh_profiles, remember_host_ssh_test_key, replace_host_ssh_key, require_host_ssh_editor,
+    resolve_host_ssh_test, save_host_ssh_profile,
+)
+from platform_core.contracts.aiops.host_ssh import (
+    HostSshConnectionResult, HostSshConnectionTest, HostSshKeyPreview, HostSshKeyReplacement, HostSshProfileInput,
+    ssh_host_key_fingerprint,
+)
+from aiops_agent.application.oracle_ssh_catalog import topology_ssh_host_ids
 from aiops_agent.application.managed_credentials import AIOpsManagedCredentialError
 from aiops_agent.entities import (
     BusinessSystemDraftEntity,
@@ -30,6 +42,7 @@ from aiops_agent.entities import (
     ResourceRelationEntity,
 )
 from aiops_agent.persistence import AIOpsUnitOfWork
+from platform_core.contracts.aiops.resource_graph import compute_ssh_endpoint
 from platform_core.contracts.aiops import (
     BusinessSystemDraftCreate,
     BusinessSystemDraftPage,
@@ -109,6 +122,7 @@ RESOURCE_CODE_PREFIXES = {
 RELATION_RULES: dict[str, dict[str, tuple[int, int | None]]] = {
     "USES_EXADATA": {"DATABASE": (1, 1), "EXADATA": (1, 1)},
     "ORACLE_RAC": {"MEMBER": (2, None)},
+    "MYSQL_GROUP_REPLICATION": {"MEMBER": (2, None)},
     "DATA_GUARD": {"PRIMARY": (1, None), "STANDBY": (1, None)},
     "OGG": {"SOURCE": (1, None), "TARGET": (1, None)},
     "MYSQL_REPLICATION": {"SOURCE": (1, 1), "REPLICA": (1, None)},
@@ -181,6 +195,8 @@ def _relation_rule_issues(
         "MYSQL_REPLICATION": "MYSQL",
         "POSTGRES_STREAMING": "POSTGRESQL",
     }.get(relation.relation_type_key)
+    if relation.relation_type_key == "MYSQL_GROUP_REPLICATION" and (len(database_views) != len(participants) or engines != {"MYSQL"}):
+        issues.append(_issue("BLOCKING", "RELATION_ENGINE_INVALID", "MySQL Group Replication 成员必须是 MySQL 数据库", relation_id=relation.relation_id))
     if expected_engine is not None and engines != {expected_engine}:
         issues.append(_issue("BLOCKING", "RELATION_ENGINE_INVALID", f"{relation.relation_type_key} 的数据库资源必须全部为 {expected_engine}", relation_id=relation.relation_id))
     return issues
@@ -197,6 +213,8 @@ def _architecture_labels(resources: list[BusinessSystemResourceView], relations:
         labels.insert(0, "RAC_DATA_GUARD")
     if "MYSQL_REPLICATION" in relation_types:
         labels.append("MYSQL_REPLICATION")
+    if "MYSQL_GROUP_REPLICATION" in relation_types:
+        labels.append("MYSQL_GROUP_REPLICATION")
     if "POSTGRES_STREAMING" in relation_types:
         labels.append("POSTGRES_STREAMING")
     if "OGG" in relation_types:
@@ -205,7 +223,7 @@ def _architecture_labels(resources: list[BusinessSystemResourceView], relations:
         if cross_database_type in relation_types:
             labels.append(cross_database_type)
     databases = [item.resource.database for item in resources if item.resource.database is not None]
-    database_relations = {"ORACLE_RAC", "DATA_GUARD", "MYSQL_REPLICATION", "POSTGRES_STREAMING", "OGG",
+    database_relations = {"ORACLE_RAC", "DATA_GUARD", "MYSQL_REPLICATION", "MYSQL_GROUP_REPLICATION", "POSTGRES_STREAMING", "OGG",
                           "DEBEZIUM_CDC", "FLINK_CDC", "DATAX"}
     if (len(databases) == 1 and databases[0].deployment_type == "SINGLE_INSTANCE"
             and not relation_types.intersection(database_relations)):
@@ -217,6 +235,133 @@ def _architecture_labels(resources: list[BusinessSystemResourceView], relations:
 
 
 class BusinessSystemConfigurationMixin(BusinessSystemDeletionMixin):
+    async def get_managed_resource_ssh(self, *, scope: ConfigurationScope, resource_id: UUID):
+        async with self._uow_factory() as uow:
+            scope_args = _scope_args(scope)
+            host = await require_host_ssh_editor(uow, scope_args, scope.actor_id, resource_id)
+            return await get_host_ssh_profiles(uow, self._managed_credentials, scope_args, host)
+
+    async def save_managed_resource_ssh(self, *, scope: ConfigurationScope, resource_id: UUID, request: HostSshProfileInput):
+        async with self._uow_factory() as uow:
+            scope_args = _scope_args(scope)
+            host = await require_host_ssh_editor(uow, scope_args, scope.actor_id, resource_id, lock=True)
+            await save_host_ssh_profile(uow, self._managed_credentials, scope_args, scope.actor_id, host, request, self._now())
+            await uow.flush()
+            catalog = await get_host_ssh_profiles(uow, self._managed_credentials, scope_args, host)
+            await uow.commit()
+            return catalog
+
+    async def test_managed_resource_ssh(
+        self, *, scope: ConfigurationScope, resource_id: UUID, request: HostSshConnectionTest,
+    ) -> HostSshConnectionResult:
+        scope_args = _scope_args(scope)
+        try:
+            async with self._uow_factory() as uow:
+                host = await require_host_ssh_editor(uow, scope_args, scope.actor_id, resource_id)
+                if self._host_ssh_tester is None:
+                    return HostSshConnectionResult(status="UNAVAILABLE")
+                endpoint, host_key, username, private_key = await resolve_host_ssh_test(
+                    uow, self._managed_credentials, scope_args, host, request,
+                )
+            # Do not keep the database transaction open while probing the host.
+            status, learned = await self._host_ssh_tester(
+                endpoint, host_key=host_key, username=username, private_key=private_key,
+            )
+            if status != "CONNECTED":
+                return HostSshConnectionResult(status=status)
+            if host_key is None:
+                if learned is None:
+                    return HostSshConnectionResult(status="UNAVAILABLE")
+                async with self._uow_factory() as uow:
+                    await remember_host_ssh_test_key(
+                        uow, self._managed_credentials, scope_args, scope.actor_id, resource_id, request, endpoint, learned,
+                    )
+                    await uow.commit()
+                host_key = learned
+        except OracleSshHostKeyChanged:
+            return HostSshConnectionResult(status="HOST_KEY_CHANGED")
+        return HostSshConnectionResult(status="CONNECTED", fingerprint=ssh_host_key_fingerprint(host_key))
+
+    async def _read_ssh_host_key_replacement(self, scope, resource_id, request, *, read_identity):
+        scope_args = _scope_args(scope)
+        async with self._uow_factory() as uow:
+            host = await require_host_ssh_editor(uow, scope_args, scope.actor_id, resource_id)
+            endpoint, current, username, private_key = await resolve_host_ssh_test(
+                uow, self._managed_credentials, scope_args, host, request, read_identity=read_identity,
+            )
+        if current is None:
+            raise state_conflict("此主机还没有可信指纹，请使用「测试连接」")
+        previous = ssh_host_key_fingerprint(current)
+        if isinstance(request, HostSshKeyReplacement) and previous != request.previous_fingerprint:
+            raise state_conflict("原指纹已变化，请重新测试")
+        if self._host_ssh_tester is None:
+            raise validation_failed("AIOps 的 SSH 客户端不可用")
+        status, observed = await self._host_ssh_tester(
+            endpoint, host_key=None, username=username, private_key=None,
+        )
+        if status != "CONNECTED" or not observed:
+            raise validation_failed("未能读取当前 SSH 主机指纹，请检查主机和网络后重试")
+        if observed == current:
+            raise state_conflict("当前指纹已与可信记录一致，请重新测试连接")
+        preview = HostSshKeyPreview(previous_fingerprint=previous, observed_fingerprint=ssh_host_key_fingerprint(observed))
+        return endpoint, username, private_key, observed, preview
+
+    async def preview_managed_resource_ssh_key(self, *, scope, resource_id, request: HostSshConnectionTest) -> HostSshKeyPreview:
+        *_, preview = await self._read_ssh_host_key_replacement(scope, resource_id, request, read_identity=False)
+        return preview
+
+    async def replace_managed_resource_ssh_key(self, *, scope, resource_id, request: HostSshKeyReplacement) -> HostSshConnectionResult:
+        endpoint, username, private_key, observed, preview = await self._read_ssh_host_key_replacement(
+            scope, resource_id, request, read_identity=True,
+        )
+        if preview.observed_fingerprint != request.observed_fingerprint:
+            raise state_conflict("新指纹已变化，请重新读取并确认")
+        status, _ = await self._host_ssh_tester(endpoint, host_key=observed, username=username, private_key=private_key)
+        if status != "CONNECTED":
+            return HostSshConnectionResult(status=status)
+
+        scope_args = _scope_args(scope)
+        async with self._uow_factory() as uow:
+            async def linked_plans(*, lock):
+                ids = await topology_ssh_host_ids(uow, self._managed_credentials, scope_args, resource_id)
+                return await uow.protection_plans.oracle_ssh_plans(**scope_args, ssh_host_ids=ids, lock=lock)
+
+            # Same lock order as backup preflight and plan edits: plans first, then host.
+            plans = await linked_plans(lock=True)
+            host = await require_host_ssh_editor(uow, scope_args, scope.actor_id, resource_id, lock=True)
+            locked_ids = {plan.resource_id for plan in plans}
+            current_ids = {plan.resource_id for plan in await linked_plans(lock=False)}
+            if not current_ids <= locked_ids:
+                raise state_conflict("主机关联的备份计划已变化，请重新确认")
+            if await uow.protection_plans.has_running_backup(current_ids):
+                raise AIOpsApplicationError(
+                    code="OPS_SSH_HOST_BACKUP_RUNNING", message="此主机仍有备份运行，请待任务结束后再更换指纹",
+                    status_code=409,
+                )
+            await replace_host_ssh_key(uow, self._managed_credentials, scope_args, host, scope.actor_id, request, endpoint, observed)
+            paused = 0
+            for plan in plans:
+                if plan.resource_id not in current_ids:
+                    continue
+                approved = dict(plan.approval_json or {})
+                if plan.next_backup_at is None and not ("BACKUP" in approved or "BACKUP_REQUEST" in approved):
+                    continue
+                approved.pop("BACKUP", None)
+                approved["BACKUP_REQUEST"] = {"status": "REJECTED", "reason": "ORACLE_SSH_HOST_KEY_ROTATED"}
+                plan.approval_json = approved
+                plan.next_backup_at = None
+                paused += 1
+            await add_configuration_event(
+                uow=uow, scope=scope, aggregate_type="MANAGED_RESOURCE", aggregate_id=resource_id,
+                event_type="SSH_HOST_KEY_REPLACED", row_version=int(host.row_version),
+                details={
+                    **preview.model_dump(), "profile_id": str(request.profile_id),
+                    "changed_at": self._now().isoformat(), "plans_requiring_preflight": paused,
+                },
+            )
+            await uow.commit()
+        return HostSshConnectionResult(status="CONNECTED", fingerprint=preview.observed_fingerprint)
+
     _DRAFT_CREDENTIAL_NAMESPACE = "aiops-business-system-draft"
 
     def _seal_draft_payload(self, *, scope: ConfigurationScope, draft_id: UUID, payload: dict) -> dict:
@@ -433,6 +578,8 @@ class BusinessSystemConfigurationMixin(BusinessSystemDeletionMixin):
             importance_level=int(system.importance_level),
             responsibility_group_id=system.responsibility_group_id,
             description=system.description,
+            rto_seconds=int(system.rto_seconds) if system.rto_seconds is not None else None,
+            rpo_seconds=int(system.rpo_seconds) if system.rpo_seconds is not None else None,
             status=system.status,
             protection_status="UNCONFIGURED",
             resource_count=sum(type_counts.values()),
@@ -511,6 +658,8 @@ class BusinessSystemConfigurationMixin(BusinessSystemDeletionMixin):
                 importance_level=request.system.importance_level,
                 responsibility_group_id=request.system.responsibility_group_id,
                 description=request.system.description,
+                rto_seconds=request.system.rto_seconds,
+                rpo_seconds=request.system.rpo_seconds,
                 status="ENABLED",
                 row_version=1,
                 created_by=scope.actor_id,
@@ -820,6 +969,10 @@ class BusinessSystemConfigurationMixin(BusinessSystemDeletionMixin):
             if owner_group_id is not None:
                 await self._validate_group(uow=uow, scope=scope, group_id=owner_group_id, label="资源")
             if "attributes" in changes:
+                try:
+                    compute_ssh_endpoint(entity.resource_type_key, changes["attributes"])
+                except ValueError as exc:
+                    raise validation_failed(str(exc)) from None
                 changes["attributes_json"] = changes.pop("attributes")
             for key, value in changes.items():
                 setattr(entity, key, value)
@@ -1020,6 +1173,13 @@ class BusinessSystemConfigurationMixin(BusinessSystemDeletionMixin):
         if missing:
             raise validation_failed("资源关系包含不属于当前业务系统的资源")
         rules = RELATION_RULES[relation_type_key]
+        if relation_type_key == "MYSQL_GROUP_REPLICATION":
+            engines = {
+                link.system_resource_id: str(target.db_type) if database is not None and target is not None else ""
+                for link, _, database, target in detail_rows
+            }
+            if any(engines[item.system_resource_id] != "MYSQL" for item in participants):
+                raise validation_failed("MySQL Group Replication 成员必须是 MySQL 数据库")
         if relation_type_key == "USES_EXADATA":
             types = {link.system_resource_id: resource.resource_type_key for link, resource, *_ in detail_rows}
             if any(types[item.system_resource_id] != item.participant_role for item in participants):
@@ -1349,6 +1509,8 @@ class BusinessSystemConfigurationMixin(BusinessSystemDeletionMixin):
         reason = request.reason.strip() if request.reason else None
         if command == "disable" and not reason:
             raise validation_failed("请填写下线原因")
+        if command == "disable" and request.restore_schedules:
+            raise validation_failed("只允许在重新上线时请求恢复计划")
 
         async def handler(uow: AIOpsUnitOfWork, now: datetime) -> BusinessSystemResourceGraphDetail:
             assert uow.business_systems is not None
@@ -1361,6 +1523,9 @@ class BusinessSystemConfigurationMixin(BusinessSystemDeletionMixin):
             if entity.status not in allowed_current:
                 action = "上线" if desired == "ENABLED" else "下线"
                 raise state_conflict(f"当前状态不允许{action}业务系统")
+            reonline = entity.status == "DISABLED"
+            if request.restore_schedules and not reonline:
+                raise validation_failed("只允许在重新上线时请求恢复计划")
             detail = await self._system_detail(uow=uow, scope=scope, system=entity)
             if desired == "ENABLED":
                 blockers = [item.message for item in detail.validation_issues if item.severity == "BLOCKING"]
@@ -1371,7 +1536,33 @@ class BusinessSystemConfigurationMixin(BusinessSystemDeletionMixin):
             entity.updated_at = now
             await uow.flush()
             changed_targets = await self._sync_system_target_lifecycle(uow=uow, scope=scope, system=entity, now=now)
-            await add_configuration_event(uow=uow, scope=scope, aggregate_type="BUSINESS_SYSTEM", aggregate_id=entity.business_system_id, event_type=f"BUSINESS_SYSTEM_{desired}", row_version=int(entity.row_version), details={"target_lifecycle": "SYNCHRONIZED", "changed_target_ids": changed_targets, "resource_deletion": False, "reason": reason})
+            offline = desired == "DISABLED"
+            snapshot, restored = {}, None
+            if offline:
+                snapshot = await pause_system_schedules(uow=uow, scope=scope, system_id=business_system_id, now=now)
+            elif reonline and request.restore_schedules:
+                prior = await uow.outbox.latest_system_offline(system_id=business_system_id)
+                snapshot = (prior.payload_json.get("details", {}).get("paused_schedules", {}) if prior else {})
+                restored = await resume_system_schedules(
+                    service=self, uow=uow, scope=scope, system_id=business_system_id, snapshot=snapshot, now=now,
+                )
+            await add_configuration_event(
+                uow=uow, scope=scope, aggregate_type="BUSINESS_SYSTEM", aggregate_id=entity.business_system_id,
+                event_type=f"BUSINESS_SYSTEM_{desired}", row_version=int(entity.row_version),
+                details={"target_lifecycle": "SYNCHRONIZED", "changed_target_ids": changed_targets,
+                         "resource_deletion": False, "reason": reason,
+                         **({"paused_schedules": snapshot} if offline else {"restored_schedules": restored})},
+            )
+            if offline or reonline:
+                recipients = {str(scope.actor_id)}
+                group = await uow.work_items.get_group(group_id=entity.responsibility_group_id, **_scope_args(scope))
+                if group and group.status == "ACTIVE":
+                    members = await uow.work_items.list_group_members(group_id=group.responsibility_group_id)
+                    recipients.update(str(member.user_id) for member in members if member.status == "ACTIVE")
+                await uow.platform_notifications.emit_business_system_lifecycle(
+                    system=entity, scope=scope, offline=offline, recipients=recipients,
+                    summary=lifecycle_summary(offline=offline, snapshot=snapshot, restored=restored), now=now,
+                )
             return await self._system_detail(uow=uow, scope=scope, system=entity)
 
         return await self._idempotent(
@@ -1379,7 +1570,8 @@ class BusinessSystemConfigurationMixin(BusinessSystemDeletionMixin):
             operation=f"BUSINESS_SYSTEM_{command.upper()}",
             parent_resource=str(business_system_id),
             idempotency_key=idempotency_key,
-            payload={"row_version": expected_version, "reason": reason},
+            payload={"row_version": expected_version, "reason": reason,
+                     **({"restore_schedules": True} if request.restore_schedules else {})},
             response_type=BusinessSystemResourceGraphDetail,
             handler=handler,
         )

@@ -121,6 +121,14 @@ class RetrievalEngine:
         items = {key: items[key] for key in legal}
         manifests, relation_failed = [], False
         relation_anchors = legal[:query.requested_count] if primary_relations_only else legal
+        first_pages = {}
+        batch = getattr(backend, "follow_relations_batch", None)
+        if batch and relation_anchors:
+            requests = tuple(RelationRequest(items[key].source_keys, profile.relation_page_size, None)
+                             for key in relation_anchors)
+            pages = await batch(requests, scope, snapshot)
+            require(len(pages) == len(requests), "关联批读返回数量不符")
+            first_pages = dict(zip(relation_anchors, pages, strict=True))
         for key in relation_anchors:
             item = items[key]
             anchor_kind = "FIGURE" if item.kind in {ContentKind.FIGURE, ContentKind.IMAGE, ContentKind.PHOTO, ContentKind.PAGE} else (
@@ -129,7 +137,11 @@ class RetrievalEngine:
             seen_cursors = set()
             try:
                 for _ in range(profile.max_relation_pages):
-                    page = await backend.follow_relations(RelationRequest(item.source_keys, profile.relation_page_size, cursor), scope, snapshot)
+                    if cursor is None and key in first_pages:
+                        page = first_pages[key]
+                    else:
+                        page = await backend.follow_relations(
+                            RelationRequest(item.source_keys, profile.relation_page_size, cursor), scope, snapshot)
                     require(len(page.relations) <= profile.relation_page_size and page.exhausted == (page.continuation is None), "关联分页合同无效")
                     for relation in page.relations:
                         self.binding.check_owner(relation.source_key.owner_binding_ref)

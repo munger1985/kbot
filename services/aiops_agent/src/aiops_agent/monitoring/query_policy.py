@@ -17,6 +17,10 @@ _PROM_PLACEHOLDERS = {
     "${external_target}": _EXTERNAL_SENTINEL,
     "${host_target}": _HOST_SENTINEL,
 }
+_CONTAINER_PLACEHOLDERS = {
+    "${container_id}": "__AIOPS_CONTAINER_ID_SENTINEL__",
+    "${container_instance}": "__AIOPS_CONTAINER_INSTANCE_SENTINEL__",
+}
 _LOG_FILTER = re.compile(r'^\s*(\|=|!=)\s*"((?:[^"\\]|\\.)*)"\s*')
 
 
@@ -66,14 +70,19 @@ class PromQueryPolicy:
 
     def validate(
         self, query: str, *, window_seconds: int | None = None,
-        allow_window_end: bool = False,
+        allow_window_end: bool = False, container_scope: bool = False,
     ) -> ValidatedPromQuery:
         if not query.strip() or len(query) > self.snapshot.max_query_chars:
             raise MonitoringQueryRejected(
                 "PROMQL_LENGTH_INVALID", "PromQL 为空或超过长度限制"
             )
         substituted = query.strip()
-        for placeholder, sentinel in _PROM_PLACEHOLDERS.items():
+        placeholders = {**_PROM_PLACEHOLDERS, **(_CONTAINER_PLACEHOLDERS if container_scope else {})}
+        if any(sentinel in substituted for sentinel in placeholders.values()):
+            raise MonitoringQueryRejected(
+                "PROMQL_PLACEHOLDER_INVALID", "PromQL 包含保留占位符"
+            )
+        for placeholder, sentinel in placeholders.items():
             substituted = substituted.replace(placeholder, sentinel)
         if "${" in substituted:
             raise MonitoringQueryRejected(
@@ -149,7 +158,19 @@ class PromQueryPolicy:
                 for matcher in vector.matchers.matchers
                 if matcher.op == promql_parser.MatchOp.Equal
             }
-            if (
+            if container_scope:
+                required = {
+                    ("job", "cadvisor"),
+                    ("target_key", _HOST_SENTINEL),
+                    ("id", _CONTAINER_PLACEHOLDERS["${container_id}"]),
+                    ("instance", _CONTAINER_PLACEHOLDERS["${container_instance}"]),
+                }
+                if not required.issubset(exact) or any(value == _EXTERNAL_SENTINEL for _, value in exact):
+                    raise MonitoringQueryRejected(
+                        "PROMQL_TARGET_SCOPE_REQUIRED", "容器指标必须精确绑定 cAdvisor 采集目标及容器 ID"
+                    )
+                scopes.add("CONTAINER")
+            elif (
                 ("instance", _EXTERNAL_SENTINEL) in exact
                 or ("target_key", _EXTERNAL_SENTINEL) in exact
             ):
@@ -180,13 +201,12 @@ class PromQueryPolicy:
         # promql-parser 0.10 的 ``str(AST)`` 是调试结构，不是可执行 PromQL。
         # 语法与作用域已经由 AST 完成验证，冻结时保留去除首尾空白的原查询。
         normalized = substituted
-        normalized = normalized.replace(
-            _EXTERNAL_SENTINEL, "${external_target}"
-        ).replace(_HOST_SENTINEL, "${host_target}")
+        for placeholder, sentinel in placeholders.items():
+            normalized = normalized.replace(sentinel, placeholder)
         return ValidatedPromQuery(
             normalized_query=normalized,
             query_sha256=self._sha256(normalized),
-            policy_sha256=self._policy_hash(allow_window_end=allow_window_end),
+            policy_sha256=self._policy_hash(allow_window_end=allow_window_end, container_scope=container_scope),
             target_scopes=tuple(sorted(scopes)),
             metric_names=tuple(sorted(metrics)),
             window_seconds=window,
@@ -194,10 +214,12 @@ class PromQueryPolicy:
             max_series=self.snapshot.max_series,
         )
 
-    def _policy_hash(self, *, allow_window_end: bool = False) -> str:
+    def _policy_hash(self, *, allow_window_end: bool = False, container_scope: bool = False) -> str:
         policy = self.snapshot.model_dump(mode="json")
         if allow_window_end:
             policy["allow_window_end"] = True
+        if container_scope:
+            policy["container_scope"] = True
         return self._sha256(
             json.dumps(
                 policy,

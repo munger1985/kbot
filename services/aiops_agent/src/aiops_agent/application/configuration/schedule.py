@@ -30,7 +30,7 @@ def _parse_field(expression: str, minimum: int, maximum: int) -> set[int]:
     return values
 
 
-def _cron_matcher(expression, timezone_name, *, first_occurrence_only):
+def cron_matcher(expression, timezone_name, *, first_occurrence_only):
     fields = expression.split()
     if len(fields) != 5:
         raise validation_failed("Cron 必须是规范的五段表达式")
@@ -74,7 +74,7 @@ def _cron_matcher(expression, timezone_name, *, first_occurrence_only):
 
 
 def _find_cron_run(expression, timezone_name, at, *, forward, first_occurrence_only):
-    matches = _cron_matcher(expression, timezone_name, first_occurrence_only=first_occurrence_only)
+    matches = cron_matcher(expression, timezone_name, first_occurrence_only=first_occurrence_only)
     at = at.astimezone(UTC)
     current = at.replace(second=0, microsecond=0)
     step = timedelta(minutes=1 if forward else -1)
@@ -103,4 +103,4 @@ def previous_cron_run(*, expression: str, timezone_name: str, before: datetime) 
 
 
 def backup_cron_matches(*, expression: str, timezone_name: str, at: datetime) -> bool:
-    return _cron_matcher(expression, timezone_name, first_occurrence_only=True)(at)
+    return cron_matcher(expression, timezone_name, first_occurrence_only=True)(at)

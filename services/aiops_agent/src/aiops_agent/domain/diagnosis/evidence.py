@@ -218,7 +218,9 @@ def normalize_evidence_artifacts(
                     ("required_assurance_level", None),
                     ("required_backup_source_types", None),
                 ):
-                    value = profile.get(name)
+                    if name not in profile:
+                        continue
+                    value = profile[name]
                     facts.append(
                         _fact(
                             artifact_id=artifact_id,
@@ -235,6 +237,18 @@ def normalize_evidence_artifacts(
                             trust_level="USER_PROVIDED",
                         )
                     )
+            for index, objective in enumerate(payload.get("system_objectives", ())):
+                for name in ("rpo_seconds", "rto_seconds"):
+                    value = objective.get(name)
+                    if value is not None:
+                        facts.append(_fact(
+                            artifact_id=artifact_id, pointer=f"/system_objectives/{index}/{name}",
+                            source_type="USER_RESULT", source_group_id=source_group, target_id=target_id,
+                            fact_type=f"recovery.objective.{name}", value=value, unit="s",
+                            captured_at=payload.get("captured_at"), quality_flags=("USER_PROVIDED",),
+                            summary=f"业务系统 {objective['display_name']}：{name}={value}",
+                            trust_level="USER_PROVIDED",
+                        ))
             for field_name, fact_type in (
                 ("latest_attempt", "recovery.drill.latest_attempt"),
                 ("latest_verified_success", "recovery.drill.latest_verified_success"),

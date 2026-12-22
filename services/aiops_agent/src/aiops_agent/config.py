@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from platform_core.config import (
     ServiceConfig,
@@ -43,6 +43,7 @@ class AIOpsWorkerConfig(ServiceConfig):
     worker_id: str = Field(
         default="aiops-worker-local", min_length=1, max_length=256
     )
+    protection_backup_only: bool = Field(default=False, strict=True)
     concurrency: int = Field(default=4, ge=1, le=64)
     claim_interval_seconds: float = Field(default=2.0, ge=0.1, le=60)
     lease_seconds: int = Field(default=120, ge=30, le=3600)
@@ -238,14 +239,17 @@ from aiops_agent.composition.knowledge_profiles import KnowledgeFoundationConfig
 
 
 class AIOpsOracleLocalBackupConfig(BaseModel):
-    """部署侧登记本机 SYSBACKUP 实例与预先准备的目录；不是用户可写命令配置。"""
+    """Worker 合成的 Oracle 运行参数；不从部署 TOML 读取。"""
 
     target_id: UUID
+    worker_id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$")
     oracle_home: str = Field(pattern=r"^(/[a-zA-Z0-9_.-]+)+$")
     oracle_sid: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
     dbid: int = Field(gt=0, le=4294967295)
     db_unique_name: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_$#]{0,63}$")
     backup_root: str = Field(pattern=r"^(/[a-zA-Z0-9_.-]+)+$")
+    pdb_guid: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{32}$")
+    allow_cdb_backup: bool = Field(default=False, strict=True)
 
 
 _LocalBackupPath = Annotated[str, Field(pattern=r"^(/[a-zA-Z0-9_.-]+)+$")]
@@ -253,6 +257,7 @@ _LocalBackupPath = Annotated[str, Field(pattern=r"^(/[a-zA-Z0-9_.-]+)+$")]
 
 class _AIOpsLocalFileBackupConfig(BaseModel):
     target_id: UUID
+    worker_id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$")
     executable: _LocalBackupPath
     data_directory: _LocalBackupPath
     backup_root: _LocalBackupPath
@@ -272,6 +277,62 @@ class AIOpsXtraBackupConfig(_AIOpsLocalFileBackupConfig):
     checksum_executable: _LocalBackupPath
     socket: _LocalBackupPath
     server_uuid: UUID
+
+
+class _BackupToolEnvironment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    backup_root: _LocalBackupPath
+
+
+class OracleBackupEnvironment(_BackupToolEnvironment):
+    oracle_home: _LocalBackupPath
+    permit_cdb_from_pdb: bool = Field(default=False, strict=True)
+
+
+class _FileBackupEnvironment(_BackupToolEnvironment):
+    executable: _LocalBackupPath
+    data_root: _LocalBackupPath
+    socket_root: _LocalBackupPath
+
+
+class PostgreSQLBackupEnvironment(_FileBackupEnvironment):
+    config_file: _LocalBackupPath
+
+
+class MySQLBackupEnvironment(_FileBackupEnvironment):
+    checksum_executable: _LocalBackupPath
+
+
+class NativeBackupEnvironment(BaseModel):
+    """Worker 自己的工具路径与本地权限边界，不包含源库业务信息。"""
+
+    model_config = ConfigDict(extra="forbid")
+    oracle: OracleBackupEnvironment | None = None
+    postgresql: PostgreSQLBackupEnvironment | None = None
+    mysql: MySQLBackupEnvironment | None = None
+
+
+class NetworkBackupEnvironment(BaseModel):
+    """平台执行端共享的工具与本地仓库权限边界，不包含任何目标信息。"""
+
+    model_config = ConfigDict(extra="forbid")
+    backup_root: _LocalBackupPath | None = "/var/lib/kbot/aiops-backups"
+    postgresql_bin: _LocalBackupPath | None = "/usr/lib/postgresql/16/bin"
+    postgresql17_bin: _LocalBackupPath | None = "/usr/lib/postgresql/17/bin"
+    postgresql18_bin: _LocalBackupPath | None = "/usr/lib/postgresql/18/bin"
+    mysql_bin: _LocalBackupPath | None = "/opt/mysql57/bin"
+    mysql84_bin: _LocalBackupPath | None = "/opt/mysql84/bin"
+    oracle_tns_admin: _LocalBackupPath | None = None
+    oracle_permit_cdb_from_pdb: bool = Field(default=False, strict=True)
+
+    def client_bin(self, tool: str, version: str) -> str | None:
+        return {
+            ("PG_BASEBACKUP", "16"): self.postgresql_bin,
+            ("PG_BASEBACKUP", "17"): self.postgresql17_bin,
+            ("PG_BASEBACKUP", "18"): self.postgresql18_bin,
+            ("MYSQLDUMP", "5.7"): self.mysql_bin,
+            ("MYSQLDUMP", "8.4"): self.mysql84_bin,
+        }.get((tool, version))
 
 
 class _AIOpsLocalDrillConfig(BaseModel):
@@ -314,10 +375,8 @@ class AIOpsLocalMySQLDrillConfig(_AIOpsLocalDrillConfig):
 
 class AIOpsSettings(Settings):
     knowledge: KnowledgeFoundationConfig = Field(default_factory=KnowledgeFoundationConfig)
-    oracle_local_backups: dict[UUID, AIOpsOracleLocalBackupConfig] = Field(default_factory=dict)
-    file_local_backups: dict[
-        UUID, Annotated[AIOpsPgBackRestConfig | AIOpsXtraBackupConfig, Field(discriminator="tool")]
-    ] = Field(default_factory=dict)
+    native_backup: NativeBackupEnvironment = Field(default_factory=NativeBackupEnvironment)
+    network_backup: NetworkBackupEnvironment = Field(default_factory=NetworkBackupEnvironment)
     local_drills: dict[
         UUID, Annotated[
             AIOpsLocalOracleDrillConfig | AIOpsLocalPostgreSQLDrillConfig | AIOpsLocalMySQLDrillConfig,

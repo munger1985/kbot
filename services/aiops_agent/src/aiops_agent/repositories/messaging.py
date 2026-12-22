@@ -82,6 +82,15 @@ class OutboxRepository(AIOpsRepository):
     async def add(self, entity: OutboxEntity) -> OutboxEntity:
         return await self._add(entity)
 
+    async def latest_system_offline(self, *, system_id: UUID) -> OutboxEntity | None:
+        self._check_active()
+        statement = select(OutboxEntity).where(
+            OutboxEntity.aggregate_type == "BUSINESS_SYSTEM",
+            OutboxEntity.aggregate_id == system_id,
+            OutboxEntity.event_type == "BUSINESS_SYSTEM_DISABLED",
+        ).order_by(OutboxEntity.outbox_id.desc()).limit(1)
+        return (await self._session.execute(statement)).scalar_one_or_none()
+
     async def get_by_idempotency(
         self,
         *,

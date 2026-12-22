@@ -232,12 +232,15 @@ def run(command: list[str], *, timeout: int = 3600) -> subprocess.CompletedProce
     except subprocess.TimeoutExpired as error:
         raise release.ReleaseError("部署步骤执行超时；请检查容器状态与受控日志") from error
     if result.returncode:
+        output = result.stdout + "\n" + result.stderr
         codes = sorted(set(re.findall(
-            r"\b(?:ORA-\d{5}|DPY-\d{4}|DPI-\d{4}|INSTALLATION_ERROR=[A-Za-z]+)\b",
-            result.stdout + "\n" + result.stderr,
+            r"\b(?:ORA-\d{5}|DPY-\d{4}|DPI-\d{4}|INSTALLATION_ERROR=[A-Za-z]+|INSTALLATION_REASON=[A-Z_]+)\b",
+            output,
         )))
+        stages = re.findall(r"\bINSTALLATION_STAGE=([A-Z][A-Z_]{1,63})\b", result.stdout)
         detail = "；错误标识：" + ", ".join(codes) if codes else ""
-        raise release.ReleaseError(f"部署步骤失败（退出码 {result.returncode}{detail}）；请检查容器状态与受控日志")
+        stage = "；阶段：" + stages[-1] if stages else ""
+        raise release.ReleaseError(f"部署步骤失败（退出码 {result.returncode}{stage}{detail}）；请保留现场，不要再次归档状态或重跑初始化")
     return result
 
 

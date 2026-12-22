@@ -1500,10 +1500,14 @@ def _target(
     address: str,
     target_key: str,
     environment: str = "",
+    *,
+    host_target_key: str = "",
 ) -> dict[str, object]:
     labels = {"job": name, "instance": target_key, "target_key": target_key}
     if environment:
         labels["environment"] = environment
+    if host_target_key:
+        labels["host_target_key"] = host_target_key
     return {"targets": [address], "labels": labels}
 
 
@@ -2056,6 +2060,7 @@ def _prepare_runtime(settings: DeploymentSettings) -> None:
                 "cadvisor",
                 "cadvisor:8080",
                 _required(parser, "containers", "target_key"),
+                host_target_key=_required(parser, "host", "target_key") if "host" in settings.profiles else "",
             )
         )
 

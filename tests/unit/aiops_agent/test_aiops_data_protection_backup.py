@@ -9,10 +9,17 @@ from platform_core.identity import uuid7
 
 
 @pytest.mark.parametrize("path", ["/", "relative/path", "/srv/../prod", "/srv/./backup", "//srv/backup",
-                                  "/srv/backup/", "/srv/b%U", "/srv/b'backup", "/srv/b\n", "/srv/back;up"])
+                                  "/srv/b%U", "/srv/b'backup", "/srv/b\n", "/srv/back;up"])
 def test_untrusted_directory_cannot_become_a_command(path):
     with pytest.raises(ValidationError):
         ProtectionPlanSettings(tool="RMAN", backup_directory=path)
+
+
+def test_backup_directory_trailing_slash_is_normalized_before_rendering():
+    settings = ProtectionPlanSettings(tool="RMAN", backup_directory="/srv/backup//")
+    assert settings.backup_directory == "/srv/backup"
+    run_id = uuid7()
+    assert render_backup(settings, run_id, db_version="19c").output_directory == f"/srv/backup/aiops-{run_id}"
 
 
 @pytest.mark.parametrize("parallelism", [0, 33, True, 1.5, "4"])

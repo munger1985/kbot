@@ -26,10 +26,9 @@ class InstallationBootstrapTest(unittest.TestCase):
         self.catalog = bootstrap.tomllib.loads((ROOT / "installation/catalog.toml").read_text())
 
     def dependencies(self, apps):
-        expected = set(self.catalog["base_pack"]["service_configs"]) | {"platform_core"}
-        for app in apps:
-            expected.update(self.catalog["app_packs"][app]["service_configs"])
+        expected = bootstrap.selected_schema_services(self.catalog, apps) | {"platform_core"}
         self.schema = SimpleNamespace(
+            REQUIRED_SERVICES=("platform_core",),
             load_service_selection=Mock(return_value=SimpleNamespace(ordered=tuple(sorted(expected)))),
             load_schema_statements=Mock(return_value=[SimpleNamespace(label="CREATE TABLE KBOT_SAMPLE"), SimpleNamespace(label="CREATE OR REPLACE VIEW KBOT_SAMPLE_VIEW")]),
             apply_schema=AsyncMock(), maintain_platform_foundation=AsyncMock(), _validate_schema=AsyncMock(),

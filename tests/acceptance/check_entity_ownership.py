@@ -17,6 +17,7 @@ import main_api.entities.access_control as access_entities  # noqa: E402
 import main_api.entities.app_api_key as app_api_key_entities  # noqa: E402
 import main_api.entities.domain as domain_entities  # noqa: E402
 import main_api.entities.notification as notification_projection_entities  # noqa: E402
+import main_api.entities.oidc as oidc_entities  # noqa: E402
 import model_serving.common.entities as model_entities  # noqa: E402
 import platform_core.prompts as prompt_entities  # noqa: E402
 import platform_core.notifications as notification_entities  # noqa: E402
@@ -32,7 +33,7 @@ ENTITY_MODULES = {
         prompt_entities,
         notification_entities,
     ),
-    "main_api": (access_entities, app_api_key_entities),
+    "main_api": (access_entities, app_api_key_entities, oidc_entities),
     "model_serving": model_entities,
     "knowledge_retrieval_app": kr_entities,
     "media_studio_app": media_entities,

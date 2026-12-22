@@ -33,6 +33,7 @@ class BaseModelPool(ABC, Generic[T]):
         self._models: dict[str, T] = {}
         self._frozen_revisions: dict[str, str] = {}
         self._last_used: dict[str, float] = {}
+        self.keep_resident = False
         self._health_check_interval = health_check_interval
         self._health_check_task: asyncio.Task | None = None
         # 每个模型 UUID独立串行化生命周期操作，不让一个慢模型阻塞其他模型加载。
@@ -290,7 +291,7 @@ class BaseModelPool(ABC, Generic[T]):
         for model_id in list(self._models.keys()):
             # 自动回收长时间未调用的模型。
             last_time = self._last_used.get(model_id, now)
-            if last_time < inactive_threshold:
+            if not self.keep_resident and last_time < inactive_threshold:
                 logger.info(f"正在卸载长时间未使用的模型：{model_id}")
                 await self.unload_model(model_id)
                 continue

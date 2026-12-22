@@ -94,7 +94,7 @@ from .projections import (
 
 
 from aiops_agent.application.inspections.scope import (
-    inspection_system_scope, require_inspection_agent_scope,
+    inspection_system_scope, require_inspection_agent_scope, scope_error,
 )
 
 
@@ -206,6 +206,13 @@ class InspectionConfigurationMixin:
             uow: AIOpsUnitOfWork, now: datetime
         ) -> InspectionPlanDetail:
             assert uow.inspections is not None
+            # 新计划与下线串行，避免下线扫描计划后才插入一个 ACTIVE 计划。
+            system = await uow.business_systems.get_scoped(
+                business_system_id=request.business_system_id, domain_id=scope.domain_id,
+                lock=True,
+            )
+            if system is None or system.status != "ENABLED":
+                raise scope_error("AIOPS_INSPECTION_SYSTEM_UNAVAILABLE", "巡检业务系统不存在、跨租户/域或未启用")
             binding = await self._active_inspection_agent(
                 uow=uow,
                 domain_id=scope.domain_id,

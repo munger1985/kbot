@@ -209,7 +209,16 @@ class DatabaseResourceEditTest(IsolatedAsyncioTestCase):
     async def test_existing_connection_test_reuses_credentials_without_persistence(self):
         self.service._target_connection_tester = AsyncMock(return_value=TargetConnectionTestResult(ok=True))
         request = TargetConnectionTest(db_type="ORACLE", version_code="19c", endpoint={**self.endpoint, "host": "draft.example"}, oracle_container_scope="PDB", oracle_pdb_name="ERP", saved_target_id=self.target_id, diagnostic_username="new_reader")
-        await self.service.test_target_connection(scope=self.scope, request=request)
+        result = await self.service.test_target_connection(scope=self.scope, request=request)
+        self.assertTrue(result.ok)
+        self.targets.get_scoped.assert_awaited_once_with(target_id=self.target_id, domain_id=self.scope.domain_id)
+        self.service._managed_credentials.read.assert_awaited_once_with(
+            uow=self.uow,
+            domain_id=self.scope.domain_id,
+            credential_id=self.target.diagnostic_credential_id,
+            credential_kind="target_diagnostic",
+            external_key=self.target_id,
+        )
         tested = self.service._target_connection_tester.call_args.args[0]
         self.assertEqual("draft.example", tested.endpoint.host)
         self.assertEqual("new_reader", tested.diagnostic_credential.username)
@@ -228,6 +237,7 @@ class DatabaseResourceEditTest(IsolatedAsyncioTestCase):
         self.target.db_type = "MYSQL"
         with self.assertRaises(AIOpsApplicationError):
             await self.service.test_target_connection(scope=self.scope, request=request)
+        self.service._managed_credentials.read.assert_not_awaited()
         self.service._target_connection_tester.assert_not_awaited()
 
     def test_patch_requires_context_and_rejects_secret_clearing(self):

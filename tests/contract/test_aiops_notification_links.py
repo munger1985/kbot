@@ -12,14 +12,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="需要 Node.js 执行真实前端定位器")
-@pytest.mark.parametrize("kind,page", [("run", "runs"), ("situation", "situations")])
+@pytest.mark.parametrize("kind,page", [("run", "runs"), ("situation", "situations"), ("business_system", "dashboard")])
 def test_exact_resource_links_never_switch_domain_or_use_untrusted_locators(kind, page):
     resource_id = "019ffff0-0000-7000-8000-000000000013"
     script = """
 const fs = require('node:fs');
 eval(fs.readFileSync(process.argv[1], 'utf8'));
 const kind = process.argv[2], id = process.argv[3];
-const item = {domain_id:73, route_key:`aiops.${kind}.detail`,
+const suffix = kind === 'business_system' ? 'lifecycle' : 'detail';
+const item = {domain_id:73, route_key:`aiops.${kind}.${suffix}`,
   route_params:{domain_id:'73', [kind+'_id']:id}};
 const href = KBotNotificationCenter.href;
 console.log(JSON.stringify([
@@ -33,6 +34,7 @@ console.log(JSON.stringify([
         ["node", "-e", script, str(ROOT / "ui/shared/kbot-notifications.js"), kind, resource_id],
         check=True, capture_output=True, text=True,
     )
-    assert json.loads(result.stdout) == [
-        f"./{page}.html?{kind}Id={resource_id}", None, None, None, None, None,
-    ]
+    expected = f"./{page}.html"
+    if kind != "business_system":
+        expected += f"?{kind}Id={resource_id}"
+    assert json.loads(result.stdout) == [expected, None, None, None, None, None]

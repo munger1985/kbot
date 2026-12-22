@@ -3,25 +3,44 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from aiops_agent.adapters.file_local_backup import FileLocalBackupBackend
+from loguru import logger
+
+from aiops_agent.adapters.database_backup import DatabaseBackupBackend
 from aiops_agent.adapters.local_drill import LocalDrillBackend, machine_id
-from aiops_agent.adapters.oracle_local_backup import OracleLocalBackupBackend
-from aiops_agent.application.data_protection_execution import DrillRejected
+from aiops_agent.application.backup_workers import (
+    HEARTBEAT_SECONDS, acquire_backup_worker, registration_digest, update_backup_worker,
+)
 from aiops_agent.workers.data_protection import DataProtectionWorker
 
 
 @asynccontextmanager
-async def local_drill_worker(app, runtime, backend, *, interval_seconds):
+async def local_protection_worker(app, runtime, backend, *, interval_seconds):
     """在同一 Worker 入口只运行数据保护循环，不装配普通任务。"""
     component = DataProtectionWorker(
         uow_factory=runtime.uow_factory, backend=backend, interval_seconds=interval_seconds,
+        operations=("BACKUP",) if isinstance(backend, DatabaseBackupBackend) else ("DRILL", "REPORT"),
     )
     await runtime.start()
     task = asyncio.create_task(component.run_forever(), name="aiops-data-protection")
+    heartbeat = None
+    if isinstance(backend, DatabaseBackupBackend):
+        async def renew():
+            while True:
+                await asyncio.sleep(HEARTBEAT_SECONDS)
+                try:
+                    alive = await update_backup_worker(uow_factory=runtime.uow_factory, lease=backend.lease)
+                except Exception as exc:
+                    logger.warning("备份 Worker 心跳更新失败：{}", type(exc).__name__)
+                    alive = False
+                if not alive:
+                    task.cancel()
+                    return
+
+        heartbeat = asyncio.create_task(renew(), name="aiops-backup-worker-heartbeat")
 
     async def ready_check():
         checks = await runtime.check_database_connection()
-        checks["component:data-protection"] = "failed" if task.done() else "ok"
+        checks["component:data-protection"] = "failed" if task.done() or (heartbeat and heartbeat.done()) else "ok"
         return checks
 
     app.state.ready_check = ready_check
@@ -30,63 +49,36 @@ async def local_drill_worker(app, runtime, backend, *, interval_seconds):
     finally:
         component.stop()
         await asyncio.gather(task, return_exceptions=True)
-        await runtime.close()
+        try:
+            if heartbeat is not None:
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat, return_exceptions=True)
+                try:
+                    await update_backup_worker(uow_factory=runtime.uow_factory, lease=backend.lease, release=True)
+                except Exception as exc:
+                    logger.warning("备份 Worker 无法主动释放租约，将等待到期：{}", type(exc).__name__)
+        finally:
+            await runtime.close()
 
 
-class LocalProtectionBackend:
-    def __init__(self, *backends, drill=None):
-        self._routes = {}
-        for backend in backends:
-            for resource_id in backend.backup_resource_ids:
-                if resource_id in self._routes:
-                    raise ValueError("同一数据保护资源不能登记多个本机备份执行位置")
-                self._routes[resource_id] = backend
-        self.backup_resource_ids = frozenset(self._routes)
-        self._drill = drill
-        self.drill_resource_ids = drill.drill_resource_ids if drill else frozenset()
-
-    def _backend(self, resource_id):
-        backend = self._routes.get(resource_id)
-        if backend is None:
-            raise DrillRejected("该资源未登记本机备份执行位置")
-        return backend
-
-    async def preflight(self, *, scope, actor_id, resource_id, settings, operation):
-        if operation == "DRILL" and resource_id in self.drill_resource_ids:
-            return await self._drill.preflight(
-                scope=scope, actor_id=actor_id, resource_id=resource_id, settings=settings, operation=operation,
-            )
-        if operation != "BACKUP":
-            raise DrillRejected("该资源未登记当前主机的演练入口")
-        return await self._backend(resource_id).preflight(
-            scope=scope, actor_id=actor_id, resource_id=resource_id, settings=settings, operation=operation,
-        )
-
-    async def backup(self, work, invocation):
-        if work.operation != "BACKUP":
-            raise DrillRejected("本机备份适配不提供恢复入口")
-        return await self._backend(work.resource_id).backup(work, invocation)
-
-    async def drill_runner(self, work):
-        if work.resource_id not in self.drill_resource_ids:
-            raise DrillRejected("该资源未登记当前主机的演练入口")
-        return await self._drill.drill_runner(work)
-
-
-def local_protection_backend(*, settings, uow_factory, credentials, worker=False):
-    oracle = settings.oracle_local_backups
-    files = settings.file_local_backups
+async def local_protection_backend(*, settings, uow_factory, credentials):
+    worker = settings.worker
     registered = getattr(settings, "local_drills", {})
-    local_id = machine_id() if worker and registered else None
+    local_id = machine_id() if registered else None
     drills = {key: binding for key, binding in registered.items() if binding.machine_id == local_id}
-    if drills:
-        # 演练主机只持有本机演练入口，不装配源端备份适配。
-        return LocalProtectionBackend(
-            drill=LocalDrillBackend(bindings=drills, uow_factory=uow_factory, credentials=credentials),
+    if worker.protection_backup_only:
+        if drills:
+            raise ValueError("源端备份和隔离演练不能登记到同一 Worker")
+        environment = settings.native_backup
+        tools = tuple(tool for tool, env in (
+            ("RMAN", environment.oracle), ("PGBACKREST", environment.postgresql), ("XTRABACKUP", environment.mysql),
+        ) if env)
+        if not tools:
+            raise ValueError("专用备份 Worker 缺少原生备份工具配置")
+        lease = await acquire_backup_worker(uow_factory=uow_factory, digest=registration_digest(), tools=tools)
+        return DatabaseBackupBackend(
+            lease=lease, environment=environment, uow_factory=uow_factory, credentials=credentials,
         )
-    if not oracle and not files:
-        return None
-    return LocalProtectionBackend(
-        OracleLocalBackupBackend(bindings=oracle, uow_factory=uow_factory, credentials=credentials),
-        FileLocalBackupBackend(bindings=files, uow_factory=uow_factory, credentials=credentials),
-    )
+    if drills:
+        return LocalDrillBackend(bindings=drills, uow_factory=uow_factory, credentials=credentials)
+    return None

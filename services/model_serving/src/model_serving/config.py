@@ -44,6 +44,8 @@ class VlmConfig(ModelProcessConfig):
 
 
 class VisualConfig(ModelProcessConfig):
+    warmup_on_start: bool = True
+    keep_resident: bool = False
     service_name: str = "kbot-model-visual"
     service_port: int = 18093
 

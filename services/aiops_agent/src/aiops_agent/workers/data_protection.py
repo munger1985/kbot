@@ -10,11 +10,13 @@ from aiops_agent.application.data_protection_report import publish_next_drill_re
 
 
 class DataProtectionWorker:
-    def __init__(self, *, uow_factory, backend=None, interval_seconds, clock=lambda: datetime.now(UTC)):
+    def __init__(self, *, uow_factory, backend=None, interval_seconds, clock=lambda: datetime.now(UTC),
+                 operations=("BACKUP", "DRILL", "REPORT")):
         self._jobs = ProtectionJobs(uow_factory=uow_factory, backend=backend, clock=clock)
         self._uow_factory = uow_factory
         self._clock = clock
         self._interval_seconds = interval_seconds
+        self._operations = operations
         self._stopped = asyncio.Event()
 
     def stop(self):
@@ -36,6 +38,8 @@ class DataProtectionWorker:
             try:
                 if operation == "REPORT":
                     await self._report()
+                elif operation == "BACKUP_PREFLIGHT":
+                    await self._jobs.confirm_pending_backup()
                 else:
                     await self._run_schedules(operation)
             except Exception as exc:
@@ -48,6 +52,9 @@ class DataProtectionWorker:
 
     async def run_forever(self):
         async with asyncio.TaskGroup() as group:
-            for operation in ("BACKUP", "DRILL", "REPORT"):
+            for operation in self._operations:
                 group.create_task(self._loop(operation))
+            if "BACKUP" in self._operations:
+                # 长时间运行的备份不能挡住同一执行端上其他资源的只读预检。
+                group.create_task(self._loop("BACKUP_PREFLIGHT"))
 

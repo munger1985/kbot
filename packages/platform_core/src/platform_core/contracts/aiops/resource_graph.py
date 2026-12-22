@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from ipaddress import IPv6Address
+from re import fullmatch
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
@@ -23,6 +25,38 @@ ResourceCommitMode = Literal["NEW"]
 DraftMode = Literal["CREATE", "EDIT"]
 DraftStep = Literal["BUSINESS_INFO", "SYSTEM_COMPOSITION", "TOPOLOGY_CONFIRMATION"]
 DraftStatus = Literal["ACTIVE", "COMMITTED", "ABANDONED", "EXPIRED"]
+SSH_HOST_RESOURCE_TYPES = frozenset({"PHYSICAL_SERVER", "VIRTUAL_MACHINE"})
+SshHostAddress = Annotated[str, Field(pattern=r"^(?:[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}|[a-fA-F0-9:]{2,45})$")]
+SshHostPort = Annotated[int, Field(strict=True, ge=1, le=65535)]
+
+
+class ComputeSshEndpoint(AIOpsContract):
+    ssh_host: SshHostAddress
+    ssh_port: SshHostPort = 22
+
+
+def compute_ssh_endpoint(resource_type: str, attributes: JsonObject | None) -> ComputeSshEndpoint | None:
+    attributes = attributes or {}
+    address, port = attributes.get("ssh_address"), attributes.get("ssh_port")
+    if address in (None, "") and port in (None, ""):
+        return None
+    if resource_type not in SSH_HOST_RESOURCE_TYPES:
+        raise ValueError("SSH 入口只能配置在物理服务器或虚拟机资源上")
+    if not isinstance(address, str) or not address.strip():
+        raise ValueError("请填写 SSH 地址")
+    if port in (None, ""):
+        port = 22
+    elif isinstance(port, str) and fullmatch(r"[0-9]{1,5}", port.strip()):
+        port = int(port)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("SSH 端口须为 1 至 65535 的整数")
+    address = address.strip()
+    try:
+        if ":" in address:
+            IPv6Address(address)
+        return ComputeSshEndpoint(ssh_host=address, ssh_port=port)
+    except ValueError:
+        raise ValueError("SSH 地址须为主机名或 IP，不包含端口或协议") from None
 
 
 class BusinessSystemInfoInput(AIOpsContract):
@@ -32,6 +66,8 @@ class BusinessSystemInfoInput(AIOpsContract):
     importance_level: int = Field(default=3, ge=1, le=5)
     responsibility_group_id: UUIDv7
     description: str | None = Field(default=None, max_length=1000)
+    rto_seconds: int | None = Field(default=None, gt=0, le=31536000, strict=True)
+    rpo_seconds: int | None = Field(default=None, ge=0, le=31536000, strict=True)
 
 
 class BusinessSystemInfoPatch(AIOpsContract):
@@ -41,11 +77,14 @@ class BusinessSystemInfoPatch(AIOpsContract):
     importance_level: int | None = Field(default=None, ge=1, le=5)
     responsibility_group_id: UUIDv7 | None = None
     description: str | None = Field(default=None, max_length=1000)
+    rto_seconds: int | None = Field(default=None, gt=0, le=31536000, strict=True)
+    rpo_seconds: int | None = Field(default=None, ge=0, le=31536000, strict=True)
 
 
 class BusinessSystemLifecycleCommand(AIOpsContract):
     schema_version: str = PUBLIC_SCHEMA_VERSION
     reason: str | None = Field(default=None, max_length=1000)
+    restore_schedules: bool = False
 
 
 class ResourceTypeSummary(AIOpsContract):
@@ -103,6 +142,7 @@ class BusinessSystemResourceCommit(AIOpsContract):
             raise ValueError("非数据库资源不能提交数据库连接配置")
         if self.resource_type_key == "DATABASE" and self.monitoring is not None:
             raise ValueError("数据库监控映射应提交在 database.monitoring 中")
+        compute_ssh_endpoint(self.resource_type_key, self.attributes)
         return self
 
 
@@ -425,6 +465,8 @@ class BusinessSystemResourceGraphDetail(AIOpsContract):
     importance_level: int = Field(ge=1, le=5)
     responsibility_group_id: UUIDv7
     description: str | None = None
+    rto_seconds: int | None = Field(default=None, gt=0, le=31536000, strict=True)
+    rpo_seconds: int | None = Field(default=None, ge=0, le=31536000, strict=True)
     status: Literal["DRAFT", "ENABLED", "DISABLED"]
     protection_status: Literal["UNCONFIGURED", "PARTIAL", "CONFIGURED"]
     resource_count: int = Field(ge=0)

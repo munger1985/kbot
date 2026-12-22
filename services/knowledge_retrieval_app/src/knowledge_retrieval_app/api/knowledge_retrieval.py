@@ -2,7 +2,7 @@
 
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from loguru import logger
 
 from knowledge_algorithms.contracts.errors import AlgorithmError, require
@@ -116,6 +116,13 @@ def create_knowledge_retrieval_router(*, service=None, access_dependency):
         await service.release_evidence(access, pin_ids=[str(identifier(value)) for value in value["pin_ids"]])
         return {"status": "RELEASED"}
 
+    @router.post("/evidence:read-text")
+    async def read_text(request: Request, access=Depends(access_dependency), service=Depends(resolve_service)):
+        value = await body(request, ("retrieval_ref", "stable_keys"))
+        rows = await service.read_text_batch(access, retrieval_ref=value["retrieval_ref"],
+                                             stable_keys=value["stable_keys"])
+        return JSONResponse({"items": rows}, headers={"Cache-Control": "no-store"})
+
     @router.post("/evidence:read")
     async def read(request: Request, access=Depends(access_dependency), service=Depends(resolve_service)):
         value = await body(request, ("retrieval_ref", "evidence_keys"))
@@ -152,7 +159,6 @@ def create_knowledge_retrieval_router(*, service=None, access_dependency):
 
 
 def install_knowledge_errors(app):
-    from fastapi.responses import JSONResponse
     @app.exception_handler(AlgorithmError)
     async def algorithm_error(request, exc):
         del request

@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 from re import fullmatch
 from typing import Protocol
 
-from platform_core.contracts.aiops.data_protection import ProtectionBackupKind, ProtectionTool
+from platform_core.contracts.aiops.data_protection import NETWORK_BACKUP_TOOLS, ProtectionBackupKind, ProtectionTool
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,7 @@ class BackupArtifact:
     minimum_scn: int | None = None
     end_lsn: int | None = None
     start_lsn: int | None = None
+    wal_timeline: int | None = None
 
 
 FILE_BACKUP_REFERENCE = r"aiops-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"
@@ -47,7 +48,7 @@ def valid_backup_chain(tool: ProtectionTool, artifact: BackupArtifact) -> bool:
     if not all(fullmatch(FILE_BACKUP_REFERENCE, ref) for ref in refs):
         return False
     if artifact.kind == "FULL":
-        return len(refs) == 1
+        return len(refs) == 1 and (tool not in NETWORK_BACKUP_TOOLS or _sha256(artifact.fingerprint))
     if artifact.kind != "INCREMENTAL" or len(refs) != 2 or not _sha256(artifact.fingerprint):
         return False
     if tool == "RMAN":
@@ -108,7 +109,7 @@ class DrillVerification:
 
     def evidence(self, tool: ProtectionTool, *, not_before: datetime, not_after: datetime) -> dict:
         kinds = {"RMAN": {"SCN"}, "PGBACKREST": {"TIMELINE_LSN"}, "XTRABACKUP": {"GTID", "BINLOG"}}
-        valid_coordinate = (self.recovery_coordinate_kind in kinds[tool] and self.recovery_coordinate
+        valid_coordinate = (self.recovery_coordinate_kind in kinds.get(tool, ()) and self.recovery_coordinate
                             and fullmatch(r"[a-zA-Z0-9:._/, -]{1,256}", self.recovery_coordinate))
         verified = bool(
             self.database_verified is True and self.verified_at and _aware(self.verified_at)

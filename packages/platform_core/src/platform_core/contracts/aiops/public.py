@@ -27,6 +27,7 @@ from .configuration import (
     NotificationSubscriptionUpsert,
     NotificationSubscriptionView,
     HostDiscoveryCandidate,
+    ContainerDiscoveryCandidate,
     InstanceDiscoveryCandidate,
     InstanceDiscoveryPage,
     InstanceDiscoveryRequest,

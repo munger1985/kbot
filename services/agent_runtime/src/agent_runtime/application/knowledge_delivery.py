@@ -8,6 +8,7 @@ import time
 
 from loguru import logger
 from knowledge_algorithms.contracts.errors import AlgorithmError, ErrorCode, require
+from knowledge_algorithms.contracts.retrieval import TEXT_BATCH_ITEMS
 from knowledge_algorithms.contracts.runtime import (
     CitationLabel, CitationLabelMap, DeliveredEvidence, GroundedAnswerArtifact, ModelEvidenceDelivery,
 )
@@ -169,9 +170,11 @@ class KnowledgeEvidenceComposer:
                 pending = [key for key in selection.selected_evidence_keys if key not in materialized]
                 if not pending:
                     return selection
-                for start in range(0, len(pending), EVIDENCE_READ_CONCURRENCY):
+                prefetch = getattr(content_port, "prefetch_text", None)
+                width = TEXT_BATCH_ITEMS if prefetch and content_port.owner == "knowledge_retrieval" else EVIDENCE_READ_CONCURRENCY
+                for start in range(0, len(pending), width):
                     batch = []
-                    for key in pending[start:start + EVIDENCE_READ_CONCURRENCY]:
+                    for key in pending[start:start + width]:
                         item = items[key]
                         if read_count >= self.max_items or reserved_bytes + item.byte_count > materialization_limit:
                             costs.pop(key)
@@ -182,19 +185,23 @@ class KnowledgeEvidenceComposer:
                         batch.append(item)
                     if not batch:
                         continue
-                    values = await asyncio.gather(*(self._materialize(content_port, item) for item in batch),
-                                                  return_exceptions=True)
-                    for item, result in zip(batch, values, strict=True):
-                        if isinstance(result, BaseException):
-                            raise result
-                        value, received = result
-                        reserved_bytes -= item.byte_count - received
-                        if value is None:
-                            costs.pop(item.key)
-                            excluded.append((item.key, "MATERIALIZATION_FAILED"))
-                        else:
-                            materialized[item.key] = value
-                            costs[item.key] = value.cost
+                    if prefetch:
+                        await prefetch(batch)
+                    for offset in range(0, len(batch), EVIDENCE_READ_CONCURRENCY):
+                        chunk = batch[offset:offset + EVIDENCE_READ_CONCURRENCY]
+                        values = await asyncio.gather(*(self._materialize(content_port, item) for item in chunk),
+                                                      return_exceptions=True)
+                        for item, result in zip(chunk, values, strict=True):
+                            if isinstance(result, BaseException):
+                                raise result
+                            value, received = result
+                            reserved_bytes -= item.byte_count - received
+                            if value is None:
+                                costs.pop(item.key)
+                                excluded.append((item.key, "MATERIALIZATION_FAILED"))
+                            else:
+                                materialized[item.key] = value
+                                costs[item.key] = value.cost
 
         # 两次有界重选；单个组撤权不清空其他仍合法、可交付的证据。
         for attempt in range(3):
@@ -227,8 +234,8 @@ class KnowledgeEvidenceComposer:
             for index, key in enumerate(selected, 1)))
         prepared = tuple(DeliveredEvidence(key, label.label, items[key].content_hash,
             materialized[key].input_kind, materialized[key].cost) for key, label in zip(selected, labels.entries))
-        logger.info("问答证据准备完成 | event=agent.knowledge.prepared | run_id={} | candidates={} | reads={} | delivered={} | duration_ms={:.1f}",
-                    run_ref, len(items), read_count, len(selected), (time.monotonic() - started) * 1000)
+        logger.info("问答证据准备完成 | event=agent.knowledge.prepared | run_id={} | candidates={} | reads={} | text_batches={} | delivered={} | duration_ms={:.1f}",
+                    run_ref, len(items), read_count, getattr(content_port, "batch_requests", 0), len(selected), (time.monotonic() - started) * 1000)
         delivery = ModelEvidenceDelivery(run_ref, model_snapshot_ref, "PREPARED", prepared, None,
                                          question_image_count=image_count)
         await self.recorder.record(run_ref, turn_ref, "MODEL_EVIDENCE_DELIVERY", delivery)
@@ -239,7 +246,18 @@ class KnowledgeEvidenceComposer:
         try:
             model_input = {"question_images": question_images} if question_images else {}
             if on_preview is not None:
-                model_input["on_preview"] = on_preview
+                first_chunk = True
+
+                async def preview(text):
+                    nonlocal first_chunk
+                    if first_chunk and text:
+                        first_chunk = False
+                        now = time.monotonic()
+                        logger.info("问答模型首段 | event=agent.knowledge.first_chunk | run_id={} | model_ms={:.1f} | compose_ms={:.1f}",
+                                    run_ref, (now - model_started) * 1000, (now - started) * 1000)
+                    await on_preview(text)
+
+                model_input["on_preview"] = preview
             reply = await self.gateway.generate(question=question, evidence_parts=parts,
                                                  model_snapshot_ref=model_snapshot_ref, **model_input)
         except EvidenceDeliveryError as exc:
