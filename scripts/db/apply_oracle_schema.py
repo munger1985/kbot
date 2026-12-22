@@ -65,6 +65,7 @@ PLATFORM_FOUNDATION_PERMISSIONS = {
     "platform:notification_delivery_read",
     "platform:notification_delivery_retry",
     "platform:app_grant_manage",
+    "platform:model_manage",
 } | {
     item.code
     for app_id in APP_AUTHORIZATION_POLICIES
