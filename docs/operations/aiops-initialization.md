@@ -1,5 +1,9 @@
 # AIOps 首次初始化
 
+生产初始化不启用开发机例外 `oracle_allow_dev_user_home`。Oracle Client 应由 root 管理并以只读方式提供给非 root Worker。
+
+可选的 Oracle RMAN 初始化：安装输入 `deployment.ini` 的 `[aiops.network_backup]` 会渲染到 Worker 全局 TOML。默认 `oracle19_home = /opt/oracle/client19`、`oracle26_home = /opt/oracle/client26`、`oracle_permit_cdb_from_pdb = false`。按目标版本分别准备完整客户端（含 SQL*Plus 和 RMAN），配置路径不会自动安装客户端；允许 PDB 申请整库备份时仍需逐计划确认。数据库端准备可写的持久目录即可，无需创建 DIRECTORY 对象或重跑数据库初始化。详见[部署配置](deployment.md#oracle-rman-初始化可选)。
+
 AIOps 使用独立的固定业务范围，不复用 KM 的 Domain、账号或产品知识资产：
 
 - Domain：`aiops_portal`

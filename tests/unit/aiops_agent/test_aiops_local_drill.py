@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from aiops_agent.adapters import native_drill
-from aiops_agent.adapters.local_drill import LocalDrillBackend
+from aiops_agent.adapters.local_drill import IsolationEvidence, LocalDrillBackend
 from aiops_agent.application.data_protection_execution import BackupArtifact, DrillRejected, DrillRequest, execute_isolated_drill
 from aiops_agent.application.data_protection_jobs import ProtectionWork, _snapshot_binding
 from aiops_agent.application.data_protection_restore import restore_preset
@@ -224,10 +224,14 @@ def exercise(tmp_path, monkeypatch):
             if not state.approved or reader() != config.machine_id:
                 raise DrillRejected("主机不符", code="ISOLATION_UNVERIFIED")
 
+        async def isolation(scope, resource_id, config, site):
+            return IsolationEvidence(_MACHINE, site.identity, True, True, True)
+
         state.config = config
         state.backend = LocalDrillBackend(
             bindings={resource_id: config}, uow_factory=uow_factory, credentials=secrets, run=run, run_oracle=run_oracle,
             read_machine=lambda: _MACHINE, verify_user=verify, read_only_mount=lambda path: state.readonly,
+            isolation_probe=isolation,
         )
         return state
 
@@ -380,12 +384,25 @@ async def test_local_worker_refuses_unsafe_or_changed_context(exercise, conditio
 
 
 @pytest.mark.asyncio
+async def test_no_drill_write_without_independent_isolation_evidence(exercise):
+    state = exercise("XTRABACKUP", "8.4")
+    runner, request = await _prepare(state)
+    await runner.probe_drill(request)
+    state.backend._isolation_probe = None
+    with pytest.raises(DrillRejected) as exc:
+        await runner.restore_and_verify(request)
+    assert exc.value.code == "ISOLATION_UNVERIFIED"
+    assert not list(state.data.iterdir())
+
+
+@pytest.mark.asyncio
 async def test_only_registered_worker_assembles_drills(exercise, monkeypatch):
     state = exercise("RMAN", "19c")
     settings = SimpleNamespace(local_drills={state.resource_id: state.config},
                                worker=SimpleNamespace(worker_id="drill-local", protection_backup_only=False))
     monkeypatch.setattr(data_protection, "machine_id", lambda: None)
-    assert await data_protection.local_protection_backend(settings=settings, uow_factory=None, credentials=None) is None
+    with pytest.raises(ValueError, match="本机身份不匹配"):
+        await data_protection.local_protection_backend(settings=settings, uow_factory=None, credentials=None)
     monkeypatch.setattr(data_protection, "machine_id", lambda: _MACHINE)
     backend = await data_protection.local_protection_backend(settings=settings, uow_factory=None, credentials=None)
     assert backend.drill_resource_ids == {state.resource_id} and not backend.backup_resource_ids
@@ -406,7 +423,7 @@ async def test_registered_protection_host_does_not_start_general_worker_componen
         native_backup=NativeBackupEnvironment(oracle={"oracle_home": "/opt/oracle", "backup_root": "/backup"}),
         local_drills={} if backup_only else {state.resource_id: state.config},
         worker=SimpleNamespace(service_name="test-worker", worker_id="local-protection",
-                               protection_backup_only=backup_only,
+                               protection_backup_only=backup_only, network_backup_only=False, network_backup_enabled=True,
                                service_version="test", claim_interval_seconds=2),
     )
     runtime = SimpleNamespace(

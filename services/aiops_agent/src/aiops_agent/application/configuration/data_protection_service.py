@@ -1,6 +1,6 @@
 """数据保护配置：单独保存计划与凭据，不修改业务系统。"""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -11,14 +11,16 @@ from aiops_agent.application.configuration.schedule import next_cron_run
 from aiops_agent.application.data_protection_backup import (
     ORACLE_BACKUP_REJECTIONS, backup_storage_key, backup_template, network_backup_tool,
 )
+from aiops_agent.application.drill_registry import inventory
+from aiops_agent.application.data_protection_jobs import cancel_reservation, drill_blocker
 from aiops_agent.application.data_protection_execution import DrillRejected
-from aiops_agent.application.data_protection_jobs import ProtectionJobs, backup_preflight_message
+from aiops_agent.application.data_protection_jobs import (
+    ProtectionJobs, backup_preflight_message, drill_preflight_state, selected_backup_available,
+)
 from aiops_agent.application.data_protection_preflight import BackupPreflightRejected, backup_preflight_state, describe_backup_issues
 from aiops_agent.application.data_protection_schedule import protection_schedule_preview
 from aiops_agent.application.managed_credentials import AIOpsManagedCredentialError
-from aiops_agent.application.oracle_ssh_catalog import (
-    bind_ssh_profile, has_current_ssh_binding, list_ssh_catalog, require_topology_ssh_binding,
-)
+from aiops_agent.application.oracle_ssh_catalog import bind_ssh_profile, list_ssh_catalog, require_topology_ssh_binding
 from aiops_agent.application.oracle_source_backup import (
     ORACLE_SSH_CREDENTIAL_KIND, matching_oracle_source, oracle_manual_profile, oracle_source_available,
     oracle_source_backup, render_oracle_source_script, validate_oracle_source_settings,
@@ -41,12 +43,17 @@ _IDENTITY_KINDS = {"backup": "protection_backup", "restore": "protection_restore
 
 
 def _network_tool(target):
+    if target.db_type == "ORACLE" and not oracle_source_available(target):
+        return None
     return network_backup_tool(target.db_type, getattr(target, "version_code", None))
 
 
 def _default_settings(target):
     if oracle_source_available(target):
-        return ProtectionPlanSettings(tool="RMAN_SCRIPT")
+        return ProtectionPlanSettings(
+            tool="RMAN_REMOTE", backup_execution=NetworkOracleBackupExecution(tool="RMAN_REMOTE"),
+            oracle_backup_scope="PDB" if target.oracle_container_scope == "PDB" else None,
+        )
     tool = _network_tool(target) if target.db_type != "ORACLE" else None
     if tool:
         return ProtectionPlanSettings(tool=tool, backup_execution=NetworkBackupExecution(tool=tool))
@@ -107,6 +114,8 @@ def _validate_oracle_scope(target, settings, *, saving=False):
 
 
 def _validate_backup_execution(target, tool, settings, scope):
+    if tool == "RMAN_SSH":
+        raise validation_failed("Oracle 已停用 SSH 备份，请改用客户端 RMAN 并配置专用数据库身份")
     execution = settings.backup_execution
     if execution is None:
         if tool in ORACLE_SOURCE_BACKUP_TOOLS and settings.backup_scheduled:
@@ -158,6 +167,8 @@ async def _identity_present(uow, scope, resource_id, purpose):
 def _validate_backup_identity(tool, identity):
     if tool == "RMAN_SCRIPT":
         raise validation_failed("手动脚本使用 Oracle 服务端 OS SYSBACKUP，不在计划登记私钥或密码")
+    if tool == "RMAN_REMOTE" and identity.auth_mode != "DATABASE_PASSWORD":
+        raise validation_failed("客户端 RMAN 只允许使用数据库密码认证的 SYSBACKUP 身份")
     if tool == "RMAN_SSH" or identity.auth_mode == "SSH_PRIVATE_KEY":
         raise validation_failed("请从 SSH 目录选择主机和登录身份，不要在计划中填写私钥")
 
@@ -211,21 +222,14 @@ def _oracle_identity_view(plan, target, tool):
         return None
 
 
-async def _view(uow, scope, resource_id, target, plan, credentials):
+async def _view(uow, scope, resource_id, target, plan, credentials, drill_query=None):
     tool = TOOLS.get(target.db_type)
     if not tool:
         raise validation_failed("不支持此数据库类型的数据保护")
     settings = (ProtectionPlanSettings.from_record(plan.settings_json)
                 if plan else _default_settings(target))
-    if plan and settings.tool == "RMAN_SSH" and getattr(settings.backup_execution, "ssh_host_id", None):
-        group_id = target.responsibility_group_id
-        group = await uow.work_items.get_group(group_id=group_id, **_scope_args(scope)) if group_id else None
-        has_backup = bool(group and group.status == "ACTIVE" and await has_current_ssh_binding(
-            uow, credentials, _scope_args(scope), group_id, resource_id, settings.backup_execution,
-        ))
-    else:
-        has_backup = (await _identity_present(uow, scope, resource_id, "ssh" if settings.tool == "RMAN_SSH" else "backup")
-                      if plan and settings.tool != "RMAN_SCRIPT" else False)
+    has_backup = (await _identity_present(uow, scope, resource_id, "backup")
+                  if plan and settings.tool not in ("RMAN_SCRIPT", "RMAN_SSH") else False)
     has_restore = await _identity_present(uow, scope, resource_id, "restore") if plan else False
     next_drill = plan.next_drill_at if plan else None
     preset = backup_template(settings.tool, target.version_code)
@@ -244,16 +248,74 @@ async def _view(uow, scope, resource_id, target, plan, credentials):
     mysql_pitr_source_scope = ((plan.approval_json or {}).get("BACKUP", {}).get("mysql_pitr_source_scope")
                                if next_backup and settings.tool == "MYSQLDUMP" else None)
     backup_status, backup_reason = backup_preflight_state(pending, now)
+    drill_status, drill_reason = drill_preflight_state((plan.approval_json or {}).get("DRILL_REQUEST", {}) if plan else {}, now)
     history = []
     if plan:
         # 两类任务各取最近 20 条，演练频率不会挤掉备份的运行记录。
         for operation in ("BACKUP", "DRILL"):
             history.extend(await uow.protection_plans.history(resource_id, operation=operation))
         history.sort(key=lambda row: (row.scheduled_at, row.run_id), reverse=True)
+    catalog = await uow.protection_plans.backup_sets(resource_id) if plan else ()
+
+    def summary(row):
+        artifact = (row.result_json or {}).get("artifact") or {}
+        days = row.snapshot_json.get("settings", {}).get("retention_days")
+        result = row.result_json or {}
+        candidate = bool(artifact.get("media")) and selected_backup_available(
+                row, settings.model_copy(update={"drill_backup_id": row.run_id}), resource_id,
+                target.target_id, target.row_version, target.version_code,
+        )
+        return ProtectionRunSummary(
+            drill_candidate=candidate,
+            drill_reason=(drill_blocker(row) or "当前资源、版本或仓库绑定已变化") if artifact and not candidate else None,
+            drill_environment=row.snapshot_json.get("settings", {}).get("drill_destination_key") if row.operation == "DRILL" else None,
+            drill_coordinate=result.get("recovery_coordinate"),
+            drill_stages=tuple(result.get("drill_stages", ())),
+            drill_verified_objects=tuple(result.get("verified_objects", ())),
+            drill_isolated=result.get("isolation_verified") is True,
+            drill_media_verified=result.get("media_verified") is True,
+            drill_shutdown=result.get("shutdown_verified") is True,
+            drill_restore_seconds=result.get("restore_seconds"),
+            stop_evidence_ref=((row.result_json or {}).get("stop_review") or {}).get("evidence_ref"),
+            artifact_digest=artifact.get("fingerprint"),
+            expires_at=row.completed_at + timedelta(days=days) if days and artifact and row.completed_at else None,
+            source_backup_id=(row.snapshot_json.get("backup") or {}).get("run_id"),
+            run_id=row.run_id, operation=row.operation, status=row.status,
+            trigger=row.snapshot_json.get("trigger", "IMPORT" if row.snapshot_json.get("source") == "ORACLE_SCRIPT_IMPORT" else "SCHEDULE"),
+            stage=(row.result_json or {}).get("stage"),
+            artifact_tool=row.snapshot_json.get("settings", {}).get("tool"),
+            artifact_reference=((row.result_json or {}).get("artifact") or {}).get("reference"),
+            artifact_bytes=((row.result_json or {}).get("artifact") or {}).get("size_bytes"),
+            backup_kind=row.snapshot_json.get("backup_kind", "FULL") if row.operation == "BACKUP" else None,
+            oracle_backup_scope=(row.snapshot_json["settings"].get("oracle_backup_scope") or "DATABASE"
+                                 if row.operation == "BACKUP"
+                                 and row.snapshot_json.get("settings", {}).get("tool") in ORACLE_BACKUP_TOOLS else None),
+            message=(row.result_json or {}).get("message"),
+            result_source="ORACLE_SCRIPT_IMPORT" if row.snapshot_json.get("source") == "ORACLE_SCRIPT_IMPORT" else None,
+            scheduled_at=row.scheduled_at.astimezone(UTC),
+            completed_at=row.completed_at.astimezone(UTC) if row.completed_at else None,
+            claimed_at=row.snapshot_json.get("claimed_at"),
+            backup_verified=(True if row.operation == "BACKUP" and row.status == "SUCCEEDED"
+                             and ((row.result_json or {}).get("artifact") or {}).get("checksum_verified") is True
+                             else None),
+            report_id=row.report_id,
+        )
+
+    total, page = None, ()
+    if drill_query and plan:
+        total, page = await uow.protection_plans.drill_history(resource_id, **drill_query)
+    can_edit = await _can_edit_backup(uow, scope, target)
+    sites = list(inventory(plan, now)) if plan and can_edit else []
+    for site in sites:
+        occupied = next((row for row in history if row.operation == "DRILL"
+                         and row.status in {"QUEUED", "RUNNING", "UNKNOWN"}
+                         and row.snapshot_json.get("settings", {}).get("drill_destination_key") == site["key"]), None)
+        if occupied:
+            site["status"] = {"QUEUED": "RESERVED", "RUNNING": "RUNNING", "UNKNOWN": "UNKNOWN"}[occupied.status]
     return ProtectionPlanView(
         oracle_backup_source_identity=_oracle_identity_view(plan, target, settings.tool),
-        can_edit_backup=await _can_edit_backup(uow, scope, target),
-        available_network_backup_tool=_network_tool(target) if target.db_type != "ORACLE" else None,
+        can_edit_backup=can_edit,
+        available_network_backup_tool=_network_tool(target),
         oracle_source_backup_available=oracle_source_available(target),
         resource_id=resource_id, db_type=target.db_type, db_version=target.version_code,
         oracle_container_scope=getattr(target, "oracle_container_scope", None),
@@ -276,24 +338,46 @@ async def _view(uow, scope, resource_id, target, plan, credentials):
         mysql_pitr_source_scope=(mysql_pitr_source_scope
                                  if mysql_pitr_source_scope in ("UNVERIFIED", "SHARED", "EXCLUSIVE") else None),
         backup_workers=workers,
-        drill_preflight_status=((plan.approval_json or {}).get("DRILL_REQUEST", {}).get("status") if plan else None),
-        recent_runs=tuple(ProtectionRunSummary(
-            run_id=row.run_id, operation=row.operation, status=row.status,
-            backup_kind=row.snapshot_json.get("backup_kind", "FULL") if row.operation == "BACKUP" else None,
-            oracle_backup_scope=(row.snapshot_json["settings"].get("oracle_backup_scope") or "DATABASE"
-                                 if row.operation == "BACKUP"
-                                 and row.snapshot_json.get("settings", {}).get("tool") in ORACLE_BACKUP_TOOLS else None),
-            message=(row.result_json or {}).get("message"),
-            result_source="ORACLE_SCRIPT_IMPORT" if row.snapshot_json.get("source") == "ORACLE_SCRIPT_IMPORT" else None,
-            scheduled_at=row.scheduled_at.astimezone(UTC),
-            completed_at=row.completed_at.astimezone(UTC) if row.completed_at else None,
-            claimed_at=row.snapshot_json.get("claimed_at"),
-            backup_verified=(True if row.operation == "BACKUP" and row.status == "SUCCEEDED"
-                             and ((row.result_json or {}).get("artifact") or {}).get("checksum_verified") is True
-                             else None),
-            report_id=row.report_id,
-        ) for row in history),
+        drill_preflight_reason=(
+            "未在两分钟内收到独立演练执行端响应，请检查登记和进程" if drill_reason == "DRILL_WAIT_EXPIRED"
+            else "预检未通过，请核对工具、实例状态、身份和空间" if drill_reason == "UNVERIFIED"
+            else backup_preflight_message(drill_reason) if drill_reason else None
+        ),
+        drill_preflight_status=drill_status,
+        drill_confirmation_id=(plan.approval_json["DRILL_REQUEST"]["id"] if drill_status == "READY"
+                               and plan.approval_json["DRILL_REQUEST"]["actor_id"] == str(scope.actor_id) else None),
+        drill_environments=tuple(sites),
+        drill_history=tuple(summary(row) for row in page), drill_total=total,
+        recent_runs=tuple(summary(row) for row in history),
+        backup_sets=tuple(summary(row) for row in catalog
+                          if ((row.result_json or {}).get("artifact") or {}).get("checksum_verified") is True),
     )
+
+
+def _review_stopped_run(row, request, resource_id, actor_id, now):
+    if (not row or row.resource_id != resource_id or row.operation != "BACKUP"
+        or row.status != "UNKNOWN" or not row.active_key):
+        raise state_conflict("该任务未占用当前资源或已结案")
+    result = dict(row.result_json or {})
+    previous = result.get("stop_review")
+    actor = str(actor_id)
+    if request.action == "STOP_EVIDENCE":
+        if previous:
+            raise state_conflict("已提交停止证据，请由其他责任组成员复核")
+        result["stop_review"] = {
+            "evidence_ref": request.evidence_ref, "submitted_by": actor, "submitted_at": now.isoformat(),
+            "submission_id": str(request.request_id),
+        }
+        result["message"] = "已提交停止证据，等待另一名责任组成员独立复核；现场仍被锁定"
+    else:
+        if (not previous or previous["submitted_by"] == actor or previous["evidence_ref"] != request.evidence_ref
+            or previous["submission_id"] == str(request.request_id)):
+            raise state_conflict("复核须由不同成员核对同一份停止证据")
+        result["stop_review"] = {**previous, "reviewed_by": actor, "reviewed_at": now.isoformat(),
+                                 "review_id": str(request.request_id)}
+        result["message"] = "两人核实外部作业已停止，按失败结案；未认定备份成功"
+        row.status, row.active_key, row.completed_at = "FAILED", None, now
+    row.result_json = result
 
 
 class DataProtectionConfigurationMixin:
@@ -328,11 +412,11 @@ class DataProtectionConfigurationMixin:
             await uow.commit()
             return result
 
-    async def get_data_protection(self, *, scope: ConfigurationScope, resource_id: UUID):
+    async def get_data_protection(self, *, scope: ConfigurationScope, resource_id: UUID, drill_query=None):
         async with self._uow_factory() as uow:
             _, target = await self._get_database_resource_and_target(uow=uow, scope=scope, resource_id=resource_id)
             plan = await uow.protection_plans.get(resource_id=resource_id, **_scope_args(scope))
-            return await _view(uow, scope, resource_id, target, plan, self._managed_credentials)
+            return await _view(uow, scope, resource_id, target, plan, self._managed_credentials, drill_query)
 
     async def prepare_oracle_backup_script(
         self, *, scope: ConfigurationScope, resource_id: UUID, request: OracleBackupScriptRequest,
@@ -351,6 +435,8 @@ class DataProtectionConfigurationMixin:
             if not plan or plan.revision != request.expected_revision:
                 raise state_conflict("保护配置已变化，请刷新后重新确认")
             settings = ProtectionPlanSettings.from_record(plan.settings_json)
+            if settings.tool == "RMAN_SSH":
+                return blocked("ORACLE_CLIENT_REQUIRED")
             try:
                 validate_oracle_source_settings(target, settings)
                 if self._oracle_backup_target_observer is None:
@@ -363,12 +449,6 @@ class DataProtectionConfigurationMixin:
                 return blocked(exc.code, exc.issues)
             except ValueError as exc:
                 raise validation_failed(str(exc)) from None
-            if settings.tool == "RMAN_SSH":
-                if request.discovery is not None:
-                    raise validation_failed("SSH 备份由 AIOps 自动探测，不接收手动导入")
-                return OracleBackupScript(kind="SSH_ENTRY", filename="aiops-oracle-backup-entry.sh",
-                                          script=render_oracle_source_script(source, settings))
-
             prior = _oracle_manual_binding(plan)
             identity = None
             if prior.get("profile") == source.profile:
@@ -462,10 +542,8 @@ class DataProtectionConfigurationMixin:
             changes = backup.model_dump()
             changes["oracle_backup_scope"] = _validate_oracle_scope(target, backup, saving=True)
             _validate_backup_execution(target, tool, backup, changes["oracle_backup_scope"])
-            if tool == "RMAN_SSH":
-                await _validate_ssh_save(
-                    uow, self._managed_credentials, scope, resource_id, target, backup.backup_execution, request.backup_identity,
-                )
+            if previous.tool == "RMAN_SSH" and tool == "RMAN_REMOTE" and request.backup_identity is None:
+                raise validation_failed("切换客户端 RMAN 时必须重新提供专用数据库身份")
             if _is_local_worker(backup.backup_execution) and not await compatible_worker(
                 uow, scope=_scope_args(scope), worker_id=backup.backup_execution.worker_id, tool=tool,
             ):
@@ -480,6 +558,9 @@ class DataProtectionConfigurationMixin:
                 or previous.backup_directory != settings.backup_directory
                 or previous.oracle_backup_scope != settings.oracle_backup_scope
             )
+            if binding_changed and previous.drill_backup_id:
+                settings = settings.model_copy(update={"drill_backup_id": None, "drill_schedule": None,
+                                                       "restore_template_key": None})
             if identity is not None:
                 _validate_backup_identity(tool, identity)
                 if identity.auth_mode == "ORACLE_OS" and tool != "RMAN":
@@ -504,6 +585,7 @@ class DataProtectionConfigurationMixin:
                     approved.pop("ORACLE_SOURCE", None)
                     plan.next_backup_at = None
                     if binding_changed:
+                        await cancel_reservation(uow.protection_plans, plan, datetime.now(UTC))
                         approved.pop("DRILL", None)
                         approved.pop("DRILL_REQUEST", None)
                         plan.next_drill_at = None
@@ -521,6 +603,14 @@ class DataProtectionConfigurationMixin:
             _, target = await self._get_database_resource_and_target(
                 uow=uow, scope=scope, resource_id=resource_id, lock=True,
             )
+            if settings.drill_backup_id and settings.tool in NETWORK_BACKUP_TOOLS:
+                await _require_backup_editor(uow, scope, target)
+            if settings.drill_backup_id and settings.tool in {"RMAN_REMOTE", "PG_BASEBACKUP", "MYSQLDUMP"}:
+                from aiops_agent.application.data_protection_restore import restore_preset
+                preset = restore_preset(settings.tool, target.version_code, target.version_code)
+                if not preset or not settings.drill_schedule or not settings.drill_schedule.once_at:
+                    raise validation_failed("指定备份集只允许使用匹配版本的一次性演练")
+                settings = settings.model_copy(update={"restore_template_key": preset.key})
             if (settings.tool not in (TOOLS.get(target.db_type), _network_tool(target))
                 and not (settings.tool in ORACLE_SOURCE_BACKUP_TOOLS and oracle_source_available(target))):
                 raise validation_failed("工具与源数据库类型不匹配")
@@ -546,11 +636,8 @@ class DataProtectionConfigurationMixin:
                 await _validate_backup_storage_change(uow, scope, resource_id, baseline, settings)
             if backup_changed:
                 _validate_backup_execution(target, settings.tool, settings, settings.oracle_backup_scope)
-                if settings.tool == "RMAN_SSH":
-                    await _validate_ssh_save(
-                        uow, self._managed_credentials, scope, resource_id, target,
-                        settings.backup_execution, request.backup_identity,
-                    )
+                if previous and previous.tool == "RMAN_SSH" and settings.tool == "RMAN_REMOTE" and request.backup_identity is None:
+                    raise validation_failed("切换客户端 RMAN 时必须重新提供专用数据库身份")
                 if _is_local_worker(settings.backup_execution) and not await compatible_worker(
                     uow, scope=_scope_args(scope), worker_id=settings.backup_execution.worker_id, tool=settings.tool,
                 ):
@@ -580,6 +667,7 @@ class DataProtectionConfigurationMixin:
                     == settings.model_dump(exclude={"backup_storage_resource_id"})
                 )
                 if not metadata_only:
+                    await cancel_reservation(uow.protection_plans, plan, datetime.now(UTC))
                     approved.pop("DRILL", None)
                     approved.pop("DRILL_REQUEST", None)
                     plan.next_drill_at = None
@@ -596,6 +684,17 @@ class DataProtectionConfigurationMixin:
     async def change_data_protection_backup_schedule(
         self, *, scope: ConfigurationScope, resource_id: UUID, request: ProtectionBackupScheduleChange,
     ) -> ProtectionPlanView:
+        if request.action in {"STOP_EVIDENCE", "REVIEW_STOP"}:
+            async with self._uow_factory() as uow:
+                _, target = await self._get_database_resource_and_target(uow=uow, scope=scope, resource_id=resource_id)
+                await _require_backup_editor(uow, scope, target)
+                plan = await uow.protection_plans.get(resource_id=resource_id, lock=True, **_scope_args(scope))
+                if not plan or plan.revision != request.expected_revision:
+                    raise state_conflict("请刷新备份计划")
+                row = await uow.protection_plans.get_run(request.blocked_run_id, lock=True)
+                _review_stopped_run(row, request, resource_id, scope.actor_id, datetime.now(UTC))
+                await uow.commit()
+            return await self.get_data_protection(scope=scope, resource_id=resource_id)
         async with self._uow_factory() as uow:
             _, target = await self._get_database_resource_and_target(uow=uow, scope=scope, resource_id=resource_id)
             if request.enabled and target.status != "ENABLED":
@@ -623,9 +722,16 @@ class DataProtectionConfigurationMixin:
             if request.enabled:
                 # 预检在另一个 UoW 入队，只传目标 ID，不在会话关闭后读取 ORM 对象。
                 target_id = target.target_id
+                target_revision = target.row_version if request.action != "SCHEDULE" else None
         jobs = ProtectionJobs(uow_factory=self._uow_factory, backend=None)
         try:
-            if request.enabled:
+            if request.action != "SCHEDULE":
+                await jobs.enqueue_once(
+                    scope=_scope_args(scope), resource_id=resource_id, revision=request.expected_revision,
+                    actor_id=scope.actor_id, target_id=target_id, target_revision=target_revision,
+                    db_version=db_version, trigger=request.action, run_id=request.request_id,
+                )
+            elif request.enabled:
                 await jobs.request_backup(
                     scope=_scope_args(scope), resource_id=resource_id, revision=request.expected_revision,
                     actor_id=scope.actor_id, db_version=db_version, worker_id=execution.worker_id,
@@ -650,11 +756,59 @@ class DataProtectionConfigurationMixin:
             _, target = await self._get_database_resource_and_target(uow=uow, scope=scope, resource_id=resource_id)
             if request.enabled and target.status != "ENABLED":
                 raise state_conflict("数据库目标未启用，不能开启保护调度")
-            plan = await uow.protection_plans.get(resource_id=resource_id, **_scope_args(scope))
+            plan = await uow.protection_plans.get(resource_id=resource_id, lock=True, **_scope_args(scope))
             if plan is None or plan.revision != request.expected_revision:
                 raise state_conflict("保护配置已变化，请刷新后重新确认")
-            if request.enabled and ProtectionPlanSettings.from_record(plan.settings_json).tool in (NETWORK_BACKUP_TOOLS | ORACLE_SOURCE_BACKUP_TOOLS):
-                raise validation_failed("远程备份产物尚未接入自动恢复演练；不会套用本机物理恢复模板")
+            selected = ProtectionPlanSettings.from_record(plan.settings_json)
+            remote = selected.tool in {"RMAN_REMOTE", "PG_BASEBACKUP", "MYSQLDUMP"}
+            if request.environment_action or request.stop_run_id:
+                await _require_backup_editor(uow, scope, target)
+                if not remote:
+                    raise validation_failed("仅支持网络全备的独立演练环境")
+                if request.stop_run_id:
+                    run = await uow.protection_plans.get_run(request.stop_run_id, lock=True)
+                    if not run or run.resource_id != resource_id or run.operation != "DRILL" or run.status != "RUNNING":
+                        raise state_conflict("当前任务不允许请求停止")
+                    run.result_json = {**(run.result_json or {}), "stop_requested": str(scope.actor_id),
+                                       "message": "已申请停止，等待安全检查点"}
+                else:
+                    approved = dict(plan.approval_json or {})
+                    key = request.environment_key
+                    site = approved.get("DRILL_SITES", {}).get(key)
+                    if not site or site["target_id"] != str(target.target_id) or site["tool"] != selected.tool:
+                        raise validation_failed("环境与当前数据库不匹配")
+                    grants = dict(approved.get("DRILL_GRANTS", {}))
+                    if request.environment_action == "AUTHORIZE":
+                        if not any(item["key"] == key and item["status"] in {"READY", "PENDING"}
+                                   for item in inventory(plan, datetime.now(UTC))):
+                            raise validation_failed("只能授权在线且已通过隔离检查的空环境")
+                        grants[key] = site["identity"]
+                    else:
+                        grants.pop(key, None)
+                    approved["DRILL_GRANTS"] = grants
+                    if selected.drill_destination_key == key:
+                        await cancel_reservation(uow.protection_plans, plan, datetime.now(UTC))
+                        approved.pop("DRILL_REQUEST", None)
+                        approved.pop("DRILL", None)
+                        plan.next_drill_at = None
+                    plan.approval_json = approved
+                    plan.revision += 1
+                result = await _view(uow, scope, resource_id, target, plan, self._managed_credentials)
+                await uow.commit()
+                return result
+            if remote and not request.enabled:
+                await _require_backup_editor(uow, scope, target)
+            if request.enabled and selected.tool in ORACLE_SOURCE_BACKUP_TOOLS:
+                raise validation_failed("手工回执和 SSH 产物不可用于自动恢复演练")
+            if request.enabled and remote:
+                await _require_backup_editor(uow, scope, target)
+                if not selected.drill_backup_id or not selected.drill_schedule or not selected.drill_schedule.once_at:
+                    raise validation_failed("远程备份产物须选择指定备份集和一次性演练时间")
+                source = await uow.protection_plans.get_run(selected.drill_backup_id)
+                if not selected_backup_available(
+                    source, selected, resource_id, target.target_id, target.row_version, target.version_code,
+                ):
+                    raise validation_failed("没有指定资源的可核验备份集")
             if (request.enabled and target.db_type == "ORACLE"
                 and getattr(target, "oracle_container_scope", None) == "PDB"
                 and ProtectionPlanSettings.from_record(plan.settings_json).oracle_backup_scope != "DATABASE"):
@@ -664,10 +818,10 @@ class DataProtectionConfigurationMixin:
             db_version = target.version_code
         jobs = ProtectionJobs(uow_factory=self._uow_factory, backend=getattr(self, "_protection_backend", None))
         try:
-            if request.enabled and resource_id in getattr(self, "_local_drill_resource_ids", ()):
+            if request.enabled and (remote or resource_id in getattr(self, "_local_drill_resource_ids", ())):
                 await jobs.request_drill(
                     scope=_scope_args(scope), resource_id=resource_id, revision=request.expected_revision,
-                    actor_id=scope.actor_id, db_version=db_version,
+                    actor_id=scope.actor_id, db_version=db_version, confirmation_id=request.confirmation_id,
                 )
             elif request.enabled:
                 await jobs.confirm(

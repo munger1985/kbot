@@ -600,8 +600,14 @@ async def retire_target_fact(
 
 
 @router.get("/data-protection/resources/{resource_id}", response_model=ProtectionPlanView)
-async def get_data_protection(resource_id: UUID, service: Service, scope: Scope) -> ProtectionPlanView:
-    return await service.get_data_protection(scope=scope, resource_id=resource_id)
+async def get_data_protection(
+    resource_id: UUID, service: Service, scope: Scope,
+    offset: int = Query(0, ge=0, le=10000000), limit: int | None = Query(None, ge=1, le=100),
+    reports: bool = False, issues: bool = False,
+) -> ProtectionPlanView:
+    filters = {"offset": offset, "limit": limit, "reports": reports, "issues": issues}
+    options = {"drill_query": filters} if limit is not None else {}
+    return await service.get_data_protection(scope=scope, resource_id=resource_id, **options)
 
 
 @router.get(

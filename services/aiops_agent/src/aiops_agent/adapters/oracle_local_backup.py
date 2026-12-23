@@ -24,6 +24,7 @@ from platform_core.contracts.aiops.data_protection import ProtectionPlanSettings
 
 _SQL_PREFIX = """whenever oserror exit failure
 whenever sqlerror exit failure
+set sqlblanklines on
 set heading off feedback off pagesize 0 linesize 32767 trimout on verify off define off
 """
 ORACLE_BACKUP_PROBE = """select 'AIOPS_FACTS|' || d.dbid || '|' || d.db_unique_name || '|' ||

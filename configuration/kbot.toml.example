@@ -27,8 +27,14 @@ username = "kbot"
 agent_execution_enabled = false
 mutation_enabled = false
 
-# 可选：平台 Worker 为远程 Oracle TCPS 配置证书信任。
-# [aiops.network_backup]
+# Oracle Net RMAN：默认不允许从绑定的 PDB 扩大到整库，启用后仍需逐计划确认。
+[aiops.network_backup]
+oracle19_home = "/opt/oracle/client19"
+oracle26_home = "/opt/oracle/client26"
+# 仅限开发机，信任当前非 root Worker 账号安装的指定版本客户端。
+oracle_allow_dev_user_home = false
+oracle_permit_cdb_from_pdb = false
+# 可选：远程 Oracle TCPS 证书信任。
 # oracle_tns_admin = "/opt/oracle/network/admin"
 
 # 只有向 KBot 以外的系统开放模型 API 时才增加。

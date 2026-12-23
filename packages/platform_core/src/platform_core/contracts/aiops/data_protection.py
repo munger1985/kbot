@@ -187,6 +187,7 @@ class ProtectionBackupSettings(AIOpsContract):
     storage_key: ProtectionKey | None = None
     backup_storage_resource_id: UUIDv7 | None = None
     backup_directory: str | None = Field(default=None, max_length=512, pattern=r"^(/[a-zA-Z0-9_.-]+)+/*$")
+    retention_days: int | None = Field(default=None, ge=1, le=3650, strict=True)
     backup_parallelism: int = Field(default=1, strict=True, ge=1, le=32)
     backup_schedule: ProtectionSchedule | None = None
     backup_incremental_schedule: ProtectionSchedule | None = None
@@ -226,8 +227,38 @@ class ProtectionBackupSettings(AIOpsContract):
         return self.backup_incremental_schedule is not None or self.backup_rotation is not None
 
 
-class ProtectionPlanSettings(ProtectionBackupSettings):
+class DrillObjectRule(AIOpsContract):
+    name: str = Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]{0,62}\.[a-zA-Z_][a-zA-Z0-9_]{0,62}$")
+    minimum_rows: int = Field(default=1, strict=True, ge=0, le=1000000)
+
+
+class DrillEnvironment(AIOpsContract):
+    key: ProtectionKey
     tool: ProtectionTool
+    instance: str
+    path: str
+    hostname: str
+    available_bytes: int
+    required_bytes: int
+    objects: tuple[str, ...]
+    checked_at: UtcDatetime
+    status: str
+    authorized: bool = False
+
+
+class ProtectionPlanSettings(ProtectionBackupSettings):
+    drill_rules: tuple[DrillObjectRule, ...] = Field(default=(), max_length=16)
+    drill_immediate: bool = False
+
+    @field_validator("drill_rules")
+    @classmethod
+    def distinct_objects(cls, rules):
+        if len({rule.name for rule in rules}) != len(rules):
+            raise ValueError("验证对象不可重复")
+        return rules
+
+    tool: ProtectionTool
+    drill_backup_id: UUIDv7 | None = None
     restore_template_key: ProtectionKey | None = None
     drill_destination_key: ProtectionKey | None = None
     drill_schedule: ProtectionSchedule | None = None
@@ -342,6 +373,22 @@ def safe_backup_save_validation_detail(errors) -> str | None:
 class ProtectionBackupScheduleChange(AIOpsContract):
     expected_revision: int = Field(ge=1, strict=True)
     enabled: bool = Field(strict=True)
+    action: Literal["SCHEDULE", "CHECK", "FULL", "STOP_EVIDENCE", "REVIEW_STOP"] = "SCHEDULE"
+    blocked_run_id: UUIDv7 | None = None
+    evidence_ref: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,95}$")
+    request_id: UUIDv7 | None = None
+
+    @model_validator(mode="after")
+    def check_action(self):
+        review = self.action in {"STOP_EVIDENCE", "REVIEW_STOP"}
+        if review != bool(self.blocked_run_id) or review != bool(self.evidence_ref):
+            raise ValueError("核实占用须同时提供阻塞任务和停止证据单号")
+        if self.action == "SCHEDULE":
+            if self.request_id is not None:
+                raise ValueError("周期操作不能指定运行 ID")
+        elif not self.enabled or self.request_id is None:
+            raise ValueError("单次操作需要请求 ID 且不能停用")
+        return self
 
 
 class OracleBackupSourceIdentity(AIOpsContract):
@@ -380,6 +427,20 @@ class OracleScriptBackupReport(AIOpsContract):
 
 
 class ProtectionDrillScheduleChange(AIOpsContract):
+    confirmation_id: UUIDv7 | None = None
+    environment_action: Literal["AUTHORIZE", "DISABLE"] | None = None
+    environment_key: ProtectionKey | None = None
+    stop_run_id: UUIDv7 | None = None
+
+    @model_validator(mode="after")
+    def validate_action(self):
+        if (bool(self.environment_action) != bool(self.environment_key)
+            or (self.confirmation_id and not self.enabled)
+            or (self.enabled and (self.stop_run_id or self.environment_action))
+            or (self.stop_run_id and self.environment_action)):
+            raise ValueError("请单独提交环境管理、演练确认或停止请求")
+        return self
+
     expected_revision: int = Field(ge=1, strict=True)
     enabled: bool = Field(strict=True)
 
@@ -407,6 +468,25 @@ class OracleBackupScript(AIOpsContract):
 
 
 class ProtectionRunSummary(AIOpsContract):
+    trigger: Literal["SCHEDULE", "CHECK", "FULL", "IMPORT"] = "SCHEDULE"
+    artifact_reference: str | None = None
+    stop_evidence_ref: str | None = None
+    drill_candidate: bool = False
+    drill_reason: str | None = None
+    drill_environment: str | None = None
+    drill_coordinate: str | None = None
+    drill_stages: tuple[dict[str, str], ...] = ()
+    drill_verified_objects: tuple[str, ...] = ()
+    drill_isolated: bool = False
+    drill_media_verified: bool = False
+    drill_shutdown: bool = False
+    drill_restore_seconds: int | None = None
+    artifact_digest: str | None = None
+    expires_at: UtcDatetime | None = None
+    source_backup_id: UUIDv7 | None = None
+    artifact_bytes: int | None = None
+    artifact_tool: ProtectionTool | None = None
+    stage: str | None = None
     oracle_backup_scope: OracleBackupScope | None = None
     result_source: Literal["ORACLE_SCRIPT_IMPORT"] | None = None
     run_id: UUIDv7
@@ -417,7 +497,7 @@ class ProtectionRunSummary(AIOpsContract):
     completed_at: UtcDatetime | None = None
     claimed_at: UtcDatetime | None = None
     backup_verified: bool | None = None
-    status: Literal["RUNNING", "SUCCEEDED", "FAILED", "REJECTED", "SKIPPED", "UNKNOWN"]
+    status: Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "REJECTED", "SKIPPED", "UNKNOWN"]
     report_id: UUIDv7 | None = None
 
 
@@ -472,5 +552,11 @@ class ProtectionPlanView(AIOpsContract):
     backup_preflight_issues: tuple[BackupPreflightIssue, ...] = ()
     mysql_pitr_source_scope: MySQLPitrSourceScope | None = None
     backup_workers: tuple[BackupWorkerOption, ...] = ()
-    drill_preflight_status: Literal["PENDING", "REJECTED"] | None = None
+    drill_preflight_reason: str | None = None
+    drill_preflight_status: Literal["PENDING", "REJECTED", "READY"] | None = None
+    drill_confirmation_id: UUIDv7 | None = None
+    drill_environments: tuple[DrillEnvironment, ...] = ()
+    backup_sets: tuple[ProtectionRunSummary, ...] = ()
+    drill_history: tuple[ProtectionRunSummary, ...] = ()
+    drill_total: int | None = None
     recent_runs: tuple[ProtectionRunSummary, ...] = ()

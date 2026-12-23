@@ -22,7 +22,8 @@ from aiops_agent.application.data_protection_restore import MySQLMedia, OracleMe
 from platform_core.contracts.aiops.configuration import DATABASE_VERSION_PREFIXES
 
 
-_ENGINE_DIRECTORY = {"RMAN": (), "PGBACKREST": ("run", "tablespaces"), "XTRABACKUP": ("run", "stage")}
+_ENGINE_DIRECTORY = {"RMAN_REMOTE": (), "PG_BASEBACKUP": ("run",), "MYSQLDUMP": ("run",),
+                     "RMAN": (), "PGBACKREST": ("run", "tablespaces"), "XTRABACKUP": ("run", "stage")}
 _BACKUP_REFERENCE = re.compile(FILE_BACKUP_REFERENCE)
 _ORACLE_ERRORS = re.compile(r"(?m)(?:ORA-\d{5}|SP2-\d{4}|RMAN-00569|RMAN-03002):")
 
@@ -97,6 +98,15 @@ class _Engine:
         self.config, self.site, self.credential = config, site, credential
         self.db_version, self.settings = db_version, settings
         self.run, self.run_oracle = run, run_oracle
+
+
+    def minimum_rows(self, label):
+        return next((rule.minimum_rows for rule in getattr(self.settings, "drill_rules", ())
+                     if rule.name == label), 1)
+
+    async def checkpoint(self, stage):
+        if getattr(self, "progress", None):
+            await self.progress(stage)
 
 
 class _Oracle(_Engine):
@@ -203,10 +213,26 @@ class _Oracle(_Engine):
             await asyncio.to_thread(copy_pieces)
             retrieval = int(monotonic() - retrieved_at)
         started = monotonic()
+        await self.checkpoint("RMAN 恢复")
         command = f"CONNECT AUXILIARY '{self._connect_string()}';\n" + invocation.steps[0].command_file
         code, output = await self.run_oracle(self.config, "rman", (), command)
         if code or _ORACLE_ERRORS.search(output):
+            if self.config.tool == "RMAN_REMOTE":
+                errors = re.findall(r"(?:ORA|RMAN)-[0-9]{5}(?=:)", output)
+                raise DrillRejected("辅助实例恢复失败", code=errors[-1] if errors else "AUXILIARY_UNCONFIRMED")
             return _known_failure(started, retrieval)
+        await self.checkpoint("恢复文件检查")
+        if self.config.tool == "RMAN_REMOTE":
+            identity = await self._sql(
+                "select 'DRILL|'||d.db_unique_name||'|'||i.instance_name||'|'||d.dbid||'|'||d.open_mode "
+                "from v$database d cross join v$instance i;"
+            )
+            parts = identity[0].split("|") if len(identity) == 1 else []
+            if (len(parts) != 5 or parts[1].upper() != self.config.auxiliary_database
+                or parts[2].upper() != self.config.oracle_sid.upper() or parts[4] != "MOUNTED"
+                or not parts[3].isdecimal() or int(parts[3]) <= 0
+                or parts[3] == str(request.backup.media["identity"]["dbid"])):
+                raise DrillRejected("恢复实例身份不符，禁止打开", code="DESTINATION_CHANGED")
         data = self.site.data
         files = await self._sql(
             "select 'DRILL|'||name from v$datafile union all select 'DRILL|'||name from v$tempfile "
@@ -216,6 +242,7 @@ class _Oracle(_Engine):
             not Path(line.split("|", 1)[1]).resolve().is_relative_to(data) for line in files
         ):
             raise DrillRejected("已恢复的 Oracle 文件不在演练目录，拒绝打开")
+        await self.checkpoint("受限打开")
         await self._sql(
             "alter system enable restricted session;\n"
             "alter database open resetlogs;"
@@ -237,7 +264,8 @@ class _Oracle(_Engine):
             return _known_failure(started, retrieval)
         if request.backup.kind == "INCREMENTAL" and int(scn) < request.backup.minimum_scn:
             return _known_failure(started, retrieval)
-        for label in self.config.verification_objects:
+        # 远程整库恢复需先选择绑定的 PDB，业务检查由对应适配器执行。
+        for label in (() if self.config.tool == "RMAN_REMOTE" else self.config.verification_objects):
             owner, table = label.upper().split(".")
             checks = await self._sql(
                 "select 'DRILL|'||count(*) from dba_tables "
@@ -308,11 +336,15 @@ class _PostgreSQL(_Engine):
                             ssl=False, timeout=3, command_timeout=5, server_settings={"search_path": "pg_catalog"},
                         )
                         started = monotonic()
+                        remote_copy = self.config.tool == "PG_BASEBACKUP"
+                        state = ("not pg_is_in_recovery() and not current_setting('transaction_read_only')::boolean"
+                                 if remote_copy else "pg_is_in_recovery() and pg_get_wal_replay_pause_state()='paused'")
+                        coordinate = "pg_current_wal_lsn()" if remote_copy else "pg_last_wal_replay_lsn()"
                         result = await connection.fetchrow(
                             "select current_setting('data_directory') as directory, "
-                            "pg_is_in_recovery() and pg_get_wal_replay_pause_state()='paused' as paused, "
+                            f"{state} as paused, "
                             "(select timeline_id from pg_control_checkpoint()) as timeline, "
-                            "pg_last_wal_replay_lsn()::text as lsn, pg_last_xact_replay_timestamp() as replay_time, "
+                            f"{coordinate}::text as lsn, pg_last_xact_replay_timestamp() as replay_time, "
                             "(select count(*) from pg_catalog.pg_class) as objects",
                         )
                         if result["paused"]:
@@ -325,7 +357,14 @@ class _PostgreSQL(_Engine):
                                 )
                                 if table_kind not in {"r", "p"}:
                                     return None
-                                await connection.fetchval(f'SELECT 1 FROM "{schema}"."{table}" LIMIT 1')
+                                minimum = self.minimum_rows(label)
+                                if self.config.tool == "PG_BASEBACKUP" and minimum:
+                                    count = await connection.fetchval(
+                                        f'SELECT count(*) FROM (SELECT 1 FROM "{schema}"."{table}" LIMIT $1) AS sample',
+                                        minimum,
+                                    )
+                                    if count < minimum:
+                                        return None
                             break
                     except (asyncpg.CannotConnectNowError, OSError):
                         pass
@@ -499,7 +538,14 @@ class _MySQL(_Engine):
                         )
                         if await cursor.fetchone() != ("BASE TABLE",):
                             return None
-                        await cursor.execute(f"SELECT 1 FROM `{schema}`.`{table}` LIMIT 1")
+                        minimum = self.minimum_rows(label)
+                        if self.config.tool == "MYSQLDUMP" and minimum:
+                            await cursor.execute(
+                                f"SELECT COUNT(*) FROM (SELECT 1 FROM `{schema}`.`{table}` LIMIT %s) AS sample",
+                                (minimum,),
+                            )
+                            if await cursor.fetchone() != (minimum,):
+                                return None
             finally:
                 connection.close()
         except (OSError, aiomysql.Error):
@@ -574,4 +620,7 @@ class _MySQL(_Engine):
 
 
 def make_engine(config, *args):
+    if config.tool in {"RMAN_REMOTE", "PG_BASEBACKUP", "MYSQLDUMP"}:
+        from aiops_agent.adapters.network_drill import ENGINES
+        return ENGINES[config.tool](config, *args)
     return {"RMAN": _Oracle, "PGBACKREST": _PostgreSQL, "XTRABACKUP": _MySQL}[config.tool](config, *args)

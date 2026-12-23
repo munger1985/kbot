@@ -4,11 +4,13 @@ from asyncio import timeout
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+import json
 from pathlib import PurePosixPath
 from re import fullmatch
 from typing import Literal, Protocol
 from uuid import UUID
 
+from aiops_agent.application.drill_registry import require_site
 from aiops_agent.application.backup_workers import assert_worker_lease
 from aiops_agent.application.data_protection_backup import (
     ORACLE_BACKUP_REJECTIONS, BackupInvocation, backup_storage_key, backup_template, render_work_backup,
@@ -25,6 +27,7 @@ from aiops_agent.application.data_protection_preflight import (
 from aiops_agent.application.data_protection_schedule import next_backup_at, required_full_at, scheduled_backup_kind
 from aiops_agent.entities.data_protection import ProtectionRunEntity
 from platform_core.contracts.aiops.data_protection import NETWORK_BACKUP_TOOLS, MySQLPitrSourceScope, ProtectionPlanSettings
+from platform_core.contracts.aiops.data_protection import MANAGED_BACKUP_WORKER
 from platform_core.identity import uuid7
 
 
@@ -32,6 +35,7 @@ Operation = Literal["BACKUP", "DRILL"]
 _REJECTION = {
     BACKUP_PREFLIGHT_WAIT_EXPIRED: "未在规定时间收到备份预检结果，请检查登记的 Worker 是否在线及配置是否一致",
     "BACKUP_PREFLIGHT_TIMEOUT": "执行端预检超时，请检查数据库、工具和仓库响应",
+    "FIRST_FULL_REQUIRED": "请先按当前来源、工具和仓库立即全备并通过校验，再启用周期",
     "BACKUP_SOURCE_MISMATCH": "执行端核验到的数据库或主库角色与登记不符",
     "BACKUP_SOURCE_UNAVAILABLE": "执行端无法连接源库或核验专用备份身份",
     "BACKUP_STORAGE_UNAVAILABLE": "登记的备份目录或仓库不可用，请检查挂载和读写权限",
@@ -44,9 +48,21 @@ _REJECTION = {
     "BACKUP_UNAVAILABLE": "没有可用且符合故障时点的备份证据",
     "INCREMENTAL_BASE_UNAVAILABLE": "本次增量所需的计划全量未成功、未通过校验或备份链不可用；未自动改跑全量",
     "ISOLATION_UNVERIFIED": "未证实演练环境与生产主库和备库隔离",
+    "AUXILIARY_UNCONFIRMED": "请 DBA 核对 RMAN 作业和辅助实例关停状态",
     "NOT_EMPTY": "目标非空、已占用或空状态未验证",
     "BINDING_CHANGED": "来源、数据库版本、批准模板、仓库、演练实例或计划已变化",
 }
+
+
+def drill_preflight_state(request, now):
+    if request.get("status") in {"PENDING", "READY"}:
+        try:
+            if datetime.fromisoformat(request["expires_at"]) > now:
+                return request["status"], None
+        except (ValueError, KeyError, TypeError):
+            pass
+        return "REJECTED", "DRILL_WAIT_EXPIRED"
+    return request.get("status"), request.get("reason")
 
 
 def backup_preflight_message(reason: str | None) -> str:
@@ -157,6 +173,7 @@ def _artifact_from_run(run, *, at):
             data["checksum_verified"], kind=data.get("kind", "FULL"),
             dependencies=tuple(data.get("dependencies", ())), fingerprint=data.get("fingerprint"),
             baseline_fingerprint=data.get("baseline_fingerprint"),
+            size_bytes=data.get("size_bytes"), media=data.get("media"),
             minimum_scn=data.get("minimum_scn"),
             end_lsn=data.get("end_lsn"), start_lsn=data.get("start_lsn"),
             wal_timeline=data.get("wal_timeline"),
@@ -166,6 +183,54 @@ def _artifact_from_run(run, *, at):
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
     return None
+
+
+def _media_revision(row):
+    """固定备份时的完整清单，避免预检后同一引用下的介质元数据被替换。"""
+    encoded = json.dumps(row.result_json["artifact"], sort_keys=True, separators=(",", ":"))
+    return sha256(encoded.encode()).hexdigest()
+
+
+def drill_blocker(row):
+    artifact = (row.result_json or {}).get("artifact") or {}
+    media = artifact.get("media") or {}
+    if row.snapshot_json.get("source") == "ORACLE_SCRIPT_IMPORT":
+        return "手工回执不能用于整库恢复"
+    if row.snapshot_json.get("settings", {}).get("oracle_backup_scope") == "PDB":
+        return "仅 PDB，无法重建整库"
+    if artifact.get("kind") != "FULL" or artifact.get("dependencies"):
+        return "仅支持独立全量备份"
+    if media.get("format") == "RMAN_REMOTE":
+        if not media.get("digests"):
+            return "缺少逐片摘要，请配置只读介质挂载后重新整库全备"
+        if not artifact.get("minimum_scn") or not media.get("pieces") or not media.get("identity", {}).get("dbid"):
+            return "缺少恢复 SCN、数据库身份或备份片清单"
+    if not media or not artifact.get("size_bytes") or not fullmatch("[0-9a-f]{64}", artifact.get("fingerprint") or ""):
+        return "缺少完整介质清单或校验指纹"
+    return None
+
+
+def selected_backup_available(row, settings, resource_id, target_id, target_revision, version):
+    if (not row or row.run_id != settings.drill_backup_id or row.resource_id != resource_id
+        or row.operation != "BACKUP" or row.status != "SUCCEEDED" or not row.completed_at or drill_blocker(row)):
+        return False
+    artifact = (row.result_json or {}).get("artifact") or {}
+    media = artifact.get("media") or {}
+    binding = row.snapshot_json.get("approval", {}).get("binding", {})
+    return bool(
+        artifact.get("checksum_verified") is True and artifact.get("kind") == "FULL"
+        and artifact.get("reference") == f"aiops-{row.run_id}"
+        and settings.tool in {"RMAN_REMOTE", "PG_BASEBACKUP", "MYSQLDUMP"}
+        and binding.get("tool") == settings.tool == media.get("format")
+        and binding.get("storage_key") == backup_storage_key(settings) == artifact.get("storage_key")
+        and binding.get("target_id") == str(target_id) and binding.get("target_revision") == target_revision
+        and binding.get("db_version") == version
+        and (settings.tool != "RMAN_REMOTE" or (media.get("digests") and artifact.get("minimum_scn")))
+        and (settings.tool != "PG_BASEBACKUP" or artifact.get("end_lsn"))
+        and (settings.tool != "MYSQLDUMP" or media.get("objects"))
+        and row.snapshot_json.get("settings", {}).get("oracle_backup_scope") != "PDB"
+        and settings.oracle_backup_scope != "PDB" and not binding.get("oracle_pdb_name")
+    )
 
 
 async def _incremental_base(repo, plan, settings, binding, scheduled_at):
@@ -199,6 +264,17 @@ async def _incremental_base(repo, plan, settings, binding, scheduled_at):
     return base_run.run_id, artifact if settings.tool == "PGBACKREST" else base
 
 
+async def cancel_reservation(repo, plan, now):
+    """仅取消尚未认领的预留。运行中或状态未确认时绝不释放环境。"""
+    approval = (plan.approval_json or {}).get("DRILL", {})
+    if not approval.get("reservation"):
+        return
+    row = await repo.get_run(UUID(approval["reservation"]), lock=True)
+    if row and row.resource_id == plan.resource_id and row.operation == "DRILL" and row.status == "QUEUED":
+        row.status, row.completed_at, row.active_key = "SKIPPED", now, None
+        row.result_json = {"message": "预留已取消，未启动恢复"}
+
+
 class ProtectionJobs:
     def __init__(self, *, uow_factory, backend: ProtectionBackend | None, clock=lambda: datetime.now(UTC)):
         self._uow_factory = uow_factory
@@ -230,9 +306,25 @@ class ProtectionJobs:
             prior_approval = (plan.approval_json or {}).get(operation)
             if preflight_request_id and not self._is_pending(plan, operation, preflight_request_id):
                 raise DrillRejected("保护预检请求已变化", code="BINDING_CHANGED")
+            if preflight_request_id and operation == "DRILL" and drill_preflight_state(
+                plan.approval_json["DRILL_REQUEST"], self._clock(),
+            )[0] != "PENDING":
+                raise DrillRejected("演练预检已失效", code="DRILL_WAIT_EXPIRED")
             if preflight_request_id and operation == "BACKUP":
                 self._assert_backup_destination(plan)
             settings = ProtectionPlanSettings.from_record(plan.settings_json)
+            if operation == "DRILL" and settings.tool in NETWORK_BACKUP_TOOLS:
+                if not preflight_request_id:
+                    raise DrillRejected("指定备份集须先由演练端预检")
+                site = require_site(plan, settings, self._clock())
+                if site["identity"] != plan.approval_json["DRILL_REQUEST"]["site_identity"]:
+                    raise DrillRejected("演练环境已变化", code="DESTINATION_CHANGED")
+                selected = await uow.protection_plans.get_run(settings.drill_backup_id)
+                if not selected or selected.resource_id != resource_id:
+                    raise DrillRejected("指定备份不可用", code="BACKUP_UNAVAILABLE")
+                artifact = _artifact_from_run(selected, at=self._clock())
+                selected_binding = selected.snapshot_json.get("approval", {}).get("binding", {})
+                checked_media = _media_revision(selected) if artifact else None
         schedule_configured = settings.backup_scheduled if operation == "BACKUP" else settings.drill_schedule is not None
         if operation == "DRILL" and settings.oracle_backup_scope == "PDB":
             raise DrillRejected(ORACLE_BACKUP_REJECTIONS["ORACLE_PDB_DRILL_UNSUPPORTED"],
@@ -279,8 +371,16 @@ class ProtectionJobs:
             or not PurePosixPath(destination.data_path).name or ".." in PurePosixPath(destination.data_path).parts
         ):
             raise DrillRejected("未核验专用空演练实例及规范路径")
+        if operation == "DRILL" and settings.tool in NETWORK_BACKUP_TOOLS:
+            if (not artifact or not checked_media or selected_binding.get("target_id") != str(binding.target_id)
+                or selected_binding.get("target_revision") != binding.target_revision):
+                raise DrillRejected("备份集已失效", code="BACKUP_UNAVAILABLE")
+            async with timeout(120):
+                await self._backend.validate_media(scope, resource_id, settings, str(actor_id), artifact, preflight_request_id)
         now = self._clock()
         next_at = next_backup_at(settings, now) if operation == "BACKUP" else _next(settings.drill_schedule, now)
+        if operation == "DRILL" and settings.drill_immediate and settings.tool in NETWORK_BACKUP_TOOLS:
+            next_at = now
         if next_at is None:
             raise DrillRejected("计划没有可用的下次执行时间")
         async with self._uow_factory() as uow:
@@ -292,14 +392,43 @@ class ProtectionJobs:
                 raise DrillRejected("保护计划的确认状态已变化", code="BINDING_CHANGED")
             if preflight_request_id and not self._is_pending(plan, operation, preflight_request_id):
                 raise DrillRejected("保护预检请求已变化", code="BINDING_CHANGED")
+            if preflight_request_id and operation == "DRILL" and drill_preflight_state(
+                plan.approval_json["DRILL_REQUEST"], self._clock(),
+            )[0] != "PENDING":
+                raise DrillRejected("演练预检已失效", code="DRILL_WAIT_EXPIRED")
             if preflight_request_id and operation == "BACKUP":
                 self._assert_backup_destination(plan)
                 if (binding.backup_worker_id != self._backend.backup_worker_id
                     or str(binding.target_id) != plan.approval_json["BACKUP_REQUEST"].get("target_id")):
                     raise DrillRejected("备份执行位置与请求不符", code="BINDING_CHANGED")
             snapshot = _snapshot_binding(binding)
+            if operation == "DRILL" and binding.tool in NETWORK_BACKUP_TOOLS:
+                final_source = await uow.protection_plans.get_run(settings.drill_backup_id)
+                if (not settings.drill_backup_id or not settings.drill_schedule.once_at or not selected_backup_available(
+                    final_source, settings, resource_id, binding.target_id, binding.target_revision, binding.db_version,
+                ) or _media_revision(final_source) != checked_media):
+                    raise DrillRejected("指定备份集不匹配", code="BACKUP_UNAVAILABLE")
+            if operation == "BACKUP" and binding.tool in {"RMAN_REMOTE", "MYSQLDUMP", "PG_BASEBACKUP"}:
+                sets = await uow.protection_plans.backup_sets(resource_id)
+                if not any(
+                    row.snapshot_json.get("approval", {}).get("binding") == snapshot
+                    and (row.result_json.get("artifact") or {}).get("checksum_verified") is True
+                    and row.result_json["artifact"].get("kind") == "FULL" for row in sets
+                ):
+                    raise DrillRejected("首次全备尚未通过校验", code="FIRST_FULL_REQUIRED")
             if (operation == "BACKUP" and plan.next_backup_at is not None and prior_approval
                 and prior_approval.get("binding") == snapshot):
+                return
+            if operation == "DRILL" and settings.tool in NETWORK_BACKUP_TOOLS:
+                pending = approved["DRILL_REQUEST"]
+                if require_site(plan, settings, now)["identity"] != pending["site_identity"] or revision != plan.revision:
+                    raise DrillRejected("预检期间配置发生变化", code="BINDING_CHANGED")
+                approved["DRILL_REQUEST"] = {
+                    **pending, "status": "READY", "binding": snapshot, "media_revision": checked_media,
+                    "expires_at": (now + timedelta(minutes=5)).isoformat(),
+                }
+                plan.approval_json = approved
+                await uow.commit()
                 return
             approved[operation] = {
                 "id": str(uuid7()), "binding": snapshot, "actor_id": str(actor_id),
@@ -362,22 +491,68 @@ class ProtectionJobs:
             plan.approval_json = approved
             await uow.commit()
 
-    async def request_drill(self, *, scope, resource_id, revision, actor_id, db_version):
+    async def request_drill(self, *, scope, resource_id, revision, actor_id, db_version, confirmation_id=None):
         """API 只登记请求；实际演练位置由独立主机上的 Worker 决定。"""
         async with self._uow_factory() as uow:
             plan = await uow.protection_plans.get(resource_id=resource_id, lock=True, **scope)
             if not plan or plan.revision != revision:
                 raise DrillRejected("保护配置已变化", code="BINDING_CHANGED")
             settings = ProtectionPlanSettings.from_record(plan.settings_json)
+            if settings.tool in NETWORK_BACKUP_TOOLS and not (
+                settings.drill_backup_id and settings.drill_schedule and settings.drill_schedule.once_at
+            ):
+                raise DrillRejected("请选择已校验的备份集并指定一次性演练时间")
             if not (settings.drill_schedule and settings.drill_destination_key and settings.restore_template_key
                     and backup_storage_key(settings) and db_version):
                 raise DrillRejected("演练计划、目标、版本、仓库或模板未配置")
             if plan.next_drill_at is not None:
+                if confirmation_id:
+                    raise DrillRejected("不能重复确认", code="BINDING_CHANGED")
                 return
             approved = dict(plan.approval_json or {})
-            if approved.get("DRILL_REQUEST", {}).get("status") == "PENDING":
+            if drill_preflight_state(approved.get("DRILL_REQUEST", {}), self._clock())[0] == "PENDING":
+                if confirmation_id:
+                    raise DrillRejected("尚未通过预检", code="BINDING_CHANGED")
                 return
+            extra = {}
+            if settings.tool in NETWORK_BACKUP_TOOLS:
+                now = self._clock()
+                site = require_site(plan, settings, now)
+                extra = {"site_identity": site["identity"], "destination": site["key"]}
+                if confirmation_id:
+                    pending = approved.get("DRILL_REQUEST", {})
+                    if (drill_preflight_state(pending, now)[0] != "READY"
+                        or pending["id"] != str(confirmation_id) or pending["actor_id"] != str(actor_id)
+                        or pending["site_identity"] != site["identity"]):
+                        raise DrillRejected("确认已失效，请重新预检", code="BINDING_CHANGED")
+                    when = now if settings.drill_immediate else _next(settings.drill_schedule, now)
+                    if when is None:
+                        raise DrillRejected("执行时间已过，请重新预检")
+                    approved["DRILL"] = {
+                        "id": pending["id"], "actor_id": str(actor_id), "binding": pending["binding"],
+                        "confirmed_at": now.isoformat(), "media_revision": pending["media_revision"], **extra,
+                    }
+                    reservation = uuid7()
+                    approved["DRILL"]["reservation"] = str(reservation)
+                    locked = ProtectionRunEntity(
+                        run_id=reservation, resource_id=resource_id, operation="DRILL", scheduled_at=when,
+                        deadline_at=when + timedelta(seconds=settings.schedule_window_seconds),
+                        active_key=_destination_lock(DrillDestination(**pending["binding"]["destination"])),
+                        status="QUEUED", result_json={"stage": "环境已预留"},
+                        snapshot_json={"settings": settings.model_dump(mode="json"), "revision": revision,
+                                       "approval": approved["DRILL"], "queued_at": now.isoformat(),
+                                       "backup": {"run_id": str(settings.drill_backup_id)}},
+                    )
+                    if not await uow.protection_plans.reserve(locked):
+                        raise DrillRejected("环境已被占用或时刻重复", code="NOT_EMPTY")
+                    approved.pop("DRILL_REQUEST")
+                    plan.next_drill_at = when
+                    plan.approval_json = approved
+                    await uow.commit()
+                    return
             approved["DRILL_REQUEST"] = {
+                **extra,
+                "expires_at": (self._clock() + timedelta(minutes=2)).isoformat(),
                 "id": str(uuid7()), "status": "PENDING", "actor_id": str(actor_id), "db_version": db_version,
             }
             plan.approval_json = approved
@@ -408,6 +583,10 @@ class ProtectionJobs:
             if plan is None:
                 return
             request = dict(plan.approval_json[key])
+            if operation == "DRILL" and request.get("destination") and not self._backend.handles(
+                plan.resource_id, request["destination"], request.get("site_identity"),
+            ):
+                return
             scope, resource_id, revision = _scope(plan), plan.resource_id, plan.revision
         try:
             await self.confirm(
@@ -422,7 +601,7 @@ class ProtectionJobs:
                     issues = getattr(exc, "issues", ())
                     plan.approval_json = {
                         **plan.approval_json, key: {"id": request["id"], "status": "REJECTED",
-                                                  **({"reason": reason} if operation == "BACKUP" else {}),
+                                                  "reason": reason,
                                                   **({"issues": list(issues)} if operation == "BACKUP" and issues else {})},
                     }
                     await uow.commit()
@@ -439,15 +618,98 @@ class ProtectionJobs:
             if plan is None or plan.revision != revision:
                 raise DrillRejected("保护配置已变化", code="BINDING_CHANGED")
             approved = dict(plan.approval_json or {})
+            if operation == "DRILL":
+                await cancel_reservation(uow.protection_plans, plan, self._clock())
             approved.pop(operation, None)
             approved.pop(f"{operation}_REQUEST", None)
             plan.approval_json = approved or None
             setattr(plan, "next_backup_at" if operation == "BACKUP" else "next_drill_at", None)
             await uow.commit()
 
+    async def enqueue_once(self, *, scope, resource_id, revision, actor_id, target_id, target_revision,
+                           db_version, trigger, run_id):
+        """冻结本次授权，不启用、暂停或替换已有周期计划。"""
+        async with self._uow_factory() as uow:
+            repo = uow.protection_plans
+            plan = await repo.get(resource_id=resource_id, lock=True, **scope)
+            if not plan or plan.revision != revision or trigger not in ("CHECK", "FULL"):
+                raise DrillRejected("操作或版本已变化", code="BINDING_CHANGED")
+            settings = ProtectionPlanSettings.from_record(plan.settings_json)
+            if (settings.tool not in ("PG_BASEBACKUP", "MYSQLDUMP", "RMAN_REMOTE")
+                    or getattr(settings.backup_execution, "worker_id", None) != MANAGED_BACKUP_WORKER):
+                raise DrillRejected("请先保存平台远程备份配置", code="BACKUP_PARAMETERS_MISSING")
+            prior = await repo.get_run(run_id)
+            if prior:
+                if (prior.resource_id == resource_id and prior.snapshot_json.get("trigger") == trigger
+                        and prior.snapshot_json.get("revision") == revision
+                        and prior.snapshot_json["approval"]["actor_id"] == str(actor_id)):
+                    return
+                raise DrillRejected("请求标识冲突", code="BINDING_CHANGED")
+            now = self._clock()
+            binding = {"target_id": str(target_id), "target_revision": target_revision, "db_version": db_version}
+            snapshot = {
+                "trigger": trigger, "revision": revision, "queued_at": now.isoformat(),
+                "settings": settings.model_dump(mode="json"), "backup_kind": "FULL",
+                "approval": {"id": str(run_id), "actor_id": str(actor_id), "binding": binding},
+            }
+            row = ProtectionRunEntity(
+                run_id=run_id, resource_id=resource_id, operation="BACKUP", scheduled_at=now,
+                deadline_at=now + timedelta(seconds=settings.effective_backup_window),
+                status="QUEUED", snapshot_json=snapshot,
+                active_key=sha256(f"backup:{resource_id}".encode()).hexdigest(),
+            )
+            if not await repo.reserve(row):
+                raise DrillRejected("已有任务占用该资源，请先核实运行状态", code="BACKUP_PARAMETERS_MISSING")
+            await uow.commit()
+
+    async def claim_once(self):
+        async with self._uow_factory() as uow:
+            repo = uow.protection_plans
+            row = await repo.queued_network_backup()
+            if not row:
+                return None
+            plan = await repo.plan_for_run(row)
+            now = self._clock()
+            if now >= row.deadline_at or plan.revision != row.snapshot_json["revision"]:
+                row.status, row.completed_at, row.active_key = "SKIPPED", now, None
+                row.result_json = {"message": "等待超时或配置已变化，请检查平台 Worker 和当前配置后重新提交"}
+                await uow.commit()
+                return None
+            settings = ProtectionPlanSettings.from_record(row.snapshot_json["settings"])
+            row.status = "RUNNING"
+            row.snapshot_json = {**row.snapshot_json, "claimed_at": now.isoformat()}
+            row.result_json = {"stage": "环境核验"}
+            row.deadline_at = now + timedelta(seconds=settings.effective_backup_timeout)
+            work = ProtectionWork(row.run_id, row.resource_id, _scope(plan), "BACKUP", row.scheduled_at,
+                                  row.deadline_at, row.snapshot_json)
+            await uow.commit()
+            return work
+
+    async def _bind_once(self, work, current):
+        expected = work.snapshot["approval"]["binding"]
+        actual = _snapshot_binding(current)
+        settings = ProtectionPlanSettings.from_record(work.snapshot["settings"])
+        if (any(actual.get(key) != value for key, value in expected.items())
+                or current.backup_worker_id != MANAGED_BACKUP_WORKER or current.tool != settings.tool
+                or current.storage_key != backup_storage_key(settings)
+                or (settings.oracle_backup_scope == "PDB") != bool(current.oracle_pdb_name and current.oracle_pdb_guid)):
+            raise DrillRejected("数据库或范围变化", code="BINDING_CHANGED")
+        async with self._uow_factory() as uow:
+            row = await uow.protection_plans.get_run(work.run_id, lock=True)
+            if not row or row.status != "RUNNING":
+                raise DrillRejected("任务已失效", code="BINDING_CHANGED")
+            work.snapshot["approval"] = {**work.snapshot["approval"], "binding": actual}
+            row.snapshot_json = dict(work.snapshot)
+            await uow.commit()
+        return actual
+
     async def claim(self, operation: Operation) -> ProtectionWork | None:
         if self._backend is None:
             return None
+        if operation == "BACKUP" and getattr(self._backend, "backup_worker_id", None) == MANAGED_BACKUP_WORKER:
+            once = await self.claim_once()
+            if once:
+                return once
         resource_ids = self._resource_ids(operation)
         if resource_ids is not None and not resource_ids:
             return None
@@ -471,6 +733,19 @@ class ProtectionJobs:
             if (operation == "BACKUP" and resource_ids is None and worker_id
                 and getattr(settings.backup_execution, "worker_id", None) != worker_id):
                 return None
+            if operation == "DRILL" and approval and approval.get("destination") and not self._backend.handles(
+                plan.resource_id, approval["destination"], approval.get("site_identity"),
+            ):
+                return None
+            if operation == "DRILL" and settings.tool in NETWORK_BACKUP_TOOLS:
+                grant = (plan.approval_json or {}).get("DRILL_GRANTS", {}).get(settings.drill_destination_key)
+                if (not approval or not grant or grant != approval.get("site_identity")
+                    or approval.get("destination") != settings.drill_destination_key):
+                    plan.next_drill_at = None
+                    plan.approval_json = {**(plan.approval_json or {}),
+                                          "DRILL_REQUEST": {"status": "REJECTED", "reason": "BINDING_CHANGED"}}
+                    await uow.commit()
+                    return None
             due_field = "next_backup_at" if operation == "BACKUP" else "next_drill_at"
             scheduled_at = getattr(plan, due_field).astimezone(UTC)
             if operation == "BACKUP" and approval and worker_id and approval["binding"].get("backup_worker_id") != worker_id:
@@ -518,6 +793,7 @@ class ProtectionJobs:
             run = ProtectionRunEntity(
                 run_id=run_id, resource_id=plan.resource_id, operation=operation, scheduled_at=scheduled_at,
                 status="RUNNING", snapshot_json=snapshot, deadline_at=now + timedelta(seconds=timeout_seconds),
+                result_json={"stage": "环境核验"} if operation == "BACKUP" else None,
             )
             work = None
             if now - scheduled_at > timedelta(seconds=late_window):
@@ -538,7 +814,18 @@ class ProtectionJobs:
             else:
                 destination = DrillDestination(**binding["destination"])
                 run.active_key = _destination_lock(destination)
-                candidate = await repo.latest_backup(plan.resource_id, at=scheduled_at)
+                selected = settings.drill_backup_id
+                if selected:
+                    candidate = await repo.get_run(selected)
+                    if (not selected_backup_available(
+                        candidate, settings, plan.resource_id, binding["target_id"], binding["target_revision"],
+                        binding["db_version"],
+                    ) or candidate.completed_at > scheduled_at or _media_revision(candidate) != approval.get("media_revision")):
+                        candidate = None
+                elif settings.tool in NETWORK_BACKUP_TOOLS:
+                    candidate = None
+                else:
+                    candidate = await repo.latest_backup(plan.resource_id, at=scheduled_at)
                 backup = None
                 if candidate and candidate.result_json and candidate.result_json.get("artifact"):
                     original = candidate.snapshot_json["approval"]["binding"]
@@ -557,6 +844,27 @@ class ProtectionJobs:
                             snapshot["backup"] = {"run_id": str(candidate.run_id), **artifact,
                                                   "continuous_logs_verified": candidate.result_json.get("continuous_logs_verified")}
                 result = None if backup else ("REJECTED", "没有 T0 时已存在且与当前来源一致的有效备份")
+            if operation == "DRILL" and approval.get("reservation"):
+                reserved = await repo.get_run(UUID(approval["reservation"]), lock=True)
+                if (not reserved or reserved.resource_id != plan.resource_id or reserved.operation != operation
+                    or reserved.status != "QUEUED" or reserved.snapshot_json["approval"] != approval):
+                    await uow.commit()
+                    return None
+                run_id = reserved.run_id
+                snapshot["queued_at"] = reserved.snapshot_json["queued_at"]
+                snapshot.setdefault("backup", reserved.snapshot_json["backup"])
+                reserved.snapshot_json = snapshot
+                if result is not None or reserved.active_key != run.active_key:
+                    status, message = result or ("REJECTED", "预留环境发生变化")
+                    reserved.status, reserved.completed_at, reserved.active_key = status, now, None
+                    reserved.result_json = {"message": message}
+                else:
+                    reserved.status, reserved.deadline_at = "RUNNING", run.deadline_at
+                    reserved.result_json = {"stage": "环境核验"}
+                    work = ProtectionWork(run_id, plan.resource_id, scope, operation, scheduled_at,
+                                          run.deadline_at, snapshot, backup)
+                await uow.commit()
+                return work
             if result is None:
                 if await repo.reserve(run):
                     work = ProtectionWork(run_id, plan.resource_id, scope, operation, scheduled_at,
@@ -579,9 +887,22 @@ class ProtectionJobs:
             run = await uow.protection_plans.get_run(work.run_id)
             # 执行授权由操作级审批控制，另一类计划的保存不会撤销本次认领。
             if (not plan
-                or (plan.approval_json or {}).get(work.operation) != work.snapshot["approval"]
+                or (plan.revision != work.snapshot["revision"] if work.snapshot.get("trigger") else
+                    (plan.approval_json or {}).get(work.operation) != work.snapshot["approval"])
                 or not run or run.status != "RUNNING" or self._clock() >= work.deadline_at):
                 raise DrillRejected("保护配置、授权或认领状态已变化", code="BINDING_CHANGED")
+
+    async def _progress(self, work, stage):
+        await self._assert_current(work)
+        async with self._uow_factory() as uow:
+            run = await uow.protection_plans.get_run(work.run_id, lock=True)
+            result = dict(run.result_json or {}) if run else {}
+            if not run or run.status != "RUNNING" or result.get("stop_requested"):
+                raise DrillRejected("任务已停止或失去授权", code="BINDING_CHANGED")
+            result["drill_stages"] = [*result.get("drill_stages", []), {"name": stage, "at": self._clock().isoformat()}]
+            result["stage"] = stage
+            run.result_json = result
+            await uow.commit()
 
     async def execute(self, work: ProtectionWork) -> None:
         backend = self._backend
@@ -594,6 +915,13 @@ class ProtectionJobs:
         async def before_write():
             nonlocal write_requested
             await self._assert_current(work)
+            if work.operation == "BACKUP":
+                async with self._uow_factory() as uow:
+                    row = await uow.protection_plans.get_run(work.run_id, lock=True)
+                    if not row or row.status != "RUNNING" or self._clock() >= work.deadline_at:
+                        raise DrillRejected("本次备份已失效", code="BINDING_CHANGED")
+                    row.result_json = {"stage": "执行备份与校验"}
+                    await uow.commit()
             write_requested = True
 
         try:
@@ -606,6 +934,11 @@ class ProtectionJobs:
                     scope=work.scope, actor_id=work.snapshot["approval"]["actor_id"], resource_id=work.resource_id,
                     settings=settings, operation=work.operation,
                 )
+                if work.snapshot.get("trigger") in ("CHECK", "FULL"):
+                    binding = await self._bind_once(work, current)
+                    if work.snapshot["trigger"] == "CHECK":
+                        await self._finish(work.run_id, "SUCCEEDED", {"message": "环境检查通过，尚未执行备份"})
+                        return
                 if _snapshot_binding(current) != binding:
                     raise DrillRejected("来源、批准脚本、仓库或演练实例已变化", code="BINDING_CHANGED")
                 if work.operation == "BACKUP":
@@ -616,8 +949,12 @@ class ProtectionJobs:
                         invocation = render_work_backup(settings, work, db_version=current.db_version)
                     except ValueError:
                         raise DrillRejected("备份参数不完整", code="BACKUP_PARAMETERS_MISSING") from None
-                    await before_write()
-                    result = await backend.backup(work, invocation)
+                    prepared = getattr(backend, "backup_after_prepare", None)
+                    if prepared is not None:
+                        result = await prepared(work, invocation, before_write=before_write)
+                    else:
+                        await before_write()
+                        result = await backend.backup(work, invocation)
                     artifact = result.artifact
                     expected_deps = ()
                     if invocation.kind == "INCREMENTAL":
@@ -640,27 +977,47 @@ class ProtectionJobs:
                     request = DrillRequest(settings.tool, DrillDestination(**binding["destination"]),
                                            binding["storage_key"], work.backup, work.scheduled_at)
                     runner = await backend.drill_runner(work)
+                    if settings.drill_backup_id:
+                        runner.progress = lambda stage: self._progress(work, stage)
+                        await self._progress(work, "环境与介质复核")
                     verification = await execute_isolated_drill(request, runner, before_write=before_write)
                     payload = verification.evidence(settings.tool, not_before=work.scheduled_at, not_after=self._clock())
+                    if settings.drill_backup_id:
+                        payload.update(
+                            isolation_verified=True, media_verified=True, verification_count=getattr(runner, "verification_count", 0),
+                            verified_objects=getattr(runner, "verified_objects", []),
+                            shutdown_verified=payload["database_verified"],
+                        )
                     succeeded = payload["database_verified"]
         except DrillRejected as exc:
             if settings.tool == "RMAN_SSH" and work.operation == "BACKUP" and exc.code in {
-                "ORACLE_SSH_HOST_KEY_CHANGED", "ORACLE_SSH_HOST_KEY_UNREGISTERED",
+                "ORACLE_CLIENT_REQUIRED", "ORACLE_SSH_HOST_KEY_CHANGED", "ORACLE_SSH_HOST_KEY_UNREGISTERED",
             }:
-                # 此类错误发生在主机握手或本地身份核验，远端备份入口未执行。
-                await self._pause_for_ssh_host_key(work, exc.code)
+                # 原绑定不可执行，保留周期定义但停止后续触发。
+                await self._pause_retired_ssh_plan(work, exc.code)
             elif write_requested:
-                await self._finish(work.run_id, "UNKNOWN", {"message": "写入状态未确认，保留现场，禁止自动重试"})
+                detail = ""
+                if work.operation == "DRILL":
+                    detail = _REJECTION.get(exc.code, "演练未完成") + "。"
+                    if fullmatch(r"(?:ORA|RMAN)-[0-9]{5}", exc.code):
+                        detail = f"{exc.code}，请 DBA 核对辅助实例诊断日志。"
+                await self._finish(work.run_id, "UNKNOWN", {"message": detail + "写入状态未确认，保留现场，禁止自动重试"})
             else:
                 message = _REJECTION.get(exc.code, "配置、权限、仓库或空库安全检查未通过")
-                await self._finish(work.run_id, "REJECTED", {"message": message})
+                issues = describe_backup_issues(exc.code, getattr(exc, "issues", ()), tool=settings.tool)
+                if issues and work.operation == "BACKUP":
+                    message = "；".join(f"{item.title}：{item.action}" for item in issues)
+                await self._finish(work.run_id, "REJECTED", {"code": exc.code, "message": message})
         except Exception:
             # 不能从异常/超时判断外部进程已退出。不要存储可能含认证信息的异常全文。
-            await self._finish(work.run_id, "UNKNOWN", {"message": "外部执行状态未确认，保留现场，禁止自动重试"})
+            if not write_requested:
+                await self._finish(work.run_id, "FAILED", {"message": "执行前核验失败或超时，尚未启动写入"})
+            else:
+                await self._finish(work.run_id, "UNKNOWN", {"message": "外部执行状态未确认，保留现场，禁止自动重试"})
         else:
             await self._finish(work.run_id, "SUCCEEDED" if succeeded else "FAILED", payload)
 
-    async def _pause_for_ssh_host_key(self, work, reason):
+    async def _pause_retired_ssh_plan(self, work, reason):
         async with self._uow_factory() as uow:
             plan = await uow.protection_plans.get(resource_id=work.resource_id, lock=True, **work.scope)
             run = await uow.protection_plans.get_run(work.run_id, lock=True)
@@ -703,6 +1060,12 @@ class ProtectionJobs:
             run = await uow.protection_plans.get_run(run_id, lock=True)
             if run is None or run.status != "RUNNING":
                 return
+            if run.operation == "DRILL" and (run.result_json or {}).get("drill_stages"):
+                previous = run.result_json
+                final = "已关停并保留现场" if result.get("shutdown_verified") else "结束，需核实现场"
+                result = {**previous, **result, "stage": final, "drill_stages": [
+                    *previous["drill_stages"], {"name": final, "at": self._clock().isoformat()},
+                ]}
             run.completed_at, run.status, run.result_json = self._clock(), status, result
             if status != "UNKNOWN":
                 run.active_key = None
@@ -713,7 +1076,14 @@ class ProtectionJobs:
             now = self._clock()
             run = await uow.protection_plans.expiring_run(now=now)
             if run is not None:
-                run.completed_at, run.status = now, "UNKNOWN"
-                run.result_json = {"message": "认领已过期，外部进程状态未确认，禁止自动重试"}
+                if run.status == "QUEUED":
+                    run.completed_at, run.status, run.active_key = now, "SKIPPED", None
+                    run.result_json = {"message": "等待认领超时，未启动任务，请检查执行端"}
+                elif run.operation == "BACKUP" and (run.result_json or {}).get("stage") == "环境核验":
+                    run.completed_at, run.status, run.active_key = now, "FAILED", None
+                    run.result_json = {"message": "执行端在派发前超时，未启动备份工具"}
+                else:
+                    run.completed_at, run.status = now, "UNKNOWN"
+                    run.result_json = {**(run.result_json or {}), "message": "认领已过期，外部进程状态未确认，禁止自动重试"}
                 await uow.commit()
 

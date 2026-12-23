@@ -58,3 +58,9 @@ loki_tenant = kbot
 [observability.host]
 # enabled = true
 # target_key = host-prod-01
+
+# Oracle Net RMAN：执行端全局配置。仅在 DBA 同意 PDB 资源可申请整库备份时开启。
+[aiops.network_backup]
+oracle19_home = /opt/oracle/client19
+oracle26_home = /opt/oracle/client26
+oracle_permit_cdb_from_pdb = false

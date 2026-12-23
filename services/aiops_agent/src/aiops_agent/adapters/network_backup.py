@@ -16,7 +16,7 @@ from uuid import UUID
 
 from aiops_agent.adapters.file_local_backup import TOOL_ENV, _local_path
 from aiops_agent.adapters.oracle_network_backup import OracleNetworkBackup
-from aiops_agent.adapters.oracle_ssh_backup import OracleSshBackup
+
 from aiops_agent.application.data_protection_backup import (
     backup_storage_key, backup_template, network_backup_versions, render_work_backup, validate_backup_parameters,
 )
@@ -172,6 +172,15 @@ def _matches_client_version(tool, version, out, err):
             and bool(re.search(rf"\b{marker}\s+{re.escape(version)}\.\d+\b", out)))
 
 
+async def _mysql_inventory(run, mysql, args, env, database):
+    from aiops_agent.adapters.backup_media import mysql_inventory, mysql_inventory_query
+
+    code, output, _ = await run(mysql, (*args, "-NB", "-e", mysql_inventory_query(database)), env=env)
+    if code:
+        raise ValueError("无法核验业务对象清单")
+    return mysql_inventory(line.split("\t") for line in output.splitlines())
+
+
 class NetworkBackupBackend:
     """现有平台 Worker 认领远程作业；按资源隔离读取目标和托管凭据。"""
 
@@ -184,7 +193,7 @@ class NetworkBackupBackend:
         self._credentials = credentials
         self._run = run
         self._oracle = OracleNetworkBackup(environment=environment, source=self._source, run=run, probe=self._probe)
-        self._oracle_ssh = OracleSshBackup(uow_factory=uow_factory, credentials=credentials)
+
 
     async def _source(self, scope, resource_id, engine, expected_versions):
         async with self._uow_factory() as uow:
@@ -295,7 +304,7 @@ class NetworkBackupBackend:
             if managed_repository and path.stat().st_mode & 0o077:
                 return None
             capacity = os.statvfs(path)
-            return path if capacity.f_bavail > 0 else None
+            return path if capacity.f_bavail * capacity.f_frsize >= self._environment.minimum_free_bytes else None
         except (OSError, ValueError):
             return None
 
@@ -432,7 +441,7 @@ class NetworkBackupBackend:
 
     async def preflight(self, *, scope, actor_id, resource_id, settings, operation, enrollment_request_id=None):
         if settings.tool == "RMAN_SSH" and operation == "BACKUP":
-            return await self._oracle_ssh.preflight(scope, resource_id, settings, enrollment_request_id=enrollment_request_id)
+            raise BackupPreflightRejected(("ORACLE_CLIENT_REQUIRED",))
         if settings.tool == "RMAN_REMOTE" and operation == "BACKUP":
             approved, *_ = await self._oracle.prepare(scope, resource_id, settings)
             return approved
@@ -440,11 +449,14 @@ class NetworkBackupBackend:
         return approved
 
     async def backup(self, work, invocation):
+        return await self.backup_after_prepare(work, invocation, before_write=None)
+
+    async def backup_after_prepare(self, work, invocation, *, before_write):
         settings = ProtectionPlanSettings.from_record(work.snapshot["settings"])
         if settings.tool == "RMAN_SSH" and work.operation == "BACKUP":
-            return await self._oracle_ssh.backup(work, invocation, settings)
+            raise BackupPreflightRejected(("ORACLE_CLIENT_REQUIRED",))
         if settings.tool == "RMAN_REMOTE" and work.operation == "BACKUP":
-            return await self._oracle.backup(work, invocation, settings)
+            return await self._oracle.backup(work, invocation, settings, before_write=before_write)
         approved, source, tools, parent, database = await self._prepare(
             work.scope, work.resource_id, settings, work.operation,
         )
@@ -455,28 +467,31 @@ class NetworkBackupBackend:
         expected_directory = directory.as_posix() if settings.backup_directory else directory.name
         if expected_directory != invocation.output_directory:
             raise DrillRejected("仓库与冻结计划不符", code="BINDING_CHANGED")
-        directory.mkdir(mode=0o700, exist_ok=False)
+        if before_write:
+            await before_write()
         wal = {}
+        objects = None
         try:
+            directory.mkdir(mode=0o700, exist_ok=False)
             with _authentication(source, settings.tool) as (args, env):
                 if settings.tool == "PG_BASEBACKUP":
                     artifact = directory / "base"
                     # TAR 避免工具按源库绝对表空间路径写到平台仓库之外。
                     with TemporaryDirectory(dir=directory, prefix="native-") as staging:
-                        rc, _, _ = await self._run(tools["pg_basebackup"], (
+                        rc, _, error = await self._run(tools["pg_basebackup"], (
                             "-w", "--wal-method=stream", "--format=tar", "-D", staging,
                         ), env=env)
                         if rc:
-                            return BackupResult(rc, None)
+                            return _tool_failure("pg_basebackup", rc, error)
                         expanding = asyncio.create_task(asyncio.to_thread(_expand_pg_archives, Path(staging), artifact))
                         try:
                             await asyncio.shield(expanding)
                         except asyncio.CancelledError:
                             await asyncio.gather(expanding, return_exceptions=True)
                             raise
-                    rc, _, _ = await self._run(tools["pg_verifybackup"], (artifact.as_posix(),))
+                    rc, _, error = await self._run(tools["pg_verifybackup"], (artifact.as_posix(),))
                     if rc:
-                        return BackupResult(rc, None)
+                        return _tool_failure("pg_verifybackup", rc, error)
                     rc, control, _ = await self._run(tools["pg_controldata"], (artifact.as_posix(),))
                     system_ids = re.findall(r"(?m)^Database system identifier:\s*([0-9]+)\s*$", control)
                     if rc or system_ids != [approved.source_identity["system_identifier"]]:
@@ -484,22 +499,49 @@ class NetworkBackupBackend:
                     wal = await asyncio.to_thread(_pg_wal_anchor, artifact / "backup_manifest")
                     digest = await asyncio.to_thread(_digest, artifact / "backup_manifest")
                 else:
+                    objects = await _mysql_inventory(self._run, tools["mysql"], args, env, database)
                     artifact = directory / "database.sql"
                     descriptor = os.open(artifact, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                     with os.fdopen(descriptor, "wb") as file:
-                        rc, _, _ = await self._run(tools["mysqldump"], (*args, *_DUMP_OPTIONS, "--databases", database),
+                        rc, _, error = await self._run(tools["mysqldump"], (*args, *_DUMP_OPTIONS, "--databases", database),
                                                   env=env, output=file)
                     if rc:
-                        return BackupResult(rc, None)
+                        return _tool_failure("mysqldump", rc, error)
+                    if objects != await _mysql_inventory(self._run, tools["mysql"], args, env, database):
+                        return BackupResult(1, None, message="导出期间业务对象清单发生变化，请避开 DDL 后重试")
                     digest = await asyncio.to_thread(_digest, artifact, require_mysql_footer=True)
+                size = await asyncio.to_thread(_artifact_bytes, artifact)
         except (OSError, ValueError, tarfile.TarError):
             return BackupResult(1, None, message="备份产物读回或完整性检查失败")
         return BackupResult(0, BackupArtifact(
-            approved.storage_key, directory.name, datetime.now(UTC), True, fingerprint=digest, **wal,
+            approved.storage_key, directory.name, datetime.now(UTC), True, fingerprint=digest, size_bytes=size,
+            media={"format": settings.tool, "database": database, "identity": approved.source_identity,
+                   "objects": objects}, **wal,
         ))
 
     async def drill_runner(self, work):
         raise DrillRejected("远程备份未接入自动恢复演练")
+
+
+def _artifact_bytes(path):
+    if path.is_file():
+        return path.stat().st_size
+    return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
+
+
+def _tool_failure(tool, rc, error):
+    # 只输出固定分类，不保存客户端返回的库名、账号、连接串或 SQL。
+    hint = "请检查数据库服务、工具版本和仓库权限"
+    for pattern, advice in (
+        (r"no space left|disk quota|errno: 28", "请检查备份卷可用空间和配额"),
+        (r"permission denied|access denied|password authentication failed", "请核对专用身份及读写权限"),
+        (r"connection refused|timed out|could not connect|can't connect", "请核对执行端可达地址、防火墙及容器端口映射"),
+        (r"max_wal_senders|replication slots?", "请核对 WAL 发送进程和复制槽余量"),
+    ):
+        if re.search(pattern, error, re.I):
+            hint = advice
+            break
+    return BackupResult(rc, None, message=f"{tool} 失败（退出码 {rc}）：{hint}")
 
 
 def _safe_storage_dir(path):
@@ -552,6 +594,10 @@ def _expand_pg_archives(source, destination):
         not path.is_file() or path.is_symlink() for path in source.iterdir()
     ):
         raise ValueError("远程备份归档布局不受支持")
+    # 归档尚未删除，按实际暂存体积检查解包所需的额外空间。
+    space = os.statvfs(source)
+    if space.f_bavail * space.f_frsize < _artifact_bytes(source):
+        raise OSError("备份卷空间不足以同时存放归档和解包数据")
     destination.mkdir(mode=0o700)
     wal = destination / "pg_wal"
     for package, output in (("base.tar", destination), ("pg_wal.tar", wal)):

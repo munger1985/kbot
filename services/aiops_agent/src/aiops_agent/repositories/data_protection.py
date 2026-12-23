@@ -1,6 +1,6 @@
 """独立数据保护配置仓储。"""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, literal_column, or_, select, text
@@ -10,6 +10,12 @@ from aiops_agent.repositories._base import AIOpsRepository
 
 
 class ProtectionPlanRepository(AIOpsRepository):
+    async def registered_plan(self, resource_id):
+        """仅供已登记的本机演练 Worker 解析资源作用域。"""
+        return (await self._session.execute(select(ProtectionPlanEntity).where(
+            ProtectionPlanEntity.resource_id == resource_id,
+        ))).scalar_one_or_none()
+
     async def get_worker_registration(self, digest: str, *, lock: bool = False) -> BackupWorkerEntity | None:
         statement = select(BackupWorkerEntity).where(BackupWorkerEntity.registration_digest == digest)
         if lock:
@@ -156,12 +162,25 @@ class ProtectionPlanRepository(AIOpsRepository):
             statement = statement.with_for_update()
         return (await self._session.execute(statement)).scalar_one_or_none()
 
+    async def queued_network_backup(self):
+        # 仅平台网络执行端消费单次任务；先选候选再锁定，兼容 Oracle。
+        row = ProtectionRunEntity
+        pending = select(row).where(row.operation == "BACKUP", row.status == "QUEUED")
+        candidate = (await self._session.execute(
+            pending.with_only_columns(row.run_id).order_by(row.scheduled_at, row.run_id).limit(1)
+        )).scalar_one_or_none()
+        if candidate is None:
+            return None
+        return (await self._session.execute(
+            pending.where(row.run_id == candidate).with_for_update(skip_locked=True)
+        )).scalar_one_or_none()
+
     async def expiring_run(self, *, now: datetime) -> ProtectionRunEntity | None:
         candidate = (await self._session.execute(select(ProtectionRunEntity.run_id).where(
-            ProtectionRunEntity.status == "RUNNING", ProtectionRunEntity.deadline_at <= now,
+            ProtectionRunEntity.status.in_(("QUEUED", "RUNNING")), ProtectionRunEntity.deadline_at <= now,
         ).order_by(ProtectionRunEntity.deadline_at).limit(1))).scalar_one_or_none()
         run = await self.get_run(candidate, lock=True) if candidate else None
-        return run if run and run.status == "RUNNING" else None
+        return run if run and run.status in ("QUEUED", "RUNNING") and run.deadline_at <= now else None
 
     async def report_pending(self) -> ProtectionRunEntity | None:
         candidate = (await self._session.execute(select(ProtectionRunEntity.run_id).where(
@@ -178,7 +197,41 @@ class ProtectionPlanRepository(AIOpsRepository):
             func.json_value(ProtectionRunEntity.result_json, literal_column("'$.artifact.reference'")).is_not(None),
         ).order_by(ProtectionRunEntity.completed_at.desc(), ProtectionRunEntity.run_id.desc()).limit(1))).scalar_one_or_none()
 
+    async def backup_sets(self, resource_id: UUID) -> list[ProtectionRunEntity]:
+        """产物与成功运行一对一，按产物查询，不受任务历史窗口影响。"""
+        row = ProtectionRunEntity
+        query = select(row).where(
+            row.resource_id == resource_id, row.operation == "BACKUP", row.status == "SUCCEEDED",
+            row.completed_at.is_not(None),
+            func.json_value(row.result_json, literal_column("'$.artifact.reference'")).is_not(None),
+        ).order_by(row.completed_at.desc(), row.run_id.desc())
+        return list((await self._session.scalars(query)).all())
+
+    async def drill_history(self, resource_id, *, offset, limit, reports, issues):
+        row = ProtectionRunEntity
+        query = select(row).where(row.resource_id == resource_id, row.operation == "DRILL")
+        if reports:
+            query = query.where(row.report_id.is_not(None))
+        if issues:
+            query = query.where(row.status.in_(("UNKNOWN", "REJECTED", "FAILED", "SKIPPED")))
+        total = (await self._session.execute(query.with_only_columns(func.count(row.run_id)))).scalar_one()
+        page = query.order_by(row.scheduled_at.desc(), row.run_id.desc()).offset(offset).limit(limit)
+        return total, (await self._session.scalars(page)).all()
+
     async def history(self, resource_id: UUID, *, operation: str) -> list[ProtectionRunEntity]:
-        return list((await self._session.scalars(select(ProtectionRunEntity).where(
-            ProtectionRunEntity.resource_id == resource_id, ProtectionRunEntity.operation == operation,
-        ).order_by(ProtectionRunEntity.scheduled_at.desc(), ProtectionRunEntity.run_id.desc()).limit(20))).all())
+        row = ProtectionRunEntity
+        query = select(row).where(row.resource_id == resource_id, row.operation == operation)
+        recent = list((await self._session.scalars(
+            query.order_by(row.scheduled_at.desc(), row.run_id.desc()).limit(20)
+        )).all())
+        if operation == "BACKUP":
+            # 反复跳过不能把阻塞任务或最近一份有效备份挤出视图。
+            known = {item.run_id for item in recent}
+            occupied = (await self._session.scalars(query.where(row.active_key.is_not(None)))).all()
+            for item in occupied:
+                if item.run_id not in known:
+                    recent.append(item)
+            latest = await self.latest_backup(resource_id, at=datetime.now(UTC))
+            if latest and latest.run_id not in known:
+                recent.append(latest)
+        return recent

@@ -170,6 +170,11 @@ def create_aiops_worker_probe(
             uow_factory=runtime.uow_factory,
             cipher=credential_cipher,
         )
+        if config.network_backup_only and (
+            config.protection_backup_only or not config.network_backup_enabled or resolved.local_drills
+        ):
+            await runtime.close()
+            raise ValueError("专用远程备份进程不能混用源端备份、演练或禁用备份模式")
         effective_protection_backend = protection_backend
         if effective_protection_backend is None:
             try:
@@ -191,6 +196,12 @@ def create_aiops_worker_probe(
                 environment=resolved.network_backup, uow_factory=runtime.uow_factory,
                 credentials=managed_credential_service,
             )
+        if config.network_backup_only:
+            async with local_protection_worker(
+                app, runtime, effective_protection_backend, interval_seconds=config.claim_interval_seconds,
+            ):
+                yield
+            return
         cursor_codec = create_cursor_codec(resolved)
         action_registry = ActionRegistry.load()
         model_catalogs = create_model_catalog_clients(
@@ -536,6 +547,7 @@ def create_aiops_worker_probe(
             "output-jobs": output_worker,
             "data-protection": DataProtectionWorker(
                 uow_factory=runtime.uow_factory, backend=effective_protection_backend,
+                operations=("BACKUP", "REPORT") if config.network_backup_enabled else ("REPORT",),
                 interval_seconds=config.claim_interval_seconds,
             ),
         }

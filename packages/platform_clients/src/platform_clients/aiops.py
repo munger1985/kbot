@@ -1203,9 +1203,12 @@ class AIOpsManagementClient(_BaseAIOpsClient):
             auth_context=auth_context,
         )
 
-    async def get_data_protection(self, resource_id: UUID, *, auth_context: AuthContext) -> dict[str, Any]:
+    async def get_data_protection(
+        self, resource_id: UUID, *, auth_context: AuthContext, drill_query: dict | None = None,
+    ) -> dict[str, Any]:
+        query = "?" + urlencode(drill_query) if drill_query else ""
         return await self._json(
-            "GET", f"{self._CONFIG}/data-protection/resources/{resource_id}", auth_context=auth_context,
+            "GET", f"{self._CONFIG}/data-protection/resources/{resource_id}{query}", auth_context=auth_context,
         )
 
     async def get_oracle_ssh_catalog(

@@ -310,7 +310,7 @@ class AIOpsUiStaticPagesTest(unittest.TestCase):
     def test_pages_share_current_interactive_shell(self):
         pages = [path for path in AIOPS_ROOT.glob("*.html") if path.name not in {"login.html", "notification-open.html"}]
         for path in pages:
-            version = "20261211_clean_navigation"
+            version = "20261223_navigation_alignment"
             parser = _Parser()
             parser.feed(path.read_text(encoding="utf-8"))
             shell_assets = [asset for asset in parser.assets if "aiops-shell.js" in asset]
@@ -822,7 +822,7 @@ class AIOpsUiStaticPagesTest(unittest.TestCase):
                 encoding="utf-8"
             )
             self.assertIn(f"workspaces.css?v={stylesheet_version}", page)
-            self.assertIn("aiops-shell.js?v=20261211_clean_navigation", page)
+            self.assertIn("aiops-shell.js?v=20261223_navigation_alignment", page)
             self.assertIn(f"aiops-workspaces.js?v={script_version}", page)
         inspections = (AIOPS_ROOT / "inspections.html").read_text(encoding="utf-8")
         self.assertIn("reference-inspections.css?v=20261103_1", inspections)
@@ -1380,21 +1380,27 @@ if (!/^ui-[0-9]+-[0-9a-f]+$/.test(value)) process.exit(1);
         self.assertIn("source_work_item_id:sourceWorkItemId || null", drill_script)
         self.assertIn("补录计划外演练", drill_page)
         self.assertIn("计划外演练记录已提交", drill_script)
-        self.assertIn('["recovery-drills", "恢复演练"]', shell)
+        self.assertNotIn('["recovery-drills", "恢复演练"]', shell)
+        self.assertIn('"recovery-drills": "aiops:work_item_handle"', shell)
         systems = (AIOPS_ROOT / "js" / "aiops-business-systems.js").read_text(encoding="utf-8")
         self.assertNotIn("protection-profile", systems)
         self.assertIn("/business-systems?limit=200", systems)
         protection = (AIOPS_ROOT / "data-protection.html").read_text(encoding="utf-8")
         self.assertIn("演练只在隔离空库执行；不恢复生产主库或备库", protection)
 
-    def test_data_protection_runs_first_with_independent_backup_drawer(self):
+    def test_data_protection_shares_backup_layout_and_independent_drawer_with_ammolite(self):
         page = (AIOPS_ROOT / "data-protection.html").read_text(encoding="utf-8")
         shell = (AIOPS_ROOT / "js" / "aiops-shell.js").read_text(encoding="utf-8")
         script = (AIOPS_ROOT / "js" / "aiops-data-protection.js").read_text(encoding="utf-8")
         self.assertNotIn("data-protection-config", shell)
         self.assertIn('id="protection-week-grid"', page)
         self.assertIn('id="protection-plan-drawer"', page)
-        self.assertLess(page.index('id="protection-history"'), page.index('id="protection-week-grid"'))
+        self.assertLess(page.index('id="protection-week-grid"'), page.index('id="protection-history"'))
+        self.assertIn('data-area="drill"', page)
+        self.assertIn('<option value="RMAN_REMOTE">客户端 RMAN</option>', page)
+        self.assertIn('name="root_connect_name"', page)
+        self.assertIn('"备份身份已保管。"', script)
+        self.assertIn('node("span", result, "protection-tag")', script)
         self.assertIn("尚未接入容灾 Agent、复制监测或主备切换", page)
         self.assertIn('element("plan-body").append(form)', script)
         self.assertIn('url() + (backupOnly ? "/backup" : "")', script)
@@ -1609,7 +1615,7 @@ if (!/^ui-[0-9]+-[0-9a-f]+$/.test(value)) process.exit(1);
             '["monitoring", "实时监控"]', '["situations", "告警诊断"]',
             '["inspections", "数据库巡检"]',
             '["data-protection", "数据保护"]',
-            '["recovery-drills", "恢复演练"]', '["reports", "报告中心", "knowledge"]',
+            '["reports", "报告中心", "knowledge"]',
             '["operations-knowledge", "运维资料库"]',
             '["knowledge-search", "资料检索"]',
             '["business-systems", "业务系统"]', '["diagnostic-sources", "监控源"]',
@@ -1619,6 +1625,8 @@ if (!/^ui-[0-9]+-[0-9a-f]+$/.test(value)) process.exit(1);
         ]
         for item in expected:
             self.assertIn(item, navigation)
+        for item in ("recovery-drills", "notification-channels", "notification-delivery"):
+            self.assertNotIn(f'["{item}",', navigation)
         self.assertNotIn('["resource-management", "资源管理"', navigation)
         self.assertNotIn('["operations-knowledge-chat", "知识问答"]', navigation)
         self.assertNotIn('["knowledge-answering-agent", "知识问答 Agent"]', navigation)

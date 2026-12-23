@@ -78,7 +78,7 @@ async def test_backup_storage_binding_is_scoped_and_does_not_change_schedule(bac
     uow = SimpleNamespace(
         work_items=_backup_responsibility(), business_systems=SimpleNamespace(backup_storage_is_in_system=lookup),
         protection_plans=SimpleNamespace(get=AsyncMock(return_value=plan), list_backup_workers=AsyncMock(return_value=[]),
-                                         history=AsyncMock(return_value=[])),
+                                         backup_sets=AsyncMock(return_value=[]), history=AsyncMock(return_value=[])),
         managed_credentials=SimpleNamespace(find=AsyncMock(return_value=None)), commit=AsyncMock(),
     )
 
@@ -157,7 +157,7 @@ async def test_oracle19c_remote_backup_draft_and_preflight_without_registered_wo
 
     uow = SimpleNamespace(
         work_items=_backup_responsibility(),
-        protection_plans=SimpleNamespace(get=get, add=insert, list_backup_workers=workers, history=AsyncMock(return_value=[])),
+        protection_plans=SimpleNamespace(get=get, add=insert, list_backup_workers=workers, backup_sets=AsyncMock(return_value=[]), history=AsyncMock(return_value=[])),
         managed_credentials=SimpleNamespace(find=AsyncMock(return_value=SimpleNamespace(status="ACTIVE"))),
         runs=clock, commit=AsyncMock(),
     )
@@ -184,8 +184,8 @@ async def test_oracle19c_remote_backup_draft_and_preflight_without_registered_wo
     uow.work_items.get_group_member.assert_awaited_once_with(
         group_id=target.responsibility_group_id, user_id=scope.actor_id,
     )
-    assert initial.settings.tool == ("RMAN" if legacy else "RMAN_SCRIPT")
-    assert initial.oracle_source_backup_available and initial.available_network_backup_tool is None
+    assert initial.settings.tool == ("RMAN" if legacy else "RMAN_REMOTE")
+    assert initial.oracle_source_backup_available and initial.available_network_backup_tool == "RMAN_REMOTE"
     saved = await service.save_data_protection_backup(
         scope=scope, resource_id=resource_id, request=ProtectionBackupSave(expected_revision=initial.revision, settings={
             "backup_execution": {"tool": "RMAN_REMOTE", "root_connect_name": "EXAMPLE_ROOT", "oracle_home": "/opt/oracle/test-client19"},
@@ -253,7 +253,7 @@ async def test_plan_draft_scoped_and_identity_uses_existing_secret_store(engine,
     west, east = workers
     uow = SimpleNamespace(
         work_items=_backup_responsibility(),
-        protection_plans=SimpleNamespace(get=get, add=add, history=AsyncMock(return_value=[]),
+        protection_plans=SimpleNamespace(get=get, add=add, backup_sets=AsyncMock(return_value=[]), history=AsyncMock(return_value=[]),
                                          list_backup_workers=directory),
         runs=clock,
         managed_credentials=SimpleNamespace(find=find), commit=AsyncMock(),
@@ -393,7 +393,7 @@ async def test_oracle_backup_scope_uses_bound_resource(container, requested, eff
                            approval_json={"BACKUP": {"id": "backup"}, "DRILL": {"id": "drill"}})
     uow = SimpleNamespace(
         work_items=_backup_responsibility(),
-        protection_plans=SimpleNamespace(get=AsyncMock(return_value=plan), history=AsyncMock(return_value=[]),
+        protection_plans=SimpleNamespace(get=AsyncMock(return_value=plan), backup_sets=AsyncMock(return_value=[]), history=AsyncMock(return_value=[]),
                                          list_backup_workers=AsyncMock(return_value=[])),
         managed_credentials=SimpleNamespace(find=AsyncMock(return_value=SimpleNamespace(status="ACTIVE"))),
         commit=AsyncMock(),
@@ -458,7 +458,7 @@ async def test_backup_save_invalidates_only_affected_operations(drill_state):
     workers, directory, clock = _backup_worker_directory("PGBACKREST")
     uow = SimpleNamespace(
         work_items=_backup_responsibility(),
-        protection_plans=SimpleNamespace(get=AsyncMock(return_value=plan), history=AsyncMock(return_value=[]),
+        protection_plans=SimpleNamespace(get=AsyncMock(return_value=plan), backup_sets=AsyncMock(return_value=[]), history=AsyncMock(return_value=[]),
                                          list_backup_workers=directory),
         runs=clock,
         managed_credentials=SimpleNamespace(find=AsyncMock(return_value=SimpleNamespace(status="ACTIVE"))),

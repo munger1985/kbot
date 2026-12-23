@@ -131,6 +131,10 @@ class ReleaseToolingTest(unittest.TestCase):
     def test_runtime_config_uses_compose_dns_for_every_endpoint(self) -> None:
         values = self._values(Path("/tmp/oracle"), Path("/tmp/master"))
         rendered = release.render_runtime_toml(self.topology, values)
+        backup = release.tomllib.loads(rendered)["aiops"]["network_backup"]
+        self.assertEqual(backup["oracle19_home"], "/opt/oracle/client19")
+        self.assertEqual(backup["oracle26_home"], "/opt/oracle/client26")
+        self.assertIs(backup["oracle_permit_cdb_from_pdb"], False)
         processes = {
             process["process_key"]: process for process in self.topology["processes"]
         }
@@ -393,12 +397,19 @@ class ReleaseToolingTest(unittest.TestCase):
             (secret_dir / "oracle").write_text("oracle-secret\n", encoding="utf-8")
             (secret_dir / "master").write_text("m" * 40 + "\n", encoding="utf-8")
             config.write_text(
-                self._deployment_ini(root), encoding="utf-8"
+                self._deployment_ini(root) + "\n[aiops.network_backup]\n"
+                "oracle19_home = /opt/oracle/custom19\noracle26_home = /opt/oracle/custom26\noracle_permit_cdb_from_pdb = true\n",
+                encoding="utf-8",
             )
             config.chmod(0o600)
             generated = root / "generated"
             with patch.object(release, "deployment_directory", return_value=generated):
                 release.render_deployment(config)
+            runtime = release.tomllib.loads((generated / "config/kbot.toml").read_text())
+            backup = runtime["aiops"]["network_backup"]
+            self.assertEqual(backup["oracle19_home"], "/opt/oracle/custom19")
+            self.assertEqual(backup["oracle26_home"], "/opt/oracle/custom26")
+            self.assertIs(backup["oracle_permit_cdb_from_pdb"], True)
             for name in ("oracle_password", "master_key"):
                 path = generated / "secrets" / name
                 self.assertEqual(0o600, stat.S_IMODE(path.stat().st_mode))
@@ -662,6 +673,9 @@ alertmanager_retention = 24h
             ],
             "aiops_agent_execution_enabled": False,
             "aiops_mutation_enabled": False,
+            "oracle19_home": "/opt/oracle/client19",
+            "oracle26_home": "/opt/oracle/client26",
+            "oracle_permit_cdb_from_pdb": False,
             "observability_enabled": False,
             "observability_sections": {},
             "oracle_password_file": oracle_secret,

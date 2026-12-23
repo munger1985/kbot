@@ -161,19 +161,21 @@ test("报告中心独立位于运维工作与知识资产之间，报告详情�
   assert.doesNotMatch(setup("reports", ["aiops:agent_manage"]).markup, /href="\.\/reports\.html"/);
 });
 
-test("配置与治理保留原七项并追加通知入口，知识内容入口使用独立名称", () => {
+test("AIOps 侧栏的运维工作、知识资产和配置与治理与 Ammolite 一致", () => {
   const {markup} = setup("chat", permissions, undefined, ["app_admin"]);
-  const configuration = markup.split('data-group-key="configuration-governance"')[1].split('</section>')[0];
-  const actual = [...configuration.matchAll(/href="\.\/([^".]+)\.html"[\s\S]*?class="nav-item-label">([^<]+)</g)].map(([,page,label]) => [page,label]);
-  assert.deepEqual(actual, [["business-systems", "业务系统"], ["diagnostic-sources", "监控源"], ["responsibility-groups", "责任组"], ["knowledge-bases", "运维知识库"], ["agents", "Agent 管理"], ["report-templates", "模板中心"], ["runs", "运行记录"], ["notification-channels", "通知渠道"], ["notification-delivery", "通知投递"]]);
-  assert.match(markup, /href="\.\/cases\.html"[\s\S]*?>诊断案例库<\/span>/);
-  assert.match(markup, /href="\.\/operations-knowledge\.html"[\s\S]*?>运维资料库<\/span>/);
+  const links = key => [...markup.split('data-group-key="' + key + '"')[1].split('</section>')[0]
+    .matchAll(/href="\.\/([^".]+)\.html"[\s\S]*?class="nav-item-label">([^<]+)</g)]
+    .map(([,page,label]) => [page,label]);
+  assert.deepEqual(links("operations-work"), [["dashboard", "运维总览"], ["monitoring", "实时监控"], ["situations", "告警诊断"], ["inspections", "数据库巡检"], ["data-protection", "数据保护"]]);
+  assert.deepEqual(links("knowledge-assets"), [["knowledge-search", "资料检索"], ["cases", "诊断案例库"], ["operations-knowledge", "运维资料库"]]);
+  assert.deepEqual(links("configuration-governance"), [["business-systems", "业务系统"], ["diagnostic-sources", "监控源"], ["responsibility-groups", "责任组"], ["knowledge-bases", "运维知识库"], ["agents", "Agent 管理"], ["report-templates", "模板中心"], ["runs", "运行记录"]]);
+  assert.doesNotMatch(markup, /href="\.\/recovery-drills\.html"/);
 });
 
 test("固定入口与组内链接都保留源模板的图标结构，当前主题决定可见性", () => {
   const app = setup("chat", permissions, undefined, ["app_admin"]);
   const links = [...app.markup.matchAll(/<a class="nav-item business-nav-item[^>]*>([\s\S]*?)<\/a>/g)];
-  assert.equal(links.length, 20);
+  assert.equal(links.length, 17);
   for (const [, content] of links) {
     assert.match(content, /<span class="nav-item-icon"><svg[^>]*>[\s\S]*?<path d="[^"]+"/);
     assert.match(content, /<span class="nav-item-label">/);
@@ -188,7 +190,7 @@ test("两类用户共用数据保护入口，没有独立演练配置链接", ()
   }
 });
 
-test("通知治理入口仅对 AIOps 应用管理员开放，个人通知设置不受影响", () => {
+test("应用管理员从账户菜单访问通知治理，个人通知设置不受影响", () => {
   for (const roles of [[], ["app_user"], ["app_manager"], ["platform_admin"]]) {
     const viewer = setup("chat", ["aiops:use"], undefined, roles);
     assert.doesNotMatch(viewer.markup, /href="\.\/notification-channels\.html"/);
@@ -197,8 +199,9 @@ test("通知治理入口仅对 AIOps 应用管理员开放，个人通知设置�
     assert.doesNotMatch(viewer.markup, /href="\.\/users\.html"/);
   }
   const admin = setup("chat", ["aiops:use"], undefined, ["app_admin"]);
-  assert.match(admin.markup, /href="\.\/notification-channels\.html"/);
-  assert.match(admin.markup, /href="\.\/notification-delivery\.html"/);
+  const accountMenu = admin.markup.split('id="ops-account-menu"')[1].split('</div>')[0];
+  assert.match(accountMenu, /href="\.\/notification-channels\.html"/);
+  assert.match(accountMenu, /href="\.\/notification-delivery\.html"/);
   assert.doesNotMatch(admin.markup, /href="\.\/users\.html"/);
   assert.doesNotMatch(setup("chat", [], undefined, ["app_admin"]).markup, /href="\.\/notification-delivery\.html"/);
   const manager = setup("chat", ["aiops:member_manage"]);

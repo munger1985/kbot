@@ -13,7 +13,7 @@ from aiops_agent.application.data_protection_execution import (
     BackupArtifact, DrillDestination, DrillPreflight, DrillRejected, DrillRequest, DrillVerification,
 )
 from aiops_agent.application.data_protection_backup import backup_template
-from aiops_agent.application.data_protection_jobs import ApprovedProtection, BackupResult, ProtectionJobs
+from aiops_agent.application.data_protection_jobs import ApprovedProtection, BackupResult, ProtectionJobs, _snapshot_binding
 from aiops_agent.application.data_protection_preflight import (
     BACKUP_PREFLIGHT_WINDOW, BackupPreflightRejected, new_backup_preflight,
 )
@@ -85,6 +85,141 @@ async def test_ssh_host_key_change_pauses_schedule_and_notifies_current_target_g
     assert plan.settings_json["backup_schedule"] == settings.model_dump(mode="json")["backup_schedule"]
     scenario.backend.backup.assert_not_awaited()
     event.assert_awaited_once_with(system=scenario.objective, scope=SCOPE, run_id=work.run_id, recipients={str(ACTOR)}, now=BASE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool,version", [("PG_BASEBACKUP", "16"), ("MYSQLDUMP", "8.4")])
+@pytest.mark.parametrize("trigger", ["CHECK", "FULL"])
+async def test_one_off_requires_no_schedule_and_deduplicates(trigger, tool, version):
+    from aiops_agent.application.data_protection_backup import backup_storage_key
+    from platform_core.contracts.aiops.data_protection import MANAGED_BACKUP_WORKER
+
+    demo = Scenario("PGBACKREST")
+    plan = demo.repo.plan
+    settings = ProtectionPlanSettings(tool=tool, backup_execution={"tool": tool})
+    plan.settings_json = settings.model_dump(mode="json")
+    run_id = uuid7()
+    request = dict(scope=SCOPE, resource_id=plan.resource_id, revision=1, actor_id=ACTOR, target_id=TARGET,
+                   target_revision=1, db_version=version, trigger=trigger, run_id=run_id)
+    await demo.jobs.enqueue_once(**request)
+    await demo.jobs.enqueue_once(**request)
+    row = demo.repo.runs[run_id]
+    assert len(demo.repo.runs) == 1 and row.status == "QUEUED"
+    demo.repo.queued_network_backup = AsyncMock(return_value=row)
+    demo.backend.backup_worker_id = MANAGED_BACKUP_WORKER
+    preset = backup_template(tool, version)
+    storage = backup_storage_key(settings)
+    demo.backend.preflight = AsyncMock(return_value=ApprovedProtection(
+        TARGET, 1, tool, preset.key, preset.revision, storage, version, backup_worker_id=MANAGED_BACKUP_WORKER,
+    ))
+    demo.backend.backup = AsyncMock(return_value=BackupResult(
+        0, BackupArtifact(storage, f"aiops-{run_id}", BASE, True, size_bytes=123),
+    ))
+    work = await demo.jobs.claim("BACKUP")
+    await demo.jobs.execute(work)
+    assert row.status == "SUCCEEDED" and not row.active_key
+    assert not plan.approval_json and not plan.next_backup_at
+    if trigger == "CHECK":
+        demo.backend.backup.assert_not_awaited()
+        assert "artifact" not in row.result_json
+    else:
+        demo.backend.backup.assert_awaited_once()
+        assert row.result_json["artifact"]["size_bytes"] == 123
+
+
+@pytest.mark.asyncio
+async def test_timeout_before_backup_releases_occupancy():
+    demo = Scenario("PGBACKREST")
+    await demo.confirm("BACKUP")
+    demo.now = demo.repo.plan.next_backup_at
+    work = await demo.jobs.claim("BACKUP")
+    demo.backend.preflight.side_effect = TimeoutError
+    await demo.jobs.execute(work)
+    row = demo.repo.runs[work.run_id]
+    assert row.status == "FAILED" and not row.active_key
+    demo.backend.backup.assert_not_awaited()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool,version,kind,coordinate", [
+    ("PG_BASEBACKUP", "16", "TIMELINE_LSN", "4:0/ABCD"),
+    ("MYSQLDUMP", "5.7", "DUMP_SHA256", "d" * 64),
+    ("RMAN_REMOTE", "19c", "SCN", "321:2"),
+])
+@pytest.mark.parametrize("changed", [False, True])
+async def test_selected_full_backup_is_pinned_through_claim_and_reporting(tool, version, kind, coordinate, changed):
+    from aiops_agent.application.data_protection_backup import backup_storage_key
+    from aiops_agent.application.data_protection_jobs import _artifact_data
+
+    demo = Scenario("RMAN", kind, coordinate)
+    demo.db_version = version
+    plan = demo.repo.plan
+    selected = uuid7()
+    settings = ProtectionPlanSettings(
+        tool=tool, backup_execution={"tool": tool}, drill_backup_id=selected,
+        backup_directory="/data/backups" if tool == "RMAN_REMOTE" else None,
+        drill_schedule=plan.settings_json["drill_schedule"], drill_destination_key=DEST.key, restore_template_key="restore",
+    )
+    plan.settings_json = settings.model_dump(mode="json")
+    storage = backup_storage_key(settings)
+    demo.backend.preflight.side_effect = None
+    demo.backend.preflight.return_value = ApprovedProtection(TARGET, 1, tool, "restore", "1", storage, version, DEST)
+    demo.repo.latest_backup = AsyncMock(side_effect=AssertionError("禁止回退最近全备"))
+    artifact = BackupArtifact(storage, f"aiops-{selected}", demo.now, True, minimum_scn=200, end_lsn=10,
+                              size_bytes=7, fingerprint="a" * 64, media={"format": tool, "digests": {"piece": "a" * 64},
+                                     "pieces": [["piece", 7]], "identity": {"dbid": "42"}, "objects": {"counts": {}}})
+    row = SimpleNamespace(
+        run_id=selected, resource_id=plan.resource_id, operation="BACKUP", status="SUCCEEDED", active_key=None,
+        scheduled_at=demo.now, completed_at=demo.now, result_json={"artifact": _artifact_data(artifact)},
+        snapshot_json={"settings": plan.settings_json, "approval":{"binding": {
+            "target_id": str(TARGET), "target_revision": 1, "db_version":version, "tool":tool, "storage_key":storage,
+        }}},
+    )
+    demo.repo.runs[selected] = row
+    plan.approval_json = {
+        "DRILL_GRANTS": {DEST.key: "registered"},
+        "DRILL_SITES": {DEST.key: {"key": DEST.key, "identity": "registered", "target_id": str(TARGET),
+                                  "tool": tool, "status": "READY", "objects": ["orders.t"],
+                                  "checked_at": demo.now.isoformat()}},
+    }
+    demo.backend.validate_media = AsyncMock()
+    demo.backend.handles = lambda resource, key, identity: key == DEST.key and identity == "registered"
+    args = dict(scope=SCOPE, resource_id=plan.resource_id, revision=plan.revision, actor_id=ACTOR, db_version=version)
+    await demo.jobs.request_drill(**args)
+    token = plan.approval_json["DRILL_REQUEST"]["id"]
+    await demo.jobs.confirm(**{k: v for k, v in args.items() if k != "db_version"},
+                            expected_db_version=version, operation="DRILL", preflight_request_id=token)
+    assert plan.next_drill_at is None and plan.approval_json["DRILL_REQUEST"]["status"] == "READY"
+    demo.backend.validate_media.assert_awaited_once()
+    with pytest.raises(DrillRejected):
+        await demo.jobs.request_drill(**args, confirmation_id=uuid7())
+    assert plan.next_drill_at is None
+    await demo.jobs.request_drill(**args, confirmation_id=token)
+    reservation = next(item for item in demo.repo.runs.values() if item.operation == "DRILL")
+    assert reservation.status == "QUEUED" and reservation.active_key
+    with pytest.raises(DrillRejected):
+        await demo.jobs.request_drill(**args, confirmation_id=token)
+    if changed:
+        row.snapshot_json["approval"]["binding"]["target_revision"] += 1
+    work = await demo.claim_drill()
+    demo.repo.latest_backup.assert_not_awaited()
+    if changed:
+        assert work is None
+        demo.runner.restore_and_verify.assert_not_awaited()
+        return
+    assert work and work.run_id == reservation.run_id and work.backup == artifact
+    demo.runner.restore_and_verify.side_effect = None
+    demo.runner.restore_and_verify.return_value = DrillVerification(
+        True, demo.now, coordinate, None, recovery_coordinate_kind=kind,
+    )
+    demo.runner.verification_count = 1
+    await demo.jobs.execute(work)
+    result = demo.repo.runs[work.run_id]
+    assert result.status == "SUCCEEDED"
+    await publish_next_drill_report(uow_factory=demo.uow_factory, now=demo.now)
+    facts = demo.run_repo.add_artifact.await_args_list[0].args[0].payload_json
+    assert facts["backup"]["run_id"] == str(selected)
+    assert facts["scenario"] == "SELECTED_BACKUP" and facts["verified_object_count"] == 1
+    assert facts["recovered_at_earliest"] is None
 
 
 class MemoryRepository:
@@ -563,6 +698,7 @@ async def test_drill_schedule_requires_restore_identity_and_approved_preflight_a
     service._uow_factory = demo.uow_factory
     service._managed_credentials = SimpleNamespace()
     demo.uow.managed_credentials = SimpleNamespace(find=AsyncMock(return_value=None))
+    demo.repo.backup_sets = AsyncMock(return_value=())
     demo.repo.history = AsyncMock(return_value=())
     backup_worker_id = uuid7()
     demo.repo.list_backup_workers = AsyncMock(return_value=[
@@ -715,6 +851,15 @@ async def test_mysql_scope_observation_is_separate_from_full_backup_approval(obs
         mysql_pitr_source_scope=observed,
     )
     plan.settings_json = settings.model_dump(mode="json")
+    demo.repo.backup_sets = AsyncMock(return_value=[])
+    with pytest.raises(DrillRejected) as failure:
+        await demo.jobs.confirm(scope=SCOPE, resource_id=plan.resource_id, revision=plan.revision,
+                                actor_id=ACTOR, operation="BACKUP", expected_db_version="5.7")
+    assert failure.value.code == "FIRST_FULL_REQUIRED"
+    demo.repo.backup_sets.return_value = [SimpleNamespace(
+        snapshot_json={"approval": {"binding": _snapshot_binding(demo.backend.preflight.return_value)}},
+        result_json={"artifact": {"checksum_verified": True, "kind": "FULL"}},
+    )]
     await demo.jobs.confirm(scope=SCOPE, resource_id=plan.resource_id, revision=plan.revision,
                             actor_id=ACTOR, operation="BACKUP", expected_db_version="5.7")
     assert plan.next_backup_at > demo.now

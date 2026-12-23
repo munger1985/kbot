@@ -1,5 +1,7 @@
 # KBot 4.0 容器交付
 
+> 数据保护（开发中）：计划按数据库类型独立部署备份 Worker，恢复仅在隔离空环境执行。当前安装包不含这些独立镜像。详见[容器部署架构与现有配置](../scripts/deployment/aiops_data_protection/README.md)。
+
 ## 统一用户安装入口
 
 新交付包统一使用 `./kbot-deploy`：首次生成唯一的 `deployment.ini`，编辑后再次

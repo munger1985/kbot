@@ -213,6 +213,15 @@ def test_generated_manual_script_runs_with_simulated_native_tools(tmp_path, outc
         assert request.returncode == 0
         assert request.stdout == f"{ORACLE_SSH_PROTOCOL}|{ssh_binding.profile}|{ssh_id}|READY\n"
         assert not (directory / f"aiops-{ssh_id}").exists()
+        verified = subprocess.run(
+            ["/bin/bash", "-c", ssh_script], input=frame.replace(" PRECHECK ", " BACKUP "),
+            env={**env, "SSH_ORIGINAL_COMMAND": ORACLE_SSH_COMMAND},
+            check=True, capture_output=True, text=True, timeout=5,
+        )
+        from hashlib import sha256
+        piece = sha256(b"data").hexdigest()
+        digest = sha256(f"{piece}  ./piece.bkp\n".encode()).hexdigest()
+        assert verified.stdout == f"{ORACLE_SSH_PROTOCOL}|{ssh_binding.profile}|{ssh_id}|VERIFIED|{digest}\n"
 
 
 @pytest.mark.asyncio
@@ -286,7 +295,7 @@ async def test_manual_export_does_not_create_run_and_import_records_only_user_re
                            next_backup_at=None, next_drill_at=None, approval_json=None)
     repo = SimpleNamespace(
         get=AsyncMock(return_value=plan), list_backup_workers=AsyncMock(return_value=[]),
-        reserve=AsyncMock(return_value=True), history=AsyncMock(return_value=[]),
+        reserve=AsyncMock(return_value=True), backup_sets=AsyncMock(return_value=[]), history=AsyncMock(return_value=[]),
     )
     work_items = SimpleNamespace(
         get_group=AsyncMock(return_value=SimpleNamespace(status="ACTIVE")),
@@ -351,7 +360,7 @@ async def test_manual_export_does_not_create_run_and_import_records_only_user_re
 
 
 @pytest.mark.asyncio
-async def test_ssh_plan_saves_only_catalog_references_and_queues_preflight_without_local_worker(monkeypatch):
+async def test_client_rman_rejects_ssh_and_queues_without_local_worker():
     target, resource_id, scope = _target(container="CDB_ROOT"), uuid7(), SimpleNamespace(domain_id=19, actor_id="owner")
     settings = _settings("RMAN_SSH", scope=None)
     row = None
@@ -365,7 +374,7 @@ async def test_ssh_plan_saves_only_catalog_references_and_queues_preflight_witho
         return row
 
     repo = SimpleNamespace(
-        get=get, add=insert, list_backup_workers=AsyncMock(return_value=[]), history=AsyncMock(return_value=[]),
+        get=get, add=insert, list_backup_workers=AsyncMock(return_value=[]), backup_sets=AsyncMock(return_value=[]), history=AsyncMock(return_value=[]),
     )
     uow = SimpleNamespace(
         protection_plans=repo, commit=AsyncMock(),
@@ -389,37 +398,28 @@ async def test_ssh_plan_saves_only_catalog_references_and_queues_preflight_witho
             "backup_execution", "backup_directory", "backup_schedule",
         }), backup_identity={"username": "ora_backup", "auth_mode": "SSH_PRIVATE_KEY", "private_key": _PRIVATE_KEY},
     )
-    with pytest.raises(AIOpsApplicationError, match="SSH 目录"):
+    with pytest.raises(AIOpsApplicationError, match="已停用 SSH"):
         await service.save_data_protection_backup(scope=scope, resource_id=resource_id, request=legacy)
-    host_id, login_id = uuid7(), uuid7()
-    validate_binding = AsyncMock()
-    monkeypatch.setattr(
-        "aiops_agent.application.configuration.data_protection_service.require_topology_ssh_binding", validate_binding,
+    remote = ProtectionBackupSave(
+        expected_revision=0, settings={**legacy.settings.model_dump(), "backup_execution": {"tool": "RMAN_REMOTE"}},
+        backup_identity={"username": "backup_account", "password": "simulated"},
     )
-    monkeypatch.setattr(
-        "aiops_agent.application.configuration.data_protection_service.has_current_ssh_binding", AsyncMock(return_value=True),
+    saved = await service.save_data_protection_backup(scope=scope, resource_id=resource_id, request=remote)
+    assert saved.settings.tool == "RMAN_REMOTE" and saved.has_backup_identity
+    assert saved.next_backup_at is None and "simulated" not in str(row.settings_json)
+    assert saved.settings.backup_execution.oracle_home is None
+    repo.get_run = AsyncMock(return_value=None)
+    repo.reserve = AsyncMock(return_value=True)
+    task_id = uuid7()
+    single = await service.change_data_protection_backup_schedule(
+        scope=scope, resource_id=resource_id, request=ProtectionBackupScheduleChange(
+            expected_revision=saved.revision, enabled=True, action="FULL", request_id=task_id,
+        ),
     )
-    payload = ProtectionBackupSave(
-        expected_revision=0, settings={**legacy.settings.model_dump(), "backup_execution": {
-            "tool": "RMAN_SSH", "ssh_host_id": host_id, "ssh_identity_id": login_id,
-        }},
-    )
-    saved = await service.save_data_protection_backup(scope=scope, resource_id=resource_id, request=payload)
-    validate_binding.assert_awaited_once()
-    assert validate_binding.await_args.args[-2] == resource_id
-    assert saved.settings.tool == "RMAN_SSH" and saved.has_backup_identity and saved.backup_workers == ()
-    assert saved.next_backup_at is None and _PRIVATE_KEY not in str(row.settings_json)
-    assert saved.settings.backup_execution.ssh_host_id == host_id
-    assert saved.settings.backup_execution.ssh_identity_id == login_id
-    assert saved.settings.backup_execution.ssh_host_key is None
-    assert "ssh_host_key" not in row.settings_json["backup_execution"]
-    service._managed_credentials.put.assert_not_awaited()
-    service._oracle_backup_target_observer = AsyncMock(return_value=_CDB_IDENTITY)
-    entry = await service.prepare_oracle_backup_script(
-        scope=scope, resource_id=resource_id, request=OracleBackupScriptRequest(expected_revision=saved.revision),
-    )
-    assert entry.filename == "aiops-oracle-backup-entry.sh"
-    assert _PRIVATE_KEY not in entry.script and "SSH_ORIGINAL_COMMAND" in entry.script
+    queued = repo.reserve.await_args.args[0]
+    assert queued.status == "QUEUED" and queued.run_id == task_id
+    assert single.next_backup_at is None and not single.backup_preflight_status
+    assert _PRIVATE_KEY not in str(queued.snapshot_json)
     pending = await service.change_data_protection_backup_schedule(
         scope=scope, resource_id=resource_id, request=ProtectionBackupScheduleChange(expected_revision=saved.revision, enabled=True),
     )

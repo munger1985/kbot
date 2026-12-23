@@ -1,5 +1,7 @@
 # AIOps 数据库备份与空库恢复演练设计
 
+2026-12-22 重设计提案：[三库实际全备与独立空环境恢复演练](aiops-data-protection-full-backup-drill.md)。以下为既有设计；提案中的新流程和工具配对尚未交付。
+
 状态：新版设计已进入开发。适用 Ammolite 与 KBot4。本文取代旧版设计及 D0/D1 执行记录。现有人工恢复证据、巡检备份检查和 DBA 恢复文档能力保留，均不代表自动备份或恢复演练已上线。代码进度与启用条件以[实施计划](../operations/aiops-data-protection-implementation-plan.md)为准。
 
 ## 1. 做什么、不做什么

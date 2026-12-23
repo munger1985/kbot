@@ -11,8 +11,8 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
   const fields = form.elements;
   const fullCycle = mountBackupCyclePicker(element("full-cycle"), "全量备份");
   const incrementalCycle = mountBackupCyclePicker(element("incremental-cycle"), "增量备份");
-  const backupFields = ["storage_key", "backup_directory", "backup_storage_resource_id", "backup_parallelism", "backup_timeout_seconds", "backup_schedule_window_seconds"];
-  const drillFields = ["restore_template_key", "drill_destination_key"];
+  const backupFields = ["retention_days", "storage_key", "backup_directory", "backup_storage_resource_id", "backup_parallelism", "backup_timeout_seconds", "backup_schedule_window_seconds"];
+  const drillFields = ["drill_backup_id", "restore_template_key", "drill_destination_key"];
   const url = () => "/data-protection/resources/" + encodeURIComponent(resourceId);
   const backupHelpDrawer = element("backup-help");
   const backupPreflightDrawer = element("backup-preflight");
@@ -24,51 +24,50 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
   const isNetworkBackup = tool => ["RMAN_REMOTE", "RMAN_SSH", "PG_BASEBACKUP", "MYSQLDUMP"].includes(tool);
   const isOracleBackup = tool => ["RMAN", "RMAN_REMOTE", "RMAN_SCRIPT", "RMAN_SSH"].includes(tool);
   const isOracleSource = tool => tool === "RMAN_SCRIPT" || tool === "RMAN_SSH";
-  const unsupportedDrill = tool => isNetworkBackup(tool) || isOracleSource(tool);
+  const unsupportedDrill = tool => isOracleSource(tool);
   const availableNetworkTool = () => view?.db_type === "ORACLE" ? "" : view?.available_network_backup_tool ?? "";
   const savedOracleManual = () => view?.settings.tool === "RMAN_SCRIPT";
-  const savedOracleSource = () => isOracleSource(view?.settings.tool) && Boolean(view.settings.backup_execution);
+  const savedOracleSource = () => view?.settings.tool === "RMAN_SCRIPT" && Boolean(view.settings.backup_execution);
   const oracleSourceUnavailable = () => view?.db_type === "ORACLE" && !view.oracle_source_backup_available;
   let draftBackupTool = "";
-  const needsSshBinding = () => section === "backup" && draftBackupTool === "RMAN_SSH"
-    && !(view?.settings.backup_execution?.ssh_host_id && view.settings.backup_execution.ssh_identity_id && view.has_backup_identity);
   function updateBackupMethod() {
     const remote = isNetworkBackup(draftBackupTool);
     const oracle = isOracleSource(draftBackupTool), manual = draftBackupTool === "RMAN_SCRIPT";
-    const ssh = draftBackupTool === "RMAN_SSH";
-    const sshOption = fields.oracle_mode.querySelector('[value="RMAN_SSH"]');
-    sshOption.hidden = sshOption.disabled = view.settings.tool !== "RMAN_SSH";
-    const link = element("ssh-config-link");
-    if (selectedSystem) link.href = "./business-system-workspace.html?" + new URLSearchParams({ id:selectedSystem.business_system_id, resourceId });
-    const summary = element("ssh-summary");
-    summary.hidden = !ssh;
-    summary.textContent = ssh ? `备份范围：${savedOracleScope()} · 备份目录：${view.settings.backup_directory || "未配置"} · SSH 登录身份：${view.has_backup_identity ? "已保管" : "未配置"}` : "";
+    const client = draftBackupTool === "RMAN_REMOTE";
+    element("root-connection").hidden = !client;
+    fields.root_connect_name.disabled = fields.root_connect_kind.disabled = !client;
+    fields.root_connect_name.required = client && (canSelectOracleScope() || fields.root_connect_kind.value === "SID");
+    element("root-label").textContent = canSelectOracleScope() ? "CDB 根库连接名" : "连接名";
+    fields.root_connect_name.placeholder = canSelectOracleScope() ? "请填写根库服务名或 SID" : "默认使用 Target 服务名";
     element("execution-title").textContent = oracle ? "源库识别" : "备份执行位置";
     element("oracle-source-note").hidden = element("oracle-source-settings").hidden = !oracle;
     fields.oracle_sid.disabled = !oracle;
-    element("oracle-mode-note").textContent = manual ? "由 DBA 在 Oracle 服务器或容器中执行脚本，执行后可导入结果。"
-      : "由 AIOps 按周期调用 DBA 登记的受限 SSH 入口。";
+    element("oracle-mode-note").textContent = manual ? "DBA 须在数据库服务器或容器内使用具备 SYSBACKUP 权限的操作系统账号执行脚本，并将生成的 JSON 结果文件导入平台。"
+      : "平台通过 Oracle Net 连接目标库。备份账号须具备 SYSBACKUP 权限。若目标为 PDB，请填写根库的服务名或 SID。";
     element("backup-warehouse-title").textContent = oracle ? "备份仓库" : "仓库与身份";
     for (const id of ["backup-user-field", "backup-password-field", "backup-identity-note"]) {
       element(id).hidden = oracle;
     }
+    element("backup-identity-note").textContent = (view.has_backup_identity ? "备份身份已保管。" : "尚未配置备份身份。") + " 不更换时留空。";
     element("local-worker").hidden = remote || oracle;
     element("no-workers").hidden = remote || oracle || (view.backup_workers ?? []).some(worker => worker.online);
     element("use-remote").hidden = remote || oracle || !availableNetworkTool();
     element("repository").hidden = draftBackupTool !== "PGBACKREST";
-    element("directory").hidden = draftBackupTool === "PGBACKREST" || (remote && !oracle
+    element("directory").hidden = draftBackupTool === "PGBACKREST" || (remote && !oracle && !client
       && !(view.settings.tool === draftBackupTool && view.settings.backup_directory));
-    fields.backup_directory.placeholder = remote && !oracle ? "留空使用平台备份仓库" : "/srv/backups/database";
-    fields.backup_directory.required = oracle;
+    fields.backup_directory.placeholder = remote && !oracle && !client ? "留空使用平台备份仓库" : "/srv/backups/database";
+    fields.backup_directory.required = oracle || client;
     element("parallelism").hidden = fields.backup_parallelism.disabled = remote;
     for (const [id, name] of [["backup-timeout", "backup_timeout_seconds"], ["backup-window", "backup_schedule_window_seconds"]]) {
       element(id).hidden = manual;
       fields[name].disabled = manual;
     }
     const toolNote = element("tool-note");
-    toolNote.hidden = remote && !oracle;
+    toolNote.hidden = remote && !oracle && !client;
     if (oracle) {
       toolNote.textContent = "填写 Oracle 服务端或容器内已准备好的绝对目录。";
+    } else if (client) {
+      toolNote.textContent = "请使用专用备份账号，不使用 SYS 或 SYSTEM。备份目录须为数据库进程可写的绝对路径，无需创建 Oracle DIRECTORY 对象。容器部署时请填写容器内的持久卷路径。";
     } else if (remote) {
       toolNote.textContent = "";
     } else {
@@ -91,7 +90,10 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     element("execution-fields").hidden = !active;
     for (const [key] of definitions) fields[key].required = active;
   }
+  fields.root_connect_kind.addEventListener("change", updateBackupMethod);
   function assignExecution(execution) {
+    fields.root_connect_kind.value = execution?.root_connect_kind || "SERVICE";
+    fields.root_connect_name.value = execution?.root_connect_name || "";
     fields.oracle_sid.value = isOracleSource(draftBackupTool) ? execution?.oracle_sid ?? "" : "";
     const workers = view.backup_workers ?? [];
     const choice = node("option", "选择执行位置");
@@ -200,15 +202,22 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     element("selection-guide").hidden = replication || Boolean(view);
     element("panel").hidden = replication || !view;
     element("work").hidden = replication;
-    element("tabs").hidden = !drillWorkspace;
+    const board = drillWorkspace && remoteDrill();
+    element("panel").classList.toggle("protection-drill-page", board);
+    element("drill-board").hidden = !board;
+    if (board) renderDrillBoard();
+    element("tabs").hidden = !drillWorkspace || board;
+    element("isolation").hidden = !drillWorkspace;
+    element("isolation").textContent = "仅允许使用独立空环境和只读备份介质。未取得主备宿主机、数据卷及网络隔离证据时禁止恢复写入。" + (view?.drill_preflight_reason || "");
     element("remote-drill-note").hidden = !drillWorkspace || !unsupportedDrill(view?.settings.tool);
-    element("plans").hidden = drillWorkspace && workTab !== "plans";
+    element("plans").hidden = board || drillWorkspace && workTab !== "plans";
     element("week").hidden = !drillWorkspace && savedOracleManual();
-    element("history").hidden = drillWorkspace && workTab !== "reports";
+    element("history").hidden = board || drillWorkspace && workTab !== "reports";
     element("plan-detail").hidden = !drillWorkspace;
+    element("panel").classList.toggle("protection-backup-page", !drillWorkspace);
+    element("backup-actions").hidden = drillWorkspace;
     element("backup-overview").hidden = drillWorkspace;
-    element("ssh-binding-needed").hidden = !needsSshBinding();
-    element("save").disabled = busy || needsSshBinding() || !canEditPlan(section);
+    element("save").disabled = busy || !canEditPlan(section);
     element("save").textContent = busy ? "保存中…" : "保存草稿";
     element("cancel").disabled = busy;
     element("close-plan").disabled = busy;
@@ -248,8 +257,8 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     if (!view || !canEditPlan(kind) || busy || editing) return;
     section = kind;
     assignDraft(view);
-    if (kind === "backup" && view.oracle_source_backup_available && !isOracleSource(draftBackupTool)) {
-      draftBackupTool = fields.oracle_mode.value = "RMAN_SCRIPT";
+    if (kind === "backup" && view.oracle_source_backup_available && draftBackupTool !== "RMAN_SCRIPT") {
+      draftBackupTool = fields.oracle_mode.value = "RMAN_REMOTE";
       assignExecution(view.settings.backup_execution);
       updateBackupMethod();
       updateOracleScope();
@@ -286,7 +295,7 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
   function updateBackupStrategy() {
     const strategy = fields.backup_strategy.value;
     const cron = strategy === "CRON", rotation = strategy === "ROTATION";
-    fullCycle.configure(!rotation, cron || draftBackupTool === "RMAN_SSH");
+    fullCycle.configure(!rotation, cron);
     incrementalCycle.configure(cron, true);
     for (const id of ["cycle-start", "cycle-days", "full-time", "incremental-time"]) {
       const input = fields[id.replace("-", "_")];
@@ -322,6 +331,24 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
       choices.push(missing);
     }
     fields.backup_storage_resource_id.replaceChildren(...choices);
+    const network = isNetworkBackup(value.settings.tool);
+    fields.drill_site.closest("label").hidden = fields.drill_immediate.closest("label").hidden = element("rules").hidden = !remoteDrill();
+    fields.drill_destination_key.closest("label").hidden = remoteDrill();
+    fields.drill_site.replaceChildren(new Option("选择已授权的就绪环境",""),...readySites().map(site=>new Option(site.key+" · "+site.instance+" · "+site.hostname,site.key)));
+    fields.drill_site.value = value.settings.drill_destination_key || "";
+    fields.drill_immediate.checked = Boolean(value.settings.drill_immediate);
+    if (remoteDrill()) renderRules();
+    const choice = node("option", "选择已校验的全备");
+    choice.value = "";
+    fields.drill_backup_id.replaceChildren(choice, ...(value.backup_sets || []).filter(row => row.drill_candidate).map(row => {
+      const option = node("option", row.artifact_reference);
+      option.value = row.run_id;
+      return option;
+    }));
+    fields.drill_backup_id.closest("label").hidden = !network;
+    fields.drill_backup_id.required = network;
+    fields.restore_template_key.closest("label").hidden = network;
+    fields.drill_mode.querySelector('[value="CRON"]').disabled = network;
     for (const name of [...drillFields, ...backupFields]) fields[name].value = value.settings[name] ?? "";
     fields.backup_timeout_seconds.value = value.settings.backup_timeout_seconds ?? value.settings.timeout_seconds;
     fields.backup_schedule_window_seconds.value = value.settings.backup_schedule_window_seconds ?? value.settings.schedule_window_seconds;
@@ -330,7 +357,7 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     fields.drill_timezone.value = value.settings.drill_schedule?.timezone ?? "UTC";
     fields.backup_strategy.value = rotation ? "ROTATION" : value.settings.backup_incremental_schedule ? "CRON" : "FULL";
     fields.oracle_backup_scope.value = value.settings.oracle_backup_scope ?? "PDB";
-    fields.oracle_mode.value = isOracleSource(draftBackupTool) ? draftBackupTool : "RMAN_SCRIPT";
+    fields.oracle_mode.value = draftBackupTool === "RMAN_SCRIPT" ? "RMAN_SCRIPT" : "RMAN_REMOTE";
     assignExecution(value.settings.backup_execution);
     updateBackupMethod();
     fullCycle.load(value.settings.backup_schedule?.cron);
@@ -342,7 +369,7 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     updateOracleScope();
     fields.drill_cron.value = value.settings.drill_schedule?.cron ?? "";
     fields.drill_once.value = value.settings.drill_schedule?.once_at ?? "";
-    fields.drill_mode.value = fields.drill_once.value ? "ONCE" : "CRON";
+    fields.drill_mode.value = network || fields.drill_once.value ? "ONCE" : "CRON";
     updateDrillMode();
   }
   function assign(value) {
@@ -356,44 +383,357 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     renderSchedule();
     renderHistory();
   }
+  let showSets = false;
+  const activeBackup = () => view?.recent_runs.find(run => run.operation === "BACKUP"
+    && ["QUEUED", "RUNNING", "UNKNOWN"].includes(run.status));
+  let historyPage = 1;
+  const rowsPerPage = () => Math.max(3, Math.min(8, Math.floor((window.innerHeight - 650) / 46)));
+  let pageSize = rowsPerPage();
+  const resultFilter = element("result-filter");
+  function resetHistory() {
+    showSets = false;
+    historyPage = 1;
+    resultFilter.value = "";
+  }
+  function changePage(page) {
+    historyPage = page;
+    if (view) renderHistory();
+  }
+  element("sets").onclick = () => { if (!showSets) { showSets = true; changePage(1); } };
+  element("tasks").onclick = () => { if (showSets) { showSets = false; changePage(1); } };
+  resultFilter.onchange = () => changePage(1);
+  element("prev").onclick = () => changePage(historyPage - 1);
+  element("next").onclick = () => changePage(historyPage + 1);
+  window.addEventListener("resize", () => {
+    if (pageSize === rowsPerPage()) return;
+    pageSize = rowsPerPage();
+    if (!isDrillWorkspace()) changePage(1);
+    else if (remoteDrill()) { drillPage=1; renderDrillBoard(); }
+  });
+  const states = {QUEUED:"等待执行", RUNNING:"运行中", SUCCEEDED:"成功", FAILED:"失败", REJECTED:"已拒绝", SKIPPED:"已跳过", UNKNOWN:"状态未确认"};
+  function runLabels(run) {
+    const kind = run.trigger === "CHECK" ? "环境检查" : run.trigger === "FULL" ? "立即全备" : run.operation === "BACKUP" ? [
+      {PDB:"PDB", DATABASE:"整库"}[run.oracle_backup_scope],
+      {INCREMENTAL:"增量备份", FULL:"全量备份"}[run.backup_kind] || "备份",
+    ].filter(Boolean).join(" · ") : "恢复演练";
+    const result = run.status === "SUCCEEDED" && run.backup_verified === true ? "成功 · 备份集已校验"
+      : run.result_source === "ORACLE_SCRIPT_IMPORT" ? "手动导入 · " + (run.status === "SUCCEEDED" ? "脚本报告成功" : "脚本报告失败")
+      : states[run.status] || run.status;
+    return {kind, result};
+  }
+  function runTable(title, entries) {
+    const table = node("table", undefined, "protection-run-table");
+    table.createCaption().textContent = title;
+    const body = table.createTBody();
+    for (const [label, value] of entries) {
+      const heading = node("th", label);
+      heading.scope = "row";
+      body.insertRow().append(heading, node("td", value));
+    }
+    return table;
+  }
+  const remoteDrill = () => ["RMAN_REMOTE","PG_BASEBACKUP","MYSQLDUMP"].includes(view?.settings.tool);
+  const readySites = () => (view?.drill_environments || []).filter(site => site.status === "READY" && site.authorized && site.tool === view.settings.tool);
+  const drillRows = () => (view?.recent_runs || []).filter(run => run.operation === "DRILL");
+  const activeDrill = () => drillRows().find(run => ["QUEUED","RUNNING","UNKNOWN"].includes(run.status));
+  let reportsOnly = false, issuesOnly = false, drillPage = 1;
+
+  const siteStatus = { RESERVED:'已预留', RUNNING:'演练中', UNKNOWN:'状态未确认', READY:'就绪', PENDING:'待授权', USED:'已使用', OFFLINE:'离线', ISOLATION_UNVERIFIED:'隔离异常' }
+  function siteRows(site) {
+    return [['主机 / 实例', site.hostname+' / '+site.instance], ['工具',site.tool], ['数据目录',site.path],
+      ['可用 / 要求', site.available_bytes.toLocaleString()+' / '+site.required_bytes.toLocaleString()+' B'],
+      ['授权对象',site.objects.join('、') || '未登记'], ['最近检查',site.checked_at]]
+  }
+  function drillGroups(run) {
+    const verified = run.drill_verified_objects || []
+    return [
+      { title:'任务概况', rows:[['任务 ID',run.run_id],['来源备份',run.source_backup_id || '—'],['演练环境',run.drill_environment || '—'],['结果',states[run.status]],['耗时',runDuration(run)]] },
+      { title:'执行阶段', rows:run.drill_stages?.length ? run.drill_stages.map(item=>[item.name,item.at]) : [['当前阶段',run.stage || '暂无阶段记录']] },
+      { title:'数据库验证', rows:[['隔离检查',run.drill_isolated?'通过':'未确认'],['介质核验',run.drill_media_verified?'通过':'未确认'],['恢复坐标',run.drill_coordinate || '未确认'],['实例关停',run.drill_shutdown?'已关闭，保留现场':'未确认']] },
+      { title:'业务对象验证', rows:verified.length ? verified.map(name=>[name,'通过']) : [['验证结果','未确认']] }
+    ]
+  }
+
+  function action(label, click, primary = false) {
+    const button = node("button", label, primary ? "primary-button" : "secondary-button");
+    button.type = "button";
+    button.disabled = busy || editing;
+    button.onclick = click;
+    return button;
+  }
+  async function drillAction(fields, message) {
+    const current = view, id = resourceId;
+    if (!current || !canEdit || !current.can_edit_backup || busy) return;
+    if (!await shell.confirmAction({title:fields.confirmation_id ? "确认执行恢复演练？" : "恢复演练", message})
+        || busy || id !== resourceId
+        || (current !== view && !(fields.stop_run_id && fields.stop_run_id === activeDrill()?.run_id && current.revision === view?.revision))) return;
+    busy = true;
+    element("message").textContent = "";
+    state();
+    try {
+      const updated = await request(url()+"/drill-schedule", {
+        method:"PUT", body:JSON.stringify({expected_revision:current.revision, enabled:false, ...fields}),
+      });
+      if (id === resourceId) assign(updated);
+    } catch (error) {
+      element("message").textContent = [409,422].includes(error.status) ? error.message : "请求未确认，请刷新核对任务状态。";
+    } finally { busy = false; state(); }
+  }
+  function showDrillDetail(run) {
+    const drawer = element("drill-detail");
+    drawer.classList.remove("protection-drawer-wide");
+    const log = node("details");
+    log.open = run.status !== "SUCCEEDED";
+    log.append(node("summary","执行日志"), node("div",run.message || "暂无补充说明","drill-log"));
+    element("drill-detail-title").textContent = "演练任务详情";
+    element("drill-detail-content").replaceChildren(...drillGroups(run).map(group=>runTable(group.title,group.rows)),log);
+    drawer.showModal();
+  }
+  function showSites() {
+    const drawer = element("drill-detail");
+    drawer.classList.add("protection-drawer-wide");
+    const sites = view.drill_environments || [];
+    const body = element("drill-detail-content");
+    element("drill-detail-title").textContent = "环境管理";
+    body.replaceChildren(node("p","仅允许独立宿主、专用空目录和只读介质。授权后仍须预检，不会自动启动恢复。"));
+    if (!sites.length) body.append(node("p","暂无登记环境。请由管理员在独立演练机配置并启动 Restore Worker，核实权限与隔离证明后刷新。"));
+    for (const site of sites) {
+      body.append(runTable(site.key+" · "+(siteStatus[site.status] || "检查未通过"),siteRows(site)));
+      if (canEdit && view.can_edit_backup) {
+        const grant = action(site.authorized ? "撤销授权" : "授权环境", () => {
+          element("drill-detail").close();
+          drillAction({environment_action:site.authorized?"DISABLE":"AUTHORIZE", environment_key:site.key},
+            (site.authorized?"撤销授权并取消该环境的安排：":"授权当前资源使用：")+site.key+" · "+site.path);
+        });
+        grant.disabled = !site.authorized && site.status !== "PENDING";
+        body.append(grant);
+      }
+    }
+    drawer.showModal();
+  }
+  let drillHistory, drillQuery, drillSource;
+  function loadDrillHistory() {
+    const query = new URLSearchParams({offset:(drillPage-1)*pageSize,limit:pageSize,reports:reportsOnly,issues:issuesOnly}).toString();
+    if (drillSource === view && drillQuery === query) return;
+    drillSource=view; drillQuery=query; drillHistory=null;
+    const source=view;
+    request(url()+"?"+query).then(current=>{
+      if (source!==view || query!==drillQuery || current.drill_total==null || !isDrillWorkspace()) return;
+      drillHistory={total:current.drill_total, rows:current.drill_history || []};
+      drillPage=Math.min(drillPage,Math.max(1,Math.ceil(drillHistory.total/pageSize)));
+      renderDrillBoard();
+    }).catch(()=>{
+      if (source!==view || query!==drillQuery) return;
+      element("message").textContent="无法读取完整演练历史，当前仅显示近期记录。";
+      if (drillPage!==1) { drillPage=1; renderDrillBoard(); }
+    });
+  }
+  function renderDrillBoard() {
+    loadDrillHistory();
+    const board = element("drill-board"), current = view.settings;
+    const runs = drillRows(), last = runs[0], active = activeDrill(), ready = readySites();
+    const zone = current.drill_schedule?.timezone || "UTC", allowed = canEdit && view.can_edit_backup;
+    const head = node("div",undefined,"drill-toolbar"), overview = node("dl",undefined,"protection-facts");
+    head.append(node("h3","恢复演练"), action("环境管理", showSites));
+    if (allowed) head.append(action(current.drill_backup_id ? "编辑演练计划" : "新建恢复演练",()=>edit("drill"),true));
+    facts(overview, [
+      ["可演练备份集",(view.backup_sets||[]).filter(row=>row.drill_candidate).length+" 份"],
+      ["可用环境",ready.length+" 个"],["最近演练",last ? formatTime(last.scheduled_at,zone) : "尚未演练"],
+      ["数据库恢复耗时",last?.drill_restore_seconds == null ? "—" : last.drill_restore_seconds+" 秒"],
+      ["最近结果",last ? states[last.status] : "—"],
+    ]);
+    board.replaceChildren(head,overview);
+    if (active) {
+      const progress = node("div","当前演练 · "+(active.drill_environment||"")+" · "+(active.stage||states[active.status])+" "+(active.message||""),"protection-guard");
+      if (active.status === "RUNNING" && allowed) progress.append(action("请求停止",()=>drillAction({stop_run_id:active.run_id},"请求在下一个安全检查点停止？")));
+      board.append(progress);
+    }
+    if (current.drill_backup_id) {
+      const box = node("div",undefined,"protection-guard");
+      const status = view.next_drill_at ? "已安排："+formatTime(view.next_drill_at,zone)
+        : ({PENDING:"正在预检",READY:"预检通过，等待发起人确认",REJECTED:"预检未通过"}[view.drill_preflight_status] || "尚未安排");
+      box.append(node("strong",current.drill_destination_key+" · "+(current.drill_immediate?"确认后立即执行":formatTime(current.drill_schedule?.once_at,zone))),
+        node("p","来源备份："+current.drill_backup_id),node("p",status+" "+(view.drill_preflight_reason||"")));
+      if (view.drill_preflight_status==="READY") box.append(runTable("本次预检结果",[
+        ["执行环境","主备隔离、空目录与容量检查通过"],
+        ["工具与身份","工具版本匹配，已读取演练专用身份"],
+        ["备份介质","指定备份集只读复核通过，执行前将重新检查"],
+      ]));
+      if (allowed && (!active || active.status==="QUEUED")) {
+        const cancel = Boolean(view.next_drill_at || ["PENDING","READY"].includes(view.drill_preflight_status));
+        const site = ready.find(item=>item.key===current.drill_destination_key);
+        if (site && view.drill_confirmation_id) box.append(action("确认执行",()=>drillAction({enabled:true,confirmation_id:view.drill_confirmation_id},
+          "来源备份："+current.drill_backup_id+"。目标："+site.key+" / "+site.instance+" · "+site.path+"。仅恢复至此独立环境，完成后关闭实例并保留现场。"),true));
+        const check = action(cancel?"取消安排":"执行预检",()=>drillAction({enabled:!cancel},cancel?"取消本次演练安排？":"仅检查环境与介质，不执行恢复。"));
+        check.disabled ||= !site && !cancel;
+        box.append(check);
+      }
+      board.append(box);
+    }
+    const toolbar = node("div",undefined,"drill-toolbar");
+    for (const report of [false,true]) {
+      const button = action(report?"执行报告":"演练任务",()=>{ reportsOnly=report; drillPage=1; renderDrillBoard(); });
+      button.setAttribute("aria-pressed",String(reportsOnly===report));
+      toolbar.append(button);
+    }
+    const label = node("label",drillHistory?"演练记录":"近期记录","history-filter"), filter = node("select");
+    filter.setAttribute("aria-label","筛选演练结果");
+    filter.append(new Option("全部结果","all"),new Option("仅看异常","issues"));
+    filter.value = issuesOnly ? "issues" : "all";
+    filter.onchange = ()=>{ issuesOnly=filter.value==="issues"; drillPage=1; renderDrillBoard(); };
+    label.append(filter);
+    toolbar.append(label);
+    board.append(toolbar);
+    const list = runs.filter(run=>(!reportsOnly||run.report_id)&&(!issuesOnly||["FAILED","REJECTED","UNKNOWN","SKIPPED"].includes(run.status)));
+    const total = drillHistory?.total ?? list.length;
+    if (!total) { board.append(node("p","暂无符合条件的演练记录。")); return; }
+    const pages = Math.ceil(total/pageSize);
+    const start = (drillPage-1)*pageSize;
+    const scroll = node("div",undefined,"protection-table-scroll"), table=node("table",undefined,"protection-table");
+    table.createTHead().insertRow().append(...["执行时间","来源备份","环境","阶段","结果","耗时","操作"].map(name=>node("th",name)));
+    const body = table.createTBody();
+    for (const run of drillHistory?.rows ?? list.slice(start,start+pageSize)) {
+      const source = view.backup_sets?.find(row=>row.run_id===run.source_backup_id);
+      const operations = node("td");
+      operations.append(action("详情",()=>showDrillDetail(run)));
+      if (run.report_id) {
+        const link=node("a","演练报告");
+        link.href="./report-detail.html?id="+encodeURIComponent(run.report_id);
+        operations.append(link);
+      }
+      const row = body.insertRow();
+      row.onclick = event => { if (!event.target.closest("button,a")) showDrillDetail(run); };
+      row.append(...[formatTime(run.claimed_at || run.scheduled_at,zone),
+        source?formatTime(source.completed_at,zone):run.source_backup_id?.slice(0,8)||"—",run.drill_environment||"—",run.stage||"—",states[run.status],runDuration(run)].map(value=>node("td",value)),operations);
+    }
+    scroll.append(table);
+    const footer=node("footer",undefined,"history-pages");
+    const previous=action("上一页",()=>{drillPage--;renderDrillBoard();}), next=action("下一页",()=>{drillPage++;renderDrillBoard();});
+    previous.disabled ||= drillPage===1;
+    next.disabled ||= drillPage===pages;
+    footer.append(node("span","第 "+(start+1)+"–"+Math.min(start+pageSize,total)+" 条，共 "+total+" 条"),previous,node("span",drillPage+" / "+pages),next);
+    board.append(scroll,footer);
+  }
+  element("drill-close").onclick = () => element("drill-detail").close();
+  function renderRules() {
+    const site = readySites().find(item=>item.key===fields.drill_site.value);
+    const rules = element("rules");
+    rules.replaceChildren();
+    if (!readySites().length) rules.append(node("p","暂无就绪环境，请先在环境管理中核对登记及授权。"));
+    if (!site) return;
+    rules.append(node("p","业务表最低记录数：0 仅检查表存在，1 表示非空。"));
+    for (const name of site.objects) {
+      const label = node("label",name), input=node("input");
+      input.type="number"; input.min="0"; input.max="1000000"; input.required=true;
+      input.dataset.object=name;
+      input.value=view.settings.drill_rules?.find(rule=>rule.name===name)?.minimum_rows ?? 1;
+      label.append(input);
+      rules.append(label);
+    }
+  }
+  fields.drill_site.onchange = renderRules;
+  fields.drill_immediate.onchange = updateDrillMode;
   function renderHistory() {
     const drillWorkspace = isDrillWorkspace();
-    const runs = view.recent_runs.filter(run => run.operation === (drillWorkspace ? "DRILL" : "BACKUP"));
-    const states = {RUNNING:"运行中", SUCCEEDED:"成功", FAILED:"失败", REJECTED:"已拒绝", SKIPPED:"已跳过", UNKNOWN:"状态未确认"};
+    let runs = view.recent_runs.filter(run => run.operation === (drillWorkspace ? "DRILL" : "BACKUP"));
+    const listing = showSets && !drillWorkspace;
+    const sets = view.backup_sets || [];
+    element("history").setAttribute("aria-labelledby", drillWorkspace ? "protection-reports-title" : "protection-records");
+    element("records").hidden = drillWorkspace;
+    element("set-note").hidden = !listing || !sets.length;
+    element("tasks").setAttribute("aria-pressed", String(!listing));
+    element("sets").setAttribute("aria-pressed", String(listing));
+    element("sets").textContent = "备份集 · " + sets.length;
+    element("reports-title").hidden = !drillWorkspace;
+    element("filter").hidden = drillWorkspace || listing;
+    if (listing) runs = sets;
+    else if (!drillWorkspace && resultFilter.value) {
+      runs = runs.filter(run => resultFilter.value === "issues"
+        ? ["FAILED", "REJECTED", "UNKNOWN", "SKIPPED"].includes(run.status)
+        : run.status === resultFilter.value);
+    }
+    element("pages").hidden = drillWorkspace || !runs.length;
+    if (!drillWorkspace) {
+      const total = runs.length, pages = Math.max(1, Math.ceil(total / pageSize));
+      historyPage = Math.max(1, Math.min(historyPage, pages));
+      const start = (historyPage - 1) * pageSize;
+      runs = runs.slice(start, start + pageSize);
+      element("range").textContent = "第 " + (start + 1) + "–" + (start + runs.length) + " 条，共 " + total + " 条";
+      element("page").textContent = historyPage + " / " + pages;
+      element("prev").disabled = historyPage === 1;
+      element("next").disabled = historyPage === pages;
+    }
+    const headers = listing ? ["完成时间", "工具", "备份集引用", "大小", "证据"]
+      : ["计划时刻", "类型", "实际结果", "耗时", "详情"];
+    element("history-table").querySelectorAll("th").forEach((th, i) => { th.textContent = headers[i]; });
     element("reports-title").textContent = drillWorkspace ? "近期演练" : "备份运行";
-    element("no-history").textContent = drillWorkspace ? "暂无演练记录。" : "暂无备份运行记录。";
-    element("run-fact").textContent = drillWorkspace ? "说明" : "耗时";
-    element("run-action").textContent = drillWorkspace ? "报告" : "详情";
+    element("no-history").textContent = listing ? "没有已校验的备份集。" : drillWorkspace ? "暂无演练记录。" : resultFilter.value ? "没有符合筛选条件的任务。" : "暂无备份运行记录。";
+    element("run-fact").textContent = listing ? "大小" : drillWorkspace ? "说明" : "耗时";
+    element("run-action").textContent = listing ? "证据" : drillWorkspace ? "报告" : "详情";
     element("no-history").hidden = Boolean(runs.length);
     element("history-table").hidden = !runs.length;
     element("history-rows").replaceChildren(...runs.map(run => {
       const row = node("tr"), report = node("td");
-      const kind = run.operation === "BACKUP" ? [
-        {PDB:"PDB", DATABASE:"整库"}[run.oracle_backup_scope],
-        {INCREMENTAL:"增量备份", FULL:"全量备份"}[run.backup_kind] || "备份",
-      ].filter(Boolean).join(" · ") : "恢复演练";
-      const result = run.status === "SUCCEEDED" && run.backup_verified === true ? "成功 · 产物已校验"
-        : run.result_source === "ORACLE_SCRIPT_IMPORT" ? "手动导入 · " + (run.status === "SUCCEEDED" ? "脚本报告成功" : "脚本报告失败")
-        : states[run.status] || run.status;
+      const {kind, result} = runLabels(run);
       const timezone = rows().find(value => value.kind === "backup")?.timezone;
       if (!drillWorkspace) {
         const button = node("button", "查看结果", "secondary-button");
         button.type = "button";
         button.addEventListener("click", () => {
-          facts(element("run-facts"), [["类型", kind], ["结果", result], ["计划时刻", formatTime(run.scheduled_at, timezone)],
-            ["认领时间", formatTime(run.claimed_at, timezone)], ["完成时间", formatTime(run.completed_at, timezone)],
-            ["运行耗时", runDuration(run)], ["说明", run.message || "—"]]);
+          const tables = element("run-facts");
+          const summary = [["类型", kind], ["结果", result]];
+          if (run.stage && run.message && run.stage !== run.message) summary.push(["执行阶段", run.stage]);
+          summary.push(["说明", run.message || run.stage || "—"], ["任务 ID", run.run_id]);
+          tables.replaceChildren(runTable("任务概况", summary), runTable("执行时间", [
+            ["计划时刻", formatTime(run.scheduled_at, timezone)], ["认领时间", formatTime(run.claimed_at, timezone)],
+            ["完成时间", formatTime(run.completed_at, timezone)], ["运行耗时", runDuration(run)],
+          ]));
+          const artifact = [];
+          if (run.artifact_reference) artifact.push(["备份集引用", run.artifact_reference]);
+          if (run.artifact_digest) artifact.push(["校验指纹", run.artifact_digest]);
+          if (run.expires_at) artifact.push(["保留至", formatTime(run.expires_at, timezone)]);
+          if (artifact.length) tables.append(runTable("备份集信息", artifact));
           element("run-verification").hidden = run.backup_verified !== true;
           element("run-detail").showModal();
         });
+        if (!listing) row.dataset.result = run.status;
+        row.onclick = event => {
+          if (!event.target.closest("button")) button.click();
+        };
         report.append(button);
+        if (listing && run.drill_candidate) {
+          const start = node("button", "恢复演练", "secondary-button");
+          start.type = "button";
+          start.disabled = busy || editing || !canEditPlan("drill");
+          start.onclick = () => {
+            if (busy || editing || !canEditPlan("drill")) return;
+            element("area").querySelector('[data-area="drill"]').click();
+            edit("drill");
+            fields.drill_backup_id.value = run.run_id;
+            fields.drill_once.value = "";
+          };
+          report.append(start);
+        } else if (listing) report.append(node("span", run.drill_reason || (run.oracle_backup_scope === "PDB" ? "仅 PDB，无法重建整库" : "当前绑定或介质证据不满足演练条件")));
+        if (listing && Date.parse(run.expires_at) <= Date.now()) report.append(node("span", "保留期已到"));
       } else if (run.report_id) {
         const link = node("a", "演练报告");
         link.href = "./report-detail.html?id=" + encodeURIComponent(run.report_id);
         report.append(link);
       } else report.textContent = "—";
-      row.append(...[drillWorkspace ? run.scheduled_at : formatTime(run.scheduled_at, timezone), kind, result,
-        drillWorkspace ? run.message || "—" : runDuration(run)].map(value => node("td", value)), report);
+      if (listing) {
+        const drill = view.recent_runs.find(item => item.operation === "DRILL" && item.source_backup_id === run.run_id);
+        const detail = drill ? "最近演练：" + (states[drill.status] || drill.status) : "近期无对应演练记录";
+        const reference = node("td", run.artifact_reference);
+        reference.append(node("br"), node("small", detail));
+        row.append(node("td", formatTime(run.completed_at, timezone)), node("td", run.artifact_tool), reference,
+          node("td", run.artifact_bytes == null ? "未知" : run.artifact_bytes.toLocaleString() + " B"), report);
+        return row;
+      }
+      const resultCell = node("td");
+      if (drillWorkspace) resultCell.textContent = result;
+      else resultCell.append(node("span", result, "protection-tag"));
+      row.append(node("td", drillWorkspace ? run.scheduled_at : formatTime(run.scheduled_at, timezone)),
+        node("td", kind), resultCell, node("td", drillWorkspace ? run.message || "—" : runDuration(run)), report);
       return row;
     }));
   }
@@ -504,27 +844,48 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
       fragment.append(node("strong", value), node("small", hint, "protection-plan-zone"));
       return fragment;
     };
+    const active = activeBackup();
+    const latest = active || view.recent_runs.find(run => run.operation === "BACKUP");
+    const verified = view.backup_sets?.[0];
+    const labels = latest && runLabels(latest);
+    const task = node("span");
+    task.setAttribute("aria-live", "polite");
+    task.append(overview(labels ? labels.kind + " · " + labels.result : "暂无记录",
+      latest?.message || (active ? active.stage || "请等待执行端更新" : "")));
     facts(element("backup-facts"), [[savedOracleManual() ? "备份方式" : "下次备份 · " + backup.status,
       overview(savedOracleManual() ? "手动脚本" : backup.next ? formatTime(backup.next, backup.timezone) : "尚未调度", backup.timezone || "")],
       ["策略与仓库", overview([savedOracleScope(), strategy].filter(Boolean).join(" · "),
         [savedStorageName(settings.backup_storage_resource_id), backupRepository(settings) || "未设置仓库"].filter(Boolean).join(" · "))],
       ["备份专用身份", overview(savedOracleManual() ? "Oracle 端 OS SYSBACKUP" : view.has_backup_identity ? "已保管" : "未配置",
-        view.backup_tool_requirement || "当前版本暂无内置预设")]]);
+        view.backup_tool_requirement || "当前版本暂无内置预设")],
+      ["最近任务", task],
+      ["最近校验备份", overview(verified ? formatTime(verified.completed_at, backup.timezone) : "暂无记录",
+        "恢复能力须单独验证")]]);
     renderBackupPreflight(backup);
     const oracleNote = element("oracle-plan-note");
     oracleNote.textContent = oracleSourceUnavailable() ? "当前 Target 不支持 Oracle 服务端备份。请核对登记版本、单实例主库和 CDB/PDB 绑定。"
-      : view.db_type === "ORACLE" && !isOracleSource(settings.tool) ? "此库仍使用旧备份方式。编辑并保存后可切换，现有计划不会自动迁移。" : "";
+      : view.db_type === "ORACLE" && !["RMAN_SCRIPT", "RMAN_REMOTE"].includes(settings.tool) ? "原执行方式未自动转换。请编辑并保存客户端 RMAN 配置，检查环境后再启用周期。" : "";
     oracleNote.hidden = !oracleNote.textContent;
     element("backup-edit").hidden = !canEditPlan("backup") || oracleSourceUnavailable();
     element("backup-edit").disabled = editing || busy;
     element("backup-edit").textContent = backup.rule || savedOracleSource() ? "编辑备份计划" : "制定备份计划";
     element("backup-enable").hidden = !canEdit || !(backup.next || backup.preflight === "PENDING"
-      || (backup.complete && backup.rule && (view.db_type !== "ORACLE" || settings.tool === "RMAN_SSH")));
+      || (backup.complete && backup.rule && (view.db_type !== "ORACLE" || settings.tool === "RMAN_REMOTE")));
+    element("review").hidden = !(active?.status === "UNKNOWN" && canEdit && canEditPlan("backup"));
+    element("evidence").value = active?.stop_evidence_ref || "";
+    element("evidence").readOnly = Boolean(active?.stop_evidence_ref);
+    element("review-action").textContent = active?.stop_evidence_ref ? "独立复核并结案" : "提交停止证据";
+    element("review-action").onclick = () => startOnce(active?.stop_evidence_ref ? "REVIEW_STOP" : "STOP_EVIDENCE");
+    for (const id of ["full", "check"]) {
+      element(id).hidden = !(canEdit && view.revision && settings.backup_execution &&
+        ["PG_BASEBACKUP", "MYSQLDUMP", "RMAN_REMOTE"].includes(settings.tool));
+      element(id).disabled = busy || editing || !!active;
+    }
     element("backup-enable").disabled = editing || busy;
     element("backup-enable").textContent = backup.next ? "停用备份" : backup.preflight === "PENDING" ? "取消预检" : "预检并启用";
     element("oracle-download").hidden = !canEditPlan("backup") || !savedOracleSource();
     element("oracle-download").disabled = editing || busy;
-    element("oracle-download").textContent = savedOracleManual() ? "生成脚本" : "下载 SSH 入口脚本";
+    element("oracle-download").textContent = "生成脚本";
     element("oracle-import").hidden = !canEditPlan("backup") || !savedOracleSource() || !savedOracleManual();
     element("oracle-import").disabled = editing || busy;
     const area = element("plan-rows"), focused = document.activeElement?.dataset.editKind;
@@ -548,7 +909,7 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
           return value;
         };
         button((row.rule ? "编辑" : "新建") + (row.kind === "backup" ? "备份计划" : "演练计划"), () => edit(row.kind)).dataset.editKind = row.kind;
-        if (row.next || row.preflight === "PENDING" || (row.complete && row.rule)) {
+        if (row.next || row.preflight === "PENDING" || (row.kind === "backup" && row.complete && row.rule)) {
           button(row.next ? "停用" : row.preflight === "PENDING" ? "取消预检" : "预检并启用", () => changeSchedule(row.kind));
         }
         actionCell.append(actions);
@@ -615,7 +976,7 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     const isOnce = section === "drill" && fields.drill_mode.value === "ONCE";
     const valid = /(Z|[+-]\d{2}:\d{2})$/i.test(once) && Date.parse(once) > Date.now();
     const saved = row.next || row.planned;
-    element("editor-time").textContent = isOnce ? (valid
+    element("editor-time").textContent = remoteDrill() && fields.drill_immediate.checked ? "预检通过并确认后立即执行。" : isOnce ? (valid
       ? formatTime(once, fields.drill_timezone.value.trim()) + " · " + fields.drill_timezone.value.trim() + " · 拟执行"
       : "请输入未来时间及有效时区偏移。")
       : saved ? "已保存的计划：" + formatTime(saved, row.timezone) + " · " + row.timezone : "保存草稿后查看七日排程。";
@@ -623,9 +984,10 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
   }
   function updateDrillMode() {
     const once = fields.drill_mode.value === "ONCE";
-    element("drill-once-field").hidden = !once;
+    const immediate = remoteDrill() && fields.drill_immediate.checked;
+    element("drill-once-field").hidden = !once || immediate;
     fields.drill_once.disabled = !once;
-    fields.drill_once.required = once;
+    fields.drill_once.required = once && !immediate;
     element("drill-cron-field").hidden = once;
     fields.drill_cron.disabled = once;
   }
@@ -651,6 +1013,9 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
   }
   async function selectResource(resource, refresh = false) {
     if (busy || (!refresh && resourceId === resource.resource_id && view)) return;
+    if (resourceId !== resource.resource_id) {
+      resetHistory(); drillPage=1; reportsOnly=issuesOnly=false;
+    }
     resetProtection();
     resourceId = resource.resource_id;
     element("database-name").textContent = resource.display_name;
@@ -816,12 +1181,7 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     const resource = resources.find(item => item.resource_id === resourceId);
     if (resource) void selectResource(resource);
   });
-  element("backup-help-open").addEventListener("click", () => {
-    const oracle = view?.db_type === "ORACLE";
-    element("backup-help-oracle").hidden = !oracle;
-    element("backup-help-default").hidden = oracle;
-    backupHelpDrawer.showModal();
-  });
+  element("backup-help-open").addEventListener("click", () => backupHelpDrawer.showModal());
   element("backup-preflight-open").addEventListener("click", () => backupPreflightDrawer.showModal());
   element("backup-preflight-close").addEventListener("click", () => backupPreflightDrawer.close());
   element("backup-help-close").addEventListener("click", () => backupHelpDrawer.close());
@@ -911,10 +1271,9 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
   }
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    if (busy || !canEditPlan(section) || !view || !editing || needsSshBinding()) return;
+    if (busy || !canEditPlan(section) || !view || !editing) return;
     const message = element("form-message");
     message.textContent = "";
-    const ssh = section === "backup" && draftBackupTool === "RMAN_SSH";
     const invalid = form.querySelector("input:invalid, select:invalid, textarea:invalid");
     if (invalid) {
       message.textContent = invalidFieldMessage(invalid);
@@ -925,13 +1284,13 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     const value = name => fields[name].value;
     const read = name => {
       const entry = value(name).trim();
-      return !entry ? null : name.endsWith("_seconds") || name === "backup_parallelism" ? Number(entry) : entry;
+      return !entry ? null : name.endsWith("_seconds") || ["retention_days", "backup_parallelism"].includes(name) ? Number(entry) : entry;
     };
     const schedule = (timezone, cron, when = null) => cron || when ? {timezone, cron:cron || null, once_at:when?.toISOString() ?? null} : null;
     const manual = backupOnly && draftBackupTool === "RMAN_SCRIPT";
     const kind = backupOnly ? "backup" : "restore";
-    const username = manual || ssh ? "" : value(kind + "_username").trim();
-    const password = manual || ssh ? "" : value(kind + "_password");
+    const username = manual ? "" : value(kind + "_username").trim();
+    const password = manual ? "" : value(kind + "_password");
     if (Boolean(username) !== Boolean(password)) {
       message.textContent = "更新账号时，用户名与密码须同时填写。"; return;
     }
@@ -942,7 +1301,7 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
       const fullDraft = fullCycle.read();
       const full = backupCycleExpression(fullDraft, view.settings.backup_schedule?.cron);
       const incremental = backupCycleExpression(incrementalCycle.read(), view.settings.backup_incremental_schedule?.cron);
-      if (!manual && strategy !== "ROTATION" && !full && (ssh || strategy === "CRON" || fullDraft.frequency !== "NONE")) {
+      if (!manual && strategy !== "ROTATION" && !full && (strategy === "CRON" || fullDraft.frequency !== "NONE")) {
         message.textContent = "请完整选择全量备份周期。"; return;
       }
       if (strategy === "CRON" && !incremental) {
@@ -953,7 +1312,11 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
       const execution = Object.fromEntries(executionFields().map(([key, , numeric]) => [
         key, numeric ? Number(fields[key].value.trim()) : fields[key].value.trim(),
       ]));
-      settings.backup_execution = ssh ? view.settings.backup_execution : isOracleSource(draftBackupTool) ? {
+      settings.backup_execution = draftBackupTool === "RMAN_REMOTE" ? {
+        tool: draftBackupTool, root_connect_kind: value("root_connect_kind"),
+        root_connect_name: value("root_connect_name").trim() || null,
+        allow_cdb_backup: canSelectOracleScope() && value("oracle_backup_scope") === "DATABASE",
+      } : isOracleSource(draftBackupTool) ? {
         tool: draftBackupTool,
         oracle_sid: value("oracle_sid").trim() || null,
         allow_cdb_backup: canSelectOracleScope() && value("oracle_backup_scope") === "DATABASE",
@@ -971,7 +1334,15 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
       });
     } else {
       for (const name of drillFields) settings[name] = read(name);
-      const input = value("drill_mode") === "ONCE" ? value("drill_once").trim() : "";
+      if (remoteDrill()) {
+        settings.drill_destination_key = fields.drill_site.value;
+        settings.drill_immediate = fields.drill_immediate.checked;
+        settings.drill_rules = [...element("rules").querySelectorAll("input")].map(input=>({name:input.dataset.object,minimum_rows:input.valueAsNumber}));
+        if (!settings.drill_backup_id || !settings.drill_destination_key || (!settings.drill_immediate && !value("drill_once"))) {
+          message.textContent = "请选择备份集、已授权的就绪环境和执行时间。"; return;
+        }
+      }
+      const input = remoteDrill() && settings.drill_immediate ? new Date().toISOString() : value("drill_mode") === "ONCE" ? value("drill_once").trim() : "";
       const once = input ? new Date(input) : null;
       if (once && (!/(Z|[+-]\d{2}:\d{2})$/i.test(input) || !Number.isFinite(once.getTime()))) {
         message.textContent = "一次性演练时间须包含有效的时区偏移。"; return;
@@ -1011,6 +1382,36 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
       if (backupOnly) shell.toast(message.textContent, planDrawer);
     } finally { fields.backup_password.value = fields.restore_password.value = ""; busy = false; state(); }
   });
+  element("check").onclick = () => startOnce("CHECK");
+  element("full").onclick = () => startOnce("FULL");
+  async function startOnce(action) {
+    const blocked = activeBackup(), review = ["STOP_EVIDENCE", "REVIEW_STOP"].includes(action);
+    if (!view || busy || editing || !canEdit || (review ? blocked?.status !== "UNKNOWN" : blocked)) return;
+    const evidence = blocked?.stop_evidence_ref || element("evidence").value.trim();
+    if (review && !/^[A-Za-z0-9][A-Za-z0-9_.-]{2,95}$/.test(evidence)) {
+      shell.toast("请填写停止证据工单号（3 至 96 位字母、数字、点、横线或下划线）"); return;
+    }
+    const previous = view, id = resourceId;
+    const scope = view.db_type === "POSTGRESQL" ? "整个 PostgreSQL 实例" : view.db_type === "MYSQL"
+      ? "当前 MySQL 业务库" : view.settings.oracle_backup_scope === "PDB" ? "当前 PDB（含 CDB 级归档）" : "整个 Oracle 数据库（含所有 PDB）";
+    if (review && !await shell.confirmAction({title:"已核实外部备份进程已停止？",
+      message:"任务 " + blocked.run_id + "，停止证据 " + evidence + "。请独立核对工具进程、RMAN 作业和介质。复核通过后按失败结案，不标记备份成功。"})) return;
+    if (action === "FULL" && !await shell.confirmAction({
+      title: "立即全备：" + scope + "？", message: "将按已保存配置读取生产数据并写入备份仓库，会增加 I/O 负载。请确认授权范围和空间，不改变定时计划。",
+    })) return;
+    if (view !== previous || resourceId !== id || busy || editing) return;
+    busy = true; state();
+    element("message").textContent = "";
+    try {
+      const current = await request(url() + "/backup-schedule", {
+        method:"PUT", body:JSON.stringify({expected_revision:previous.revision, enabled:true, action, request_id:KBotAIOpsAuth.uuid7(),
+          ...(review ? {blocked_run_id:blocked.run_id, evidence_ref:evidence} : {})}),
+      });
+      if (view === previous && resourceId === id) { resetHistory(); assign(current); }
+    } catch (cause) {
+      if (resourceId === id) shell.toast(cause.message || "请刷新核实任务状态后再提交。");
+    } finally { busy = false; state(); }
+  }
   const changeSchedule = async kind => {
     if (busy || !canEdit || !view) return;
     const previous = view, id = resourceId, drill = kind === "drill";
@@ -1019,7 +1420,7 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     const label = drill ? "空库演练" : "定时备份";
     if (!await shell.confirmAction({
       title: enabled ? "预检并启用已保存的" + label + "？" : "停用" + label + "？",
-      message: enabled ? (drill ? "只使用已保存配置。未核验专用隔离空环境时，不会启用。"
+      message: enabled ? (drill ? `备份集：${view.settings.drill_backup_id || "按计划"}；目标：${view.settings.drill_destination_key}。仅在隔离空环境核验通过后执行。`
         : canSelectOracleScope() && view.settings.oracle_backup_scope === "DATABASE"
           ? (isOracleSource(view.settings.tool) ? "将备份整个 CDB，包含其他 PDB。预检通过后才会调度。"
             : "将备份整个 CDB，包含其他 PDB。只有 DBA 已为此资源授权整库备份且预检通过时才会调度。")
@@ -1050,12 +1451,12 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     } finally { busy = false; state(); }
   };
   window.setInterval(async () => {
-    if (view?.backup_preflight_status !== "PENDING" || readingPreflight || busy || editing || document.hidden) return;
+    if ((view?.backup_preflight_status !== "PENDING" && view?.drill_preflight_status !== "PENDING" && !["QUEUED", "RUNNING"].includes(activeBackup()?.status) && activeDrill()?.status!=="RUNNING" && !(view?.next_drill_at && Date.parse(view.next_drill_at)<Date.now()+60000)) || readingPreflight || busy || editing || document.hidden) return;
     const previous = view, id = resourceId;
     readingPreflight = true;
     try {
       const current = await request(url());
-      if (view === previous && id === resourceId && !busy && !editing && current.backup_preflight_status !== "PENDING") {
+      if (view === previous && id === resourceId && !busy && !editing) {
         assign(current);
         state();
       }

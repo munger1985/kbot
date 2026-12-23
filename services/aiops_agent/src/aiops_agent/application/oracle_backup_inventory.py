@@ -54,7 +54,7 @@ from v$backup_datafile d join v$backup_set s on d.set_stamp=s.set_stamp and d.se
 join v$backup_piece p on s.set_stamp=p.set_stamp and s.set_count=p.set_count
 where d.file#>0 and ({level_filter}) and p.status='A' and p.deleted='NO'
   and substr(p.handle, 1, length('{prefix}'))='{prefix}';"""
-    return f"""select distinct 'AIOPS_SET|' || s.recid || '|' || s.backup_type || '|' ||
+    query = f"""select distinct 'AIOPS_SET|' || s.recid || '|' || s.backup_type || '|' ||
        s.controlfile_included || '|' ||
        case when exists (select 1 from v$backup_spfile f where f.set_stamp=s.set_stamp and f.set_count=s.set_count)
             then 'YES' else 'NO' end || '|' ||
@@ -78,3 +78,5 @@ select 'AIOPS_DATAFILES|' || case
               and p.status='A' and p.deleted='NO' and substr(p.handle, 1, length('{prefix}'))='{prefix}'
           )
         ) {outside_scope} then 'YES' else 'NO' end from dual;{scn_query}"""
+    # 可选子句为空时不能留下空行，否则 SQL*Plus 默认会提前结束当前语句。
+    return "\n".join(line for line in query.splitlines() if line.strip())

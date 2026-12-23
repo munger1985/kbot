@@ -6,7 +6,7 @@ from platform_core.contracts.aiops.data_protection import ProtectionCheck, Prote
 TOOLS = {"ORACLE": "RMAN", "POSTGRESQL": "PGBACKREST", "MYSQL": "XTRABACKUP"}
 BACKUP_DATABASE_HELP = {
     "RMAN_SCRIPT": "以 Oracle 服务端非 root OS SYSBACKUP 用户执行生成的脚本。源库需 ARCHIVELOG 和 SPFILE；仅 PDB 还需本地 Undo。",
-    "RMAN_SSH": "受限入口以 Oracle 服务端非 root OS SYSBACKUP 用户运行。源库需 ARCHIVELOG 和 SPFILE；仅 PDB 还需本地 Undo。",
+    "RMAN_SSH": "原备份方式已停用，请重新配置客户端 RMAN。",
     "RMAN_REMOTE": "使用专用 SYSBACKUP 身份；目标为 PDB 时，填写 CDB Service Name 或 SID。源库需 ARCHIVELOG 和 SPFILE；仅备份 PDB 还需本地 Undo。",
     "PG_BASEBACKUP": "通过目标的 TCP 地址备份整实例。由 DBA 为专用账号授予 REPLICATION，按 AIOps 实际来源配置 pg_hba.conf 的物理复制规则；不需要 SUPERUSER。",
     "MYSQLDUMP": "仅导出目标中登记的业务库，使用 InnoDB 一致性快照。由 DBA 为 AIOps 实际来源授予目标库的 SELECT、SHOW VIEW、TRIGGER、EVENT 及例程定义读取权限。",
@@ -16,8 +16,8 @@ BACKUP_DATABASE_HELP = {
 }
 BACKUP_HOST_HELP = {
     "RMAN_SCRIPT": "使用 Oracle 服务端自带的 SQL*Plus 和 RMAN；执行后导入结果文件，不在 AIOps 配置 Oracle Home。",
-    "RMAN_SSH": "由 DBA 部署固定入口并限制 SSH 公钥用途。AIOps 固定校验 SSH 主机公钥，凭据只用于调用此入口。",
-    "RMAN_REMOTE": "由平台统一运行 SQL*Plus 和 RMAN 19c，不登记源端 Worker。产物写在 Oracle 服务端已授权的 DIRECTORY 对应路径。",
+    "RMAN_SSH": "请提供专用 SYSBACKUP 数据库身份和 Oracle 服务端备份目录。",
+    "RMAN_REMOTE": "由平台统一运行匹配版本的 SQL*Plus 和 RMAN，不登记源端 Worker。填写 Oracle 数据库进程可写的服务端绝对路径，Docker 使用容器内持久卷路径。无需创建 Oracle DIRECTORY 对象。",
     "PG_BASEBACKUP": "由平台执行端运行与 Target 同大版本的 PostgreSQL 客户端及 pg_verifybackup，无需登记源端 Worker。",
     "MYSQLDUMP": "由平台执行端运行与 Target 对应版本的 MySQL 客户端，无需访问源数据目录或登记源端 Worker。",
     "RMAN": "设置执行 Worker 和源实例标识。Worker 须以此 OS 用户运行，并能调用 SQL*Plus 和 RMAN。",
@@ -27,9 +27,9 @@ BACKUP_HOST_HELP = {
 RESTORE_DATABASE_HELP = {
     "RMAN_SCRIPT": "手动导入的结果只用于查看备份运行，不作为已独立验证的自动恢复演练证据。",
     "RMAN_SSH": "服务端 SSH 备份的产物尚未接入自动恢复演练。",
-    "RMAN_REMOTE": "远程 RMAN 产物暂不接入自动恢复演练；现有演练不会自动套用本机路径。",
-    "PG_BASEBACKUP": "远程整实例备份尚未接入自动恢复演练，不会套用 pgBackRest 恢复模板。",
-    "MYSQLDUMP": "远程单库逻辑备份尚未接入自动恢复演练，不会套用 XtraBackup 物理恢复模板。",
+    "RMAN_REMOTE": "只允许有只读介质内容摘要的整库备份，使用独立 NOMOUNT 辅助实例和演练凭据。",
+    "PG_BASEBACKUP": "使用空 PGDATA 和匹配版本，重新校验清单与 WAL，仅通过本机 socket 验证。",
+    "MYSQLDUMP": "只在独立空目录初始化一次性实例，导入指定单库并验证业务表。",
     "RMAN": "仅接受独立 NOMOUNT 辅助实例密码文件内的 SYSBACKUP，能在本机执行辅助恢复及读取状态；不使用源库身份。",
     "PGBACKREST": "恢复后使用备份内已有的验证角色，通过本机 socket 和 SCRAM 认证连接验证库，读取恢复状态、执行 pg_control_checkpoint() 并读取已选验证表。",
     "XTRABACKUP": "恢复后使用备份内已有的验证账号，通过本机 socket 登录；需要查看实例状态、验证库目录和已选验证表，不使用生产复制权限。",
