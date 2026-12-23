@@ -107,6 +107,28 @@ def test_mysql84_schema_restriction_overrides_reported_global_access():
     assert _mysql_grants(grants, "business_db", version="8.4") == ("MYSQL_BACKUP_SELECT",)
 
 
+@pytest.mark.asyncio
+async def test_mysql84_preflight_preserves_literal_underscore_in_schema_grant():
+    async def probe(executable, args, *, env):
+        if executable == "dump":
+            assert "--no-data" in args
+            return 0, "", ""
+        schema = r"business\_db" if "--raw" in args else r"business\\_db"
+        return 0, (
+            "8.4.11\t01234567-89ab-cdef-0123-456789abcdef\t0\t0\t1\t1\n"
+            f"GRANT SELECT, SHOW VIEW, EVENT, TRIGGER ON `{schema}`.* TO account\n"
+            "GRANT SHOW_ROUTINE ON *.* TO account\n"
+        ), ""
+
+    backend = _adapter()
+    backend._probe = AsyncMock(side_effect=probe)
+    issues, identity, _ = await backend._mysql_checks(
+        {"mysql": "client", "mysqldump": "dump"}, (), {}, "business_db", expected_version="8.4",
+    )
+    assert not issues and identity["database"] == "business_db"
+    assert backend._probe.await_count == 2
+
+
 @pytest.mark.parametrize(("tool", "expected", "out", "allowed"), [
     ("PG_BASEBACKUP", "17", "pg_basebackup (PostgreSQL) 17.6", True),
     ("PG_BASEBACKUP", "18", "pg_verifybackup (PostgreSQL) 18.1", True),

@@ -358,7 +358,8 @@ class NetworkBackupBackend:
                  f"WHERE schema_name='{database}'), "
                  "EXISTS (SELECT 1 FROM information_schema.schemata "
                  f"WHERE BINARY schema_name NOT IN ({exclusive_schemas})); SHOW GRANTS;")
-        rc, output, err = await self._probe(tools["mysql"], (*args, "-NB", "-e", query), env=env)
+        # 保留 SHOW GRANTS 中授权范围的原始反斜杠，避免批处理输出重复转义库名中的下划线。
+        rc, output, err = await self._probe(tools["mysql"], (*args, "-NB", "--raw", "-e", query), env=env)
         rows = output.splitlines()
         facts = rows[0].split("\t") if rows else []
         if rc or len(facts) != 6:
