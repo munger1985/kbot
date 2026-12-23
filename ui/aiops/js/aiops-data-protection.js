@@ -48,7 +48,6 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     fields.oracle_sid.disabled = !oracle;
     element("oracle-mode-note").textContent = manual ? "由 DBA 在 Oracle 服务器或容器中执行脚本，执行后可导入结果。"
       : "由 AIOps 按周期调用 DBA 登记的受限 SSH 入口。";
-    element("remote-mode").hidden = !remote || oracle;
     element("backup-warehouse-title").textContent = oracle ? "备份仓库" : "仓库与身份";
     for (const id of ["backup-user-field", "backup-password-field", "backup-identity-note"]) {
       element(id).hidden = oracle;
@@ -66,17 +65,16 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
       element(id).hidden = manual;
       fields[name].disabled = manual;
     }
+    const toolNote = element("tool-note");
+    toolNote.hidden = remote && !oracle;
     if (oracle) {
-      element("tool-note").textContent = "填写 Oracle 服务端或容器内已准备好的绝对目录。";
+      toolNote.textContent = "填写 Oracle 服务端或容器内已准备好的绝对目录。";
     } else if (remote) {
-      const tool = draftBackupTool === "PG_BASEBACKUP"
-        ? `PostgreSQL ${view.db_version ?? ""} 整实例物理全备（pg_basebackup / pg_verifybackup）`
-        : `MySQL ${view.db_version ?? ""} 单库逻辑全备（mysqldump）`;
-      element("tool-note").textContent = tool + "。默认使用平台备份仓库，无需填写目录。";
+      toolNote.textContent = "";
     } else {
-      element("tool-note").textContent = view.backup_template_key
+      toolNote.textContent = view.backup_template_key
         ? "工具要求：" + view.backup_tool_requirement + " · 内置预设 " + view.backup_template_key + " v" + view.backup_template_version
-        : "业务系统登记的数据库版本暂无备份预设，不能启用定时备份。";
+        : "登记版本暂无内置预设，不能启用定时备份。";
     }
   }
   const canSelectOracleScope = () => view?.db_type === "ORACLE" && view.oracle_container_scope === "PDB";
@@ -124,6 +122,7 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     assignExecution(null);
     updateBackupMethod();
     updateOracleScope();
+    state();
   }
   element("use-remote").addEventListener("click", selectNetworkBackup);
   fields.oracle_mode.addEventListener("change", () => {
@@ -182,7 +181,9 @@ import { mountBackupCyclePicker } from "./backup-schedule-picker.js?v=20261125_b
     for (const group of form.querySelectorAll("[data-editor]")) {
       const mode = group.dataset.backupMode;
       group.hidden = group.dataset.editor !== section || (mode === "oracle" && !view?.oracle_source_backup_available)
-        || (mode === "scheduled" && draftBackupTool === "RMAN_SCRIPT") || (mode === "execution-config" && draftBackupTool === "RMAN_SSH");
+        || (mode === "scheduled" && draftBackupTool === "RMAN_SCRIPT")
+        || (mode === "execution-location" && isNetworkBackup(draftBackupTool))
+        || (mode === "execution-config" && draftBackupTool === "RMAN_SSH");
       group.disabled = group.hidden || !editing || busy || !canEditPlan(section);
     }
     for (const nav of ["area", "tabs"]) {

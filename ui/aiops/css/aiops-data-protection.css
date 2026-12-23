@@ -50,6 +50,7 @@
 .protection-context h2, .protection-section-head :is(h3,h4) { margin: 0; }
 .protection-section-title { display: flex; align-items: center; gap: var(--space-1, 4px); }
 body.aiops-static-page dialog.protection-help-drawer { width: min(580px, 100vw); }
+body.aiops-static-page dialog#protection-plan-drawer { width: min(700px, calc(100vw - 24px)); }
 .protection-context p, .protection-section-head p { margin: 4px 0 0; color: var(--muted); }
 .protection-nav { display: flex; flex-wrap: wrap; gap: 12px; padding: 0 20px; border-bottom: 1px solid var(--line); }
 .protection-nav button { border: 0; border-bottom: 3px solid transparent; padding: 9px 4px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }

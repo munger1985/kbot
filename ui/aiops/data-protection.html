@@ -5,7 +5,7 @@
   <title>数据保护</title>
   <link rel="stylesheet" href="./css/aiops.css?v=20261020_3"><link rel="stylesheet" href="./css/aiops-forms.css">
   <link rel="stylesheet" href="./css/ammolite-shared.css?v=20261211_clean_navigation"><link rel="stylesheet" href="./css/alignment.css?v=20261110_release1">
-  <link rel="stylesheet" href="./css/aiops-data-protection.css?v=20261201_ssh_fields">
+  <link rel="stylesheet" href="./css/aiops-data-protection.css?v=20261223_plan_drawer_width">
   <link rel="stylesheet" href="../shared/help-icon.css?v=20261125">
   <link rel="stylesheet" href="../shared/time-picker.css?v=20261102_1">
 </head>
@@ -126,10 +126,9 @@
         <p id="protection-rotation-hint" hidden>每轮首日全量，其余天增量，跨月连续计算。例如 3 天一轮：1 天全量、2 天增量。</p>
         <p id="protection-baseline-hint" hidden>缺少本次增量对应的已校验全量时，不会自动改跑全量。</p>
       </fieldset>
-      <fieldset data-editor="backup" data-backup-mode="execution-config"><legend id="protection-execution-title">备份执行位置</legend>
+      <fieldset data-editor="backup" data-backup-mode="execution-location"><legend id="protection-execution-title">备份执行位置</legend>
         <p id="protection-oracle-source-note" hidden>AIOps 自动核对 Target 和执行端的数据库身份。</p>
         <label id="protection-oracle-source-settings" class="control-field" hidden>Oracle SID（选填） <input name="oracle_sid" placeholder="默认使用执行环境的 ORACLE_SID"></label>
-        <p id="protection-remote-mode" hidden>通过登记的目标地址远程备份，由 AIOps 执行。无需填写源数据目录、套接字或 Worker。</p>
         <button type="button" class="secondary-button" id="protection-use-remote" hidden>改用远程备份</button>
         <label class="control-field" id="protection-local-worker">执行位置 <select name="backup_worker_id"></select></label>
         <p id="protection-no-workers" hidden>暂无可用的备份 Worker。请联系管理员注册并启动后刷新页面。</p>
@@ -209,6 +208,6 @@
     <div id="protection-backup-help-default"><p>备份按所选时区执行。按数据库引擎填写 DBA 准备的备份目录，或 pgBackRest stanza（沿用已配置的 repo1）。</p><p>备份凭据与演练账号独立；留空保留现值。保存草稿不会启动备份，预检通过后才调度。</p></div>
   </div>
 </dialog>
-<script src="../runtime-config.js"></script><script src="./js/aiops-auth.js"></script><script src="./js/aiops-shell.js?v=20261211_clean_navigation"></script><script type="module" src="./js/aiops-data-protection.js?v=20261202_backup_storage"></script>
+<script src="../runtime-config.js"></script><script src="./js/aiops-auth.js"></script><script src="./js/aiops-shell.js?v=20261211_clean_navigation"></script><script type="module" src="./js/aiops-data-protection.js?v=20261223_plan_drawer_content"></script>
 </body>
 </html>
