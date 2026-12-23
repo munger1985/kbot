@@ -5,7 +5,7 @@
   <title>数据保护</title>
   <link rel="stylesheet" href="./css/aiops.css?v=20261020_3"><link rel="stylesheet" href="./css/aiops-forms.css">
   <link rel="stylesheet" href="./css/ammolite-shared.css?v=20261211_clean_navigation"><link rel="stylesheet" href="./css/alignment.css?v=20261110_release1">
-  <link rel="stylesheet" href="./css/aiops-data-protection.css?v=20261223_plan_drawer_width">
+  <link rel="stylesheet" href="./css/aiops-data-protection.css?v=20261223_protection_drawers">
   <link rel="stylesheet" href="../shared/help-icon.css?v=20261125">
   <link rel="stylesheet" href="../shared/time-picker.css?v=20261102_1">
 </head>
@@ -176,7 +176,7 @@
   </div>
   </div>
 </main>
-<dialog id="protection-plan-drawer" class="reference-drawer admin-drawer admin-drawer-sectioned protection-help-drawer" aria-labelledby="protection-plan-title">
+<dialog id="protection-plan-drawer" class="reference-drawer admin-drawer admin-drawer-sectioned protection-drawer" aria-labelledby="protection-plan-title">
   <header class="admin-drawer-header"><div><h2 id="protection-plan-title"></h2><p id="protection-plan-database"></p></div>
     <button id="protection-close-plan" class="icon-button" type="button" aria-label="关闭">×</button>
   </header>
@@ -187,7 +187,7 @@
     <button id="protection-save" class="primary-button" form="protection-form" type="submit">保存草稿</button>
   </footer>
 </dialog>
-<dialog id="protection-backup-preflight" class="reference-drawer admin-drawer admin-drawer-sectioned protection-help-drawer" aria-labelledby="protection-backup-preflight-title">
+<dialog id="protection-backup-preflight" class="reference-drawer admin-drawer admin-drawer-sectioned protection-drawer" aria-labelledby="protection-backup-preflight-title">
   <header class="admin-drawer-header">
     <div><h2 id="protection-backup-preflight-title">备份预检结果</h2><p id="protection-backup-preflight-database"></p></div>
     <button id="protection-backup-preflight-close" class="icon-button" type="button" aria-label="关闭">×</button>
@@ -197,11 +197,11 @@
     <input id="protection-oracle-discovery-file" type="file" accept=".json,application/json" hidden>
   </div>
 </dialog>
-<dialog id="protection-run-detail" class="reference-drawer admin-drawer admin-drawer-sectioned protection-help-drawer" aria-labelledby="protection-run-title">
+<dialog id="protection-run-detail" class="reference-drawer admin-drawer admin-drawer-sectioned protection-drawer" aria-labelledby="protection-run-title">
   <header class="admin-drawer-header"><h2 id="protection-run-title">备份运行结果</h2><button id="protection-run-close" class="icon-button" type="button" aria-label="关闭">×</button></header>
   <div class="admin-drawer-body admin-drawer-content"><dl id="protection-run-facts" class="protection-facts"></dl><p id="protection-run-verification" hidden>已校验备份产物，不代表已通过恢复演练。</p></div>
 </dialog>
-<dialog id="protection-backup-help" class="reference-drawer admin-drawer admin-drawer-sectioned protection-help-drawer" aria-labelledby="protection-backup-help-title">
+<dialog id="protection-backup-help" class="reference-drawer admin-drawer admin-drawer-sectioned protection-drawer protection-drawer-wide" aria-labelledby="protection-backup-help-title">
   <header class="admin-drawer-header"><h2 id="protection-backup-help-title">备份计划填写说明</h2><button id="protection-backup-help-close" class="icon-button" type="button" aria-label="关闭">×</button></header>
   <div class="admin-drawer-body admin-drawer-content">
     <div id="protection-backup-help-oracle" hidden><p>生成脚本：在 Oracle 端以 OS SYSBACKUP 用户执行，完成后导入 JSON 结果。下载不等于备份成功。</p><p>SSH 定时执行：先在业务系统的数据库资源保存 SSH 配置。由 DBA 安装受限入口后，在此安排周期并预检启用。</p><p>两种方式都使用服务端自带 RMAN，备份目录以 Oracle 执行环境看到的路径为准。</p></div>

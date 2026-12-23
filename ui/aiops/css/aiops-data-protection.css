@@ -49,8 +49,8 @@
 .protection-context, .protection-section-head, .protection-page-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .protection-context h2, .protection-section-head :is(h3,h4) { margin: 0; }
 .protection-section-title { display: flex; align-items: center; gap: var(--space-1, 4px); }
-body.aiops-static-page dialog.protection-help-drawer { width: min(580px, 100vw); }
-body.aiops-static-page dialog#protection-plan-drawer { width: min(700px, calc(100vw - 24px)); }
+body.aiops-static-page dialog.protection-drawer { width: min(700px, calc(100vw - 24px)); }
+body.aiops-static-page dialog.protection-drawer-wide { width: min(1120px, calc(100vw - 24px)); }
 .protection-context p, .protection-section-head p { margin: 4px 0 0; color: var(--muted); }
 .protection-nav { display: flex; flex-wrap: wrap; gap: 12px; padding: 0 20px; border-bottom: 1px solid var(--line); }
 .protection-nav button { border: 0; border-bottom: 3px solid transparent; padding: 9px 4px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
@@ -73,8 +73,8 @@ body.aiops-static-page dialog#protection-plan-drawer { width: min(700px, calc(10
 .protection-save-error:empty { display: none; }
 .protection-backup-overview { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .protection-backup-overview .protection-facts { flex: 1 1 430px; margin: 0; }
-.protection-help-drawer .admin-drawer-footer { justify-content: flex-end; }
-.protection-help-drawer .admin-drawer-header p { margin: 4px 0 0; color: var(--muted); }
+.protection-drawer .admin-drawer-footer { justify-content: flex-end; }
+.protection-drawer .admin-drawer-header p { margin: 4px 0 0; color: var(--muted); }
 .protection-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 14px; padding: 14px 0; margin: 14px 0; border-block: 1px solid var(--line); }
 .protection-facts dt { color: var(--muted); }
 .protection-facts dd { margin: 3px 0 0; font-weight: 650; overflow-wrap: anywhere; }
