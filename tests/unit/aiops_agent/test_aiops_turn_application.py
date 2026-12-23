@@ -1356,6 +1356,12 @@ class ConversationTurnApplicationTest(unittest.IsolatedAsyncioTestCase):
             str(uow.situation.situation_id),
             uow.outbox.rows[0].payload_json["source_situation_id"],
         )
+        self.assertEqual(
+            [str(uow.resource.resource_id)], conversation.context_hint_json["resource_ids"],
+        )
+        self.assertEqual(
+            str(uow.target.target_id), uow.outbox.rows[0].payload_json["focused_target_id"],
+        )
         created_payload = dict(uow.outbox.rows[0].payload_json)
         await TurnQueueService(uow_factory=lambda: uow).accept_created(
             created_payload

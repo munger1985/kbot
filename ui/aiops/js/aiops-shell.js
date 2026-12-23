@@ -27,13 +27,13 @@
   const navigationGroups = [
     ["operations-work", "运维工作", "data", [
       ["dashboard", "运维总览"], ["monitoring", "实时监控"], ["situations", "告警诊断"],
-      ["inspections", "数据库巡检"], ["data-protection", "数据保护"], ["recovery-drills", "恢复演练"],
+      ["inspections", "数据库巡检"], ["data-protection", "数据保护"],
     ]],
     ["knowledge-assets", "知识资产", "knowledge", [
       ["knowledge-search", "资料检索"], ["cases", "诊断案例库"], ["operations-knowledge", "运维资料库"],
     ]],
     ["configuration-governance", "配置与治理", "settings", [
-      ["business-systems", "业务系统"], ["diagnostic-sources", "监控源"], ["responsibility-groups", "责任组"], ["knowledge-bases", "运维知识库"], ["agents", "Agent 管理"], ["report-templates", "模板中心"], ["runs", "运行记录"], ["notification-channels", "通知渠道"], ["notification-delivery", "通知投递"],
+      ["business-systems", "业务系统"], ["diagnostic-sources", "监控源"], ["responsibility-groups", "责任组"], ["knowledge-bases", "运维知识库"], ["agents", "Agent 管理"], ["report-templates", "模板中心"], ["runs", "运行记录"],
     ]],
   ];
   const navigationSections = [
@@ -44,7 +44,7 @@
   ];
   const pageIcons = {
     dashboard: "overview", monitoring: "data", situations: "audit", inspections: "data",
-    "recovery-drills": "audit", "data-protection": "audit", reports: "knowledge", cases: "knowledge", "operations-knowledge": "knowledge", "knowledge-search": "search",
+    "data-protection": "audit", reports: "knowledge", cases: "knowledge", "operations-knowledge": "knowledge", "knowledge-search": "search",
     "business-systems": "models", "diagnostic-sources": "data", "responsibility-groups": "users",
     "knowledge-bases": "knowledge", agents: "agents", "report-templates": "knowledge", runs: "data",
   };
@@ -149,7 +149,10 @@
       const active = id === currentNavigation;
       return `<section class="business-nav-direct" aria-label="${label}"><a class="nav-item business-nav-item${active ? " business-route-active" : ""}" href="./${id}.html" ${id === selectedPage ? 'aria-current="page"' : active ? 'aria-current="location"' : ""}><span class="nav-item-icon">${icon(itemIcon)}</span><span class="nav-item-label">${label}</span></a></section>`;
     }).join("");
-    return `<header class="business-app-topbar"><a class="brand" href="../index.html"><span class="brand-mark">K</span><span class="brand-name">KBot</span><span class="brand-divider"></span><span class="brand-context">AIOps</span></a><button id="ops-nav-trigger" class="icon-button nav-trigger business-nav-trigger" type="button" aria-label="打开 App 导航" aria-controls="business-app-navigation" aria-expanded="false">☰</button><div class="business-context-cluster"><div class="business-context-control ops-current-domain"><span class="business-context-icon">${icon("domains")}</span><span class="business-context-copy"><small>业务空间</small><strong id="ops-domain">${escape(access.domain_name?.trim() || "名称暂不可用")}</strong></span><span class="business-context-action is-static">当前</span></div></div><div class="topbar-actions business-topbar-actions"><div class="account-menu"><button id="ops-account-toggle" class="account-button" type="button" aria-expanded="false" aria-haspopup="menu"><span class="avatar">我</span><span id="ops-user">我的账户</span><span class="muted">⌄</span></button><div id="ops-account-menu" class="account-menu-popover" role="menu" aria-label="账户菜单" hidden><a class="account-menu-item" role="menuitem" href="./notification-settings.html">我的通知设置</a><button id="ops-logout" class="account-menu-item account-menu-item-danger" type="button" role="menuitem">退出登录</button></div></div></div></header><div id="ops-shell-layout" class="business-app-layout"><button id="ops-nav-scrim" class="shell-nav-scrim business-nav-scrim" type="button" aria-label="关闭 App 导航" hidden></button><aside id="business-app-navigation" class="business-app-sidebar" aria-label="App 功能导航"><nav>${pinned}${navigation}</nav><div class="nav-footer business-app-nav-footer"><span class="business-app-nav-footer-mark">A</span><span><strong>AIOps</strong><small>Agent-native App</small></span></div></aside><div id="ops-shell-content" class="business-app-content"></div></div>`;
+    const notificationLinks = [["notification-channels", "通知渠道"], ["notification-delivery", "通知投递"]]
+      .filter(([id]) => canVisitPage(id, access))
+      .map(([id, label]) => `<a class="account-menu-item" role="menuitem" href="./${id}.html">${label}</a>`).join("");
+    return `<header class="business-app-topbar"><a class="brand" href="../index.html"><span class="brand-mark">K</span><span class="brand-name">KBot</span><span class="brand-divider"></span><span class="brand-context">AIOps</span></a><button id="ops-nav-trigger" class="icon-button nav-trigger business-nav-trigger" type="button" aria-label="打开 App 导航" aria-controls="business-app-navigation" aria-expanded="false">☰</button><div class="business-context-cluster"><div class="business-context-control ops-current-domain"><span class="business-context-icon">${icon("domains")}</span><span class="business-context-copy"><small>业务空间</small><strong id="ops-domain">${escape(access.domain_name?.trim() || "名称暂不可用")}</strong></span><span class="business-context-action is-static">当前</span></div></div><div class="topbar-actions business-topbar-actions"><div class="account-menu"><button id="ops-account-toggle" class="account-button" type="button" aria-expanded="false" aria-haspopup="menu"><span class="avatar">我</span><span id="ops-user">我的账户</span><span class="muted">⌄</span></button><div id="ops-account-menu" class="account-menu-popover" role="menu" aria-label="账户菜单" hidden><a class="account-menu-item" role="menuitem" href="./notification-settings.html">我的通知设置</a>${notificationLinks}<button id="ops-logout" class="account-menu-item account-menu-item-danger" type="button" role="menuitem">退出登录</button></div></div></div></header><div id="ops-shell-layout" class="business-app-layout"><button id="ops-nav-scrim" class="shell-nav-scrim business-nav-scrim" type="button" aria-label="关闭 App 导航" hidden></button><aside id="business-app-navigation" class="business-app-sidebar" aria-label="App 功能导航"><nav>${pinned}${navigation}</nav><div class="nav-footer business-app-nav-footer"><span class="business-app-nav-footer-mark">A</span><span><strong>AIOps</strong><small>Agent-native App</small></span></div></aside><div id="ops-shell-content" class="business-app-content"></div></div>`;
   }
   function bindNavigationGroups() {
     const groups = [...document.querySelectorAll(".business-nav-group")];

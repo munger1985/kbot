@@ -1,5 +1,7 @@
 # KBot 4.0 部署指南
 
+> 数据保护（开发中）：计划按数据库类型独立部署备份 Worker，恢复仅在隔离空环境执行。当前安装包不含这些独立镜像。详见[容器部署架构与现有配置](../../scripts/deployment/aiops_data_protection/README.md)。
+
 ## 前置条件
 
 - Linux x86_64；
@@ -300,6 +302,29 @@ KBot 与其他使用 `platform_core`、`agent_runtime` 等相同 Import 名的�
 生产使用外部 Secret 时设置 `KBOT_SKIP_LOCAL_ENV_INIT=1`。
 
 ## 配置与 Secret
+
+### Oracle RMAN 初始化（可选）
+
+使用 Oracle 19c 或 26ai 自动备份时，在安装输入 `deployment.ini` 中设置以下全局配置，部署时写入 AIOps Worker 使用的运行时 TOML。INI 路径不加引号，直接编辑 TOML 时须给路径加双引号。
+
+```ini
+[aiops.network_backup]
+oracle19_home = /opt/oracle/client19
+oracle26_home = /opt/oracle/client26
+oracle_permit_cdb_from_pdb = false
+```
+
+`oracle19_home`、`oracle26_home` 分别是执行端 19c、26ai 完整 Oracle Client 的默认目录，须包含 SQL*Plus 和 RMAN，默认要求目录树及父目录由 root 持有且不可由组或其他用户写入。客户端需另行准备。开关默认关闭；仅经 DBA 批准才改为 `true`，对共用配置的所有 PDB 资源生效。计划仍须明确选择整个 CDB 并确认授权，不会自动扩大备份范围。
+
+Worker 按目标数据库版本选择客户端，不在两个版本间回退。19c 和 26ai 可安装在同一开发机的不同 Oracle Home，分别提供 `bin/sqlplus`、`bin/rman` 和 `lib`。26ai 客户端可能显示 `Release 23.0` 和完整的 `Version 23.26.x`，不能只凭 `Release 23` 判断。只安装 19c 时可继续备份 19c；26ai 计划在缺少匹配工具时会停在预检。修改路径后重启对应 Worker，无需重新初始化数据库。
+
+备份目录在计划中填写 Oracle 数据库进程可写的绝对路径（Docker 使用数据库容器内持久卷），不创建 Oracle DIRECTORY 对象。恢复演练只允许使用隔离空环境。
+
+源码开发环境对应 `configuration/kbot.toml` 的同名节。
+
+仅限本机开发：在运行时 TOML 的 `[aiops.network_backup]` 下显式设置 `oracle_allow_dev_user_home = true`（默认 `false`），可使用当前非 root Worker 账号安装的客户端。仅对对应版本的 `oracle19_home` 或 `oracle26_home` 生效；其他计划路径仍按 root 整树校验。检查父目录、工具、动态库和网络配置等运行依赖，不要求安装器、文档和静态归档只读。运行依赖不得由组或其他用户写入，库别名仅限同目录。此模式信任该开发账号，不适用于共享或生产环境。非开发环境启用时配置校验失败。
+
+### 通用配置
 
 复制唯一配置样例：
 

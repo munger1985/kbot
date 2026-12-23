@@ -255,6 +255,7 @@ class _PlanningUow:
             trust_level="MODEL_INFERENCE",
         )
         self.source_run = SimpleNamespace(
+            target_id=self.target.target_id,
             ops_run_id=uuid7(),
             domain_id=7,
             final_artifact_id=self.source_artifact.artifact_id,
@@ -2090,6 +2091,7 @@ class InvestigationFailureProjectionTest(unittest.IsolatedAsyncioTestCase):
         uow.run.plan_snapshot_json["source_run_id"] = str(
             uow.source_run.ops_run_id
         )
+        uow.run.plan_snapshot_json["source_situation_id"] = str(uow.situation.situation_id)
         registry = PlaybookRegistry.load(
             allowed_tools=frozenset(
                 (item.definition.tool_id, item.definition.version)
@@ -2118,6 +2120,8 @@ class InvestigationFailureProjectionTest(unittest.IsolatedAsyncioTestCase):
             if item.artifact_key == "turn-source-run-evidence:1"
         )
         self.assertEqual("SOURCE_RUN_EVIDENCE.v1", inherited.schema_version)
+        self.assertEqual(str(uow.situation.situation_id), inherited.payload_json["source_situation_id"])
+        self.assertEqual(uow.situation.title, inherited.payload_json["situation_context"]["title"])
         self.assertEqual(
             {"USER_PROVIDED", "CONTEXT"},
             {item.evidence_role for item in uow.evidence},

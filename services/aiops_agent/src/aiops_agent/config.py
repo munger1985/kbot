@@ -43,6 +43,8 @@ class AIOpsWorkerConfig(ServiceConfig):
     worker_id: str = Field(
         default="aiops-worker-local", min_length=1, max_length=256
     )
+    network_backup_only: bool = Field(default=False, strict=True)
+    network_backup_enabled: bool = Field(default=True, strict=True)
     protection_backup_only: bool = Field(default=False, strict=True)
     concurrency: int = Field(default=4, ge=1, le=64)
     claim_interval_seconds: float = Field(default=2.0, ge=0.1, le=60)
@@ -322,7 +324,12 @@ class NetworkBackupEnvironment(BaseModel):
     postgresql18_bin: _LocalBackupPath | None = "/usr/lib/postgresql/18/bin"
     mysql_bin: _LocalBackupPath | None = "/opt/mysql57/bin"
     mysql84_bin: _LocalBackupPath | None = "/opt/mysql84/bin"
+    oracle19_home: _LocalBackupPath = "/opt/oracle/client19"
+    oracle26_home: _LocalBackupPath = "/opt/oracle/client26"
+    minimum_free_bytes: int = Field(default=1, ge=1)
+    oracle_media_root: _LocalBackupPath | None = None
     oracle_tns_admin: _LocalBackupPath | None = None
+    oracle_allow_dev_user_home: bool = Field(default=False, strict=True)
     oracle_permit_cdb_from_pdb: bool = Field(default=False, strict=True)
 
     def client_bin(self, tool: str, version: str) -> str | None:
@@ -351,14 +358,14 @@ class _AIOpsLocalDrillConfig(BaseModel):
 
 
 class AIOpsLocalOracleDrillConfig(_AIOpsLocalDrillConfig):
-    tool: Literal["RMAN"]
+    tool: Literal["RMAN", "RMAN_REMOTE"]
     oracle_home: _LocalBackupPath
     oracle_sid: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
     auxiliary_database: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,7}$")
 
 
 class AIOpsLocalPostgreSQLDrillConfig(_AIOpsLocalDrillConfig):
-    tool: Literal["PGBACKREST"]
+    tool: Literal["PGBACKREST", "PG_BASEBACKUP"]
     executable: _LocalBackupPath
     postgres_bin: _LocalBackupPath
     system_identifier: str = Field(pattern=r"^[1-9][0-9]{0,19}$")
@@ -366,7 +373,7 @@ class AIOpsLocalPostgreSQLDrillConfig(_AIOpsLocalDrillConfig):
 
 
 class AIOpsLocalMySQLDrillConfig(_AIOpsLocalDrillConfig):
-    tool: Literal["XTRABACKUP"]
+    tool: Literal["XTRABACKUP", "MYSQLDUMP"]
     executable: _LocalBackupPath
     mysqld_executable: _LocalBackupPath
     server_id: int = Field(gt=0, le=4294967295)
@@ -406,6 +413,8 @@ class AIOpsSettings(Settings):
 
     @model_validator(mode="after")
     def validate_aiops_safety(self) -> "AIOpsSettings":
+        if self.network_backup.oracle_allow_dev_user_home and not self.is_development():
+            raise ValueError("oracle_allow_dev_user_home 仅限开发环境")
         if self.worker.heartbeat_seconds * 2 >= self.worker.lease_seconds:
             raise ValueError("AIOps Worker heartbeat 必须小于 lease 的一半")
         if self.api.service_name == self.executor.service_name:

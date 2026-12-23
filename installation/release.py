@@ -1232,6 +1232,11 @@ def deployment_values(
         "enabled_apps": enabled_apps,
         "observability_enabled": observability_enabled,
         "observability_sections": observability_sections,
+        "oracle19_home": parser.get("aiops.network_backup", "oracle19_home", fallback="/opt/oracle/client19").strip(),
+        "oracle26_home": parser.get("aiops.network_backup", "oracle26_home", fallback="/opt/oracle/client26").strip(),
+        "oracle_permit_cdb_from_pdb": parser.getboolean(
+            "aiops.network_backup", "oracle_permit_cdb_from_pdb", fallback=False
+        ),
         "aiops_agent_execution_enabled": parser.getboolean(
             "aiops", "agent_execution_enabled", fallback=False
         ),
@@ -1331,6 +1336,11 @@ def render_runtime_toml(topology: dict[str, Any], values: dict[str, Any]) -> str
         "agent_execution_enabled = "
         + str(values["aiops_agent_execution_enabled"]).lower(),
         "mutation_enabled = " + str(values["aiops_mutation_enabled"]).lower(),
+        "",
+        "[aiops.network_backup]",
+        "oracle19_home = " + toml_string(values["oracle19_home"]),
+        "oracle26_home = " + toml_string(values["oracle26_home"]),
+        "oracle_permit_cdb_from_pdb = " + str(values["oracle_permit_cdb_from_pdb"]).lower(),
         "",
         "[endpoints]",
     ]

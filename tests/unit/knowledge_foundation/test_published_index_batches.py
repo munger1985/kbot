@@ -178,6 +178,10 @@ async def test_image_maxsim_matches_reference_across_tiles(similarity):
     expected = vector_score(request, document)
     assert expected < 0
     assert await score(document) == pytest.approx(expected, rel=1e-12, abs=1e-12)
+    from unittest.mock import patch
+    with patch("knowledge_retrieval_app.adapters.knowledge_maxsim.np.einsum",
+               side_effect=AssertionError("重复投影不应再次执行矩阵乘法")):
+        assert await score(document) == pytest.approx(expected, rel=1e-12, abs=1e-12)
     wrong_space = replace(document, matrix=replace(document.matrix, space_id="wrong-space"))
     with pytest.raises(AlgorithmError) as error:
         await score(wrong_space)

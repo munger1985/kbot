@@ -21,6 +21,7 @@ from .selection import (CandidateTargetMatch, CoverageTarget, EvidenceGroup, Mat
 
 _TEXT = {ContentKind.PARAGRAPH, ContentKind.SECTION, ContentKind.CAPTION, ContentKind.LIST_ITEM,
          ContentKind.TABLE_ROW, ContentKind.CODE, ContentKind.FORMULA, ContentKind.FOOTNOTE}
+_IMAGE_OUTPUT_TYPES = frozenset({"FIGURE", "PHOTO", "PAGE", "REGION"})
 
 
 class RetrievalEngine:
@@ -91,8 +92,14 @@ class RetrievalEngine:
                     statuses.append(ChannelStatus(channel.channel_key, channel.required,
                                                    "PARTIAL" if ranked.status_reason else "COMPLETE", ranked.status_reason,
                                                    ranked.approximate, ranked.exhausted))
-            fused = reciprocal_rank_fusion(tuple(channels), weights={c.channel_key: c.weight for c in profile.channels
-                if any(r.channel_key == c.channel_key for r in channels)}, constant=profile.rrf_constant)
+            weights = {c.channel_key: c.weight for c in profile.channels}
+
+            def fuse(selected):
+                return reciprocal_rank_fusion(tuple(selected),
+                    weights={c.channel_key: weights[c.channel_key] for c in selected},
+                    constant=profile.rrf_constant)
+
+            fused = fuse(channels)
             initial = tuple(dict.fromkeys(hit.key for channel in channels for hit in channel.hits))
             ranked_keys = tuple(hit.key for hit in fused)
             if prefer_exact_image:
@@ -101,12 +108,52 @@ class RetrievalEngine:
                                   if channel.kind == "NEAR_DUPLICATE" and channel.direction == "IMAGE_TO_IMAGE"}
                 exact = {hit.key for channel in channels if channel.channel_key in exact_channels for hit in channel.hits}
                 ranked_keys = tuple(sorted(ranked_keys, key=lambda key: key not in exact))
-            require(set(initial) == set(ranked_keys), "融合丢失或伪造身份", stage="fusion")
             trace.append(StageRecord("fusion", initial, ranked_keys, ()))
+            if query.image_text_phrases:
+                # 截图原文的正文直命中优先；视觉/语义命中仍作为补充。
+                literal_counts = {hit.key: hit.literal_matches for channel in channels for hit in channel.hits
+                                  if hit.literal_matches}
+                if literal_counts:
+                    ordered = tuple(sorted(ranked_keys, key=lambda key: -literal_counts.get(key, 0)))
+                    trace.append(StageRecord("image_text_priority", ranked_keys, ordered, ()))
+                    ranked_keys = ordered
+            if query.text and not query.image_handles and set(query.output_types) <= _IMAGE_OUTPUT_TYPES:
+                # 找图时按实际图像内容优先排序。页眉等图片的文字上下文不能覆盖视觉通道的顺序。
+                # 多个视觉空间只融合通道内名次；未获视觉命中的对象保留原融合顺序作为补充。
+                visual_keys = {c.channel_key for c in planned_channels if c.direction == "TEXT_TO_IMAGE"}
+                visual = fuse([c for c in channels if c.channel_key in visual_keys])
+                if visual:
+                    visual_order = tuple(hit.key for hit in visual)
+                    visual_set = set(visual_order)
+                    ordered = visual_order + tuple(key for key in ranked_keys if key not in visual_set)
+                    trace.append(StageRecord("visual_priority", ranked_keys, ordered, ()))
+                    ranked_keys = ordered
+                    fused = visual + tuple(hit for hit in fused if hit.key not in visual_set)
+            if getattr(backend, "diversify_images", False):
+                # 确切原图优先；每个有效通道保留头部，再按融合顺序补足。只重排，不伪造分数。
+                directions = {c.channel_key: c.direction for c in planned_channels}
+                exact_names = {c.channel_key for c in planned_channels if c.kind == "NEAR_DUPLICATE"}
+                preferred = [c for c in channels if c.hits]
+                preferred.sort(key=lambda c: (c.channel_key not in exact_names,
+                                               directions[c.channel_key] != "IMAGE_TO_IMAGE"))
+                heads = [c.hits[rank].key for rank in range(2) for c in preferred if len(c.hits) > rank]
+                order = tuple(dict.fromkeys((*ranked_keys[:1], *heads, *ranked_keys)))
+                if query.image_handles:
+                    originals = [hit.key for c in preferred if c.channel_key in exact_names for hit in c.hits]
+                    order = tuple(dict.fromkeys((*originals, *order)))
+                trace.append(StageRecord("channel_heads", ranked_keys, order, ()))
+                ranked_keys = order
+            require(set(initial) == set(ranked_keys), "融合丢失或伪造身份", stage="fusion")
             scores = {hit.key: hit.score for hit in fused}
             scope_exhausted = all(s.exhausted for s in statuses) and all(s.status == "COMPLETE" for s in statuses)
         for key in ranked_keys:
             self.binding.check_owner(key.owner_binding_ref)
+        if query.mode == QueryMode.RELEVANCE and getattr(backend, "diversify_images", False):
+            ordered = backend.distinct_images_first(ranked_keys)
+            require(len(ordered) == len(ranked_keys) and set(ordered) == set(ranked_keys),
+                    "图片重排必须保留全部候选身份", stage="fusion")
+            trace.append(StageRecord("distinct_images_first", ranked_keys, ordered, ()))
+            ranked_keys = ordered
         admitted = ranked_keys[:profile.candidate_budget]
         trace.append(StageRecord("candidate_budget", ranked_keys, admitted,
                      tuple((key, "CANDIDATE_BUDGET") for key in ranked_keys[len(admitted):])))
@@ -120,7 +167,11 @@ class RetrievalEngine:
                      tuple((key, "OUTPUT_TYPE_MISMATCH") for key in items if key not in legal)))
         items = {key: items[key] for key in legal}
         manifests, relation_failed = [], False
-        relation_anchors = legal[:query.requested_count] if primary_relations_only else legal
+        # 问答视觉核验的候选窗口与用户要求的展示数独立；原生排序及直接搜索不变。
+        window = query.requested_count
+        if primary_relations_only and getattr(backend, "diversify_images", False):
+            window = max(window, 12)
+        relation_anchors = legal[:window] if primary_relations_only else legal
         first_pages = {}
         batch = getattr(backend, "follow_relations_batch", None)
         if batch and relation_anchors:

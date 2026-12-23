@@ -1,9 +1,15 @@
 # KBot 一份配置、一键安装
 
+> 数据保护（开发中）：计划按数据库类型独立部署备份 Worker，恢复仅在隔离空环境执行。当前安装包不含这些独立镜像。详见[容器部署架构与现有配置](../scripts/deployment/aiops_data_protection/README.md)。
+
 保留独立业务镜像，由一个零参数入口完成镜像准备、解析模型安装、首次数据库和账号初始化、
 启动与基础验收。目标机不需要源码、Git、Conda、pip 或本地构建镜像。
 
 ## 用户安装
+
+生产初始化不启用开发机例外 `oracle_allow_dev_user_home`。Oracle Client 应由 root 管理并以只读方式提供给非 root Worker。
+
+可选的 Oracle RMAN 初始化：安装输入 `deployment.ini` 的 `[aiops.network_backup]` 会渲染到 Worker 全局 TOML。默认 `oracle19_home = /opt/oracle/client19`、`oracle26_home = /opt/oracle/client26`、`oracle_permit_cdb_from_pdb = false`。按目标版本分别准备完整客户端（含 SQL*Plus 和 RMAN），配置路径不会自动安装客户端；允许 PDB 申请整库备份时仍需逐计划确认。数据库端准备可写的持久目录即可，无需创建 DIRECTORY 对象或重跑数据库初始化。详见[部署配置](../docs/operations/deployment.md#oracle-rman-初始化可选)。
 
 准备 Linux x86_64、Python 3.11+（仅标准库）、Docker Engine 和支持 `up --wait` 的
 Docker Compose v2。Docker 必须是本机 Linux x86_64 服务端。提前由 DBA 准备专用

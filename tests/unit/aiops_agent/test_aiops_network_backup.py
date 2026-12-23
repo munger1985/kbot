@@ -266,6 +266,8 @@ async def test_fixed_tools_read_back_backup_without_credentials_in_argv(tmp_path
     async def run(executable, args, *, env=None, output=None):
         assert all(source.password not in arg and source.username not in arg for arg in args)
         invoked.append(executable)
+        if executable == "mysql":
+            return 0, "BASE TABLE\t74657374\n", ""
         if executable == "pg_basebackup":
             assert "--wal-method=stream" in args and "--format=tar" in args and env["PGSSLMODE"] == "disable"
             path = Path(args[-1])
@@ -289,7 +291,7 @@ async def test_fixed_tools_read_back_backup_without_credentials_in_argv(tmp_path
     )
     parent = backend._storage(settings.backup_directory, resource_id=resource_id)
     backend._run = run
-    binaries = {name: name for name in ("pg_basebackup", "pg_verifybackup", "pg_controldata", "mysqldump")}
+    binaries = {name: name for name in ("pg_basebackup", "pg_verifybackup", "pg_controldata", "mysql", "mysqldump")}
     backend._prepare = AsyncMock(return_value=(approval, source, binaries, parent, "business_db"))
     result = await backend.backup(work, invocation)
     assert result.exit_code == 0 and result.artifact.checksum_verified and len(result.artifact.fingerprint) == 64
@@ -298,6 +300,6 @@ async def test_fixed_tools_read_back_backup_without_credentials_in_argv(tmp_path
         assert (result.artifact.wal_timeline, result.artifact.start_lsn, result.artifact.end_lsn) == (
             3, 0x102000028, 0x102000138,
         )
-    assert invoked == (["pg_basebackup", "pg_verifybackup", "pg_controldata"] if tool == "PG_BASEBACKUP" else ["mysqldump"])
+    assert invoked == (["pg_basebackup", "pg_verifybackup", "pg_controldata"] if tool == "PG_BASEBACKUP" else ["mysql", "mysqldump", "mysql"])
     output = parent / result.artifact.reference
     assert output.is_dir() and not list(output.glob("native-*"))

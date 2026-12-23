@@ -18,7 +18,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(path) for path in ROOT.glob("packages/*/src")] + [str(path) for path in ROOT.glob("services/*/src")]
 sys.path[:0] = [str(ROOT / "tests/unit/knowledge_algorithms")]
-from knowledge_algorithm_fixtures import (FakeBackend, CharacterTokenizer, allowed, node, parse_profile,
+from knowledge_algorithm_fixtures import (FakeBackend, FakeModel, CharacterTokenizer, allowed, node, parse_profile,
     provenance, retrieval_profile, run_for, spec, source)
 from knowledge_algorithms.contracts.content import ContentKind
 from knowledge_algorithms.contracts.errors import AlgorithmError, ErrorCode
@@ -34,10 +34,12 @@ from knowledge_algorithms.references.citations import CitationTarget, canonical_
 from knowledge_algorithms.references.relations import RelationType, ResolvedRelation, direct_figure_manifest
 from knowledge_algorithms.retrieval.engine import RetrievalEngine
 from knowledge_algorithms.retrieval.exact import IndexedUnit, ExactIndex, is_orphan_letter, lexical_tokens
+from knowledge_algorithms.retrieval.fusion import ChannelShard, NativeHit
 from knowledge_algorithms.retrieval.maxsim import TokenMatrix
 from knowledge_algorithms.retrieval.selection import PayloadCost
 from agent_runtime.application.knowledge_delivery import KnowledgeEvidenceComposer, ModelEvidenceReply, EvidenceDeliveryError, QuestionImage
 from agent_runtime.adapters.knowledge_model import KnowledgeEvidenceModelGateway
+from agent_runtime.application.knowledge_query import plan_knowledge_query
 from agent_runtime.specialists.response_composer.app_knowledge_skill import AppKnowledgeComposerSkill
 from agent_runtime.specialists.response_composer.skill import ResponseComposerSkill
 from knowledge_core.adapters.document_parsing import WorkerArtifactWriter, NativeImageAdapter
@@ -73,6 +75,16 @@ class ExactAndCitationTests(unittest.TestCase):
         with self.assertRaises(AlgorithmError):
             ExactIndex([unit("a", "x"), unit("b", "y")], max_units=1,
                        max_text_chars=100, max_vector_elements=100)
+
+    def test_literal_screenshot_passage_wins_over_related_terms_and_keeps_number_ranges(self):
+        source = unit("page-10", "理赔人员在 １０–１５ 个工作日完成理赔。")
+        wrong = unit("page-8", "理赔人员在1015个工作日完成理赔。理赔申请书和材料清单。")
+        query = QueryInput(QueryMode.RELEVANCE, 2, ("TEXT",),
+            text="材料清单 理赔申请书 10-15 个工作日完成理赔",
+            image_handles=("current",), image_text_phrases=("10-15 个工作日完成理赔",))
+        channel = retrieval_profile().channels[0]
+        hits = self.index((wrong, source)).search(ChannelRequest(query, channel, None, None))
+        self.assertEqual([(h.key, h.literal_matches) for h in hits], [(source.key, 1), (wrong.key, 0)])
 
     def test_isolated_letter_is_only_a_result_if_the_query_requests_the_letter(self):
         standalone = unit("fragment", "（Ａ）")
@@ -171,19 +183,66 @@ class ImageParserTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DeliveryTests(unittest.IsolatedAsyncioTestCase):
-    async def setup_evidence(self, *, image=False, owner=None):
+    async def test_screenshot_literal_hit_survives_fusion_and_reaches_the_evidence_budget(self):
+        backend = FakeBackend()
+        source = backend.add("page-10")
+        adjacent = backend.add("page-8")
+        original = unit("page-10", "理赔人员在 10–15 个工作日完成理赔。")
+        distracting = unit("page-8", "理赔申请书和材料清单。")
+        index = ExactIndex((original, distracting), max_units=10, max_text_chars=1000, max_vector_elements=10)
+        keys = {original.key: source, distracting.key: adjacent}
+        lexical = retrieval_profile().channels[0]
+        dense = ChannelSpec("semantic", "semantic", "DENSE", "TEXT_TO_TEXT", 10., 10, 1., True, spec("DENSE"))
+        backend.rows = {"semantic": ((adjacent, 2.), (source, 1.))}
+
+        async def search_lexical(request, scope, snapshot):
+            backend.check(scope, snapshot)
+            hits = tuple(NativeHit(keys[hit.key], hit.score, hit.literal_matches) for hit in index.search(request))
+            return (ChannelShard(lexical.channel_key, lexical.signal_family, "lexical", "native/v1",
+                "global-stats", snapshot, hits),)
+
+        backend.search_lexical = search_lexical
+        query = QueryInput(QueryMode.RELEVANCE, 1, ("TEXT",), text="申请书，10-15 个工作日完成理赔",
+            image_handles=("current",), image_text_phrases=("10-15 个工作日完成理赔",))
+        profile = retrieval_profile(channels=(lexical, dense), payload_budget=PayloadCost(1, 0, 1))
+        evidence = await RetrievalEngine(backend, FakeModel()).retrieve(query, backend.scope, profile,
+            independent_modalities=True)
+        self.assertIn("image_text_priority", [stage.stage for stage in evidence.trace])
+        self.assertEqual(evidence.primary_hits[0].evidence_key, source)
+        self.assertEqual(evidence.context_selection.selected_evidence_keys, (source,))
+
+    async def setup_evidence(self, *, image=False, owner=None, image_results=False):
         backend = FakeBackend() if owner is None else FakeBackend(owner=owner)
         self.raw = b"synthetic-image" if image else "合成证据".encode()
         self.other_raw = b"another source"
         p = backend.add("p", ContentKind.FIGURE if image else ContentKind.PARAGRAPH)
-        q = backend.add("q")
+        q = backend.add("q", ContentKind.FIGURE if image and image_results else ContentKind.PARAGRAPH)
         for key, raw in ((p, self.raw), (q, self.other_raw)):
             backend.items[key] = replace(backend.items[key], byte_count=len(raw),
-                content_hash=sha256(raw).hexdigest(), estimated_cost=PayloadCost(1, int(key == p and image), len(raw)))
+                content_hash=sha256(raw).hexdigest(),
+                estimated_cost=PayloadCost(1, int(backend.items[key].mime_type.startswith("image/")), len(raw)))
         backend.rows = {"lexical": ((p, 2), (q, 1))}
-        self.evidence = await RetrievalEngine(backend, None).retrieve(
-            QueryInput(QueryMode.RELEVANCE, 2, ("MIXED",), text="x"), backend.scope,
-            retrieval_profile(payload_budget=PayloadCost(10000, 10, 10000)))
+        profile = retrieval_profile(payload_budget=PayloadCost(10000, 10, 10000))
+        model = None
+        query = QueryInput(QueryMode.RELEVANCE, 2, ("MIXED",), text="x")
+        if image_results:
+            visual = ChannelSpec("visual", "visual", "DENSE", "TEXT_TO_IMAGE", 1.0, 10, 1.0, True,
+                                 spec("DENSE", "IMAGE", "TEXT_TO_IMAGE"))
+            profile = replace(profile, channels=(visual,))
+            backend.rows = {"visual": ((p, 2), (q, 1)) if image else ()}
+            model = FakeModel()
+            plan = {"mode": "RELEVANCE", "requested_count": 1, "output_types": ["PHOTO"],
+                    "text": "蓝天白云下的厂区航拍照片", "combination": None, "predicates": [], "order_by": []}
+            client = SimpleNamespace(json=AsyncMock(return_value={"choices": [{"message": {
+                "content": json.dumps(plan, ensure_ascii=False)}}]}))
+            query = await plan_knowledge_query(text="找一张蓝天白云下的厂区航拍", image_handles=(),
+                model={"model_id": str(uuid4()), "max_tokens": 1234}, prompt="合成查询编译",
+                client=client, auth_context=None, independent_modalities=True)
+        self.output_types = query.output_types
+        self.evidence = await RetrievalEngine(backend, model).retrieve(query, backend.scope, profile)
+        if image_results:
+            self.assertEqual([call.kind for call in model.calls], ["TEXT"])
+            self.assertEqual(model.calls[0].text, "蓝天白云下的厂区航拍照片")
         self.p, self.q = p, q
         outer = self
         class Port:
@@ -285,29 +344,39 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     def _model_frame(text):
         return ("data: " + json.dumps({"choices": [{"delta": {"content": text}}]}, ensure_ascii=False)).encode()
 
-    async def _stream_skill(self, lines, *, followup=None):
-        await self.setup_evidence(owner="knowledge_retrieval")
+    async def _stream_skill(self, lines, *, image=False, image_results=False, vision=False, followup=None, lookup_only=None):
+        await self.setup_evidence(owner="knowledge_retrieval", image=image, image_results=image_results)
         model_id, run_id, turn_id = str(uuid4()), uuid4(), uuid4()
+        self.requested_models = []
 
         @asynccontextmanager
         async def response(method, path, *, auth_context, payload):
-            self.assertEqual((method, path), ("POST", "/internal/v1/chat/completions"))
+            self.requested_models.append(path)
+            self.assertEqual((method, path), ("POST", "/internal/v1/inference" if vision
+                                             else "/internal/v1/chat/completions"))
             self.assertIs(auth_context, self)
             self.assertEqual((payload["stream"], payload["max_tokens"]), (True, 1234))
             self.sent_question = payload["messages"][-1]["content"]
+            if vision:
+                parts = payload["messages"][-1]["content"]
+                self.assertEqual(sum(part["type"] == "image_url" for part in parts), 1)
+                self.assertIn("只引用画面中能确认符合描述的图片", payload["messages"][0]["content"][0]["text"])
             yield SimpleNamespace(content_type="text/event-stream", content=lines)
 
         self.composer.gateway = KnowledgeEvidenceModelGateway(client=SimpleNamespace(response=response),
             auth_context=self, model_snapshot_ref="m", model_payload={"model_id": model_id, "max_tokens": 1234},
-            system_prompt="合成提示", supports_images=False, clock=lambda: 1000)
+            system_prompt="合成提示", supports_images=vision, clock=lambda: 1000)
         artifact = AppRetrievalArtifact(str(uuid4()), RetrievalEvidenceArtifact(
-            str(run_id), str(turn_id), self.evidence, CitationLabelMap(str(run_id), ())))
+            str(run_id), str(turn_id), self.evidence, CitationLabelMap(str(run_id), ())),
+            output_types=self.output_types if image_results else ("TEXT",), image_lookup_only=lookup_only)
+        models = {"composer_llm": {"config_fingerprint": "m"}}
+        if vision:
+            models["query_vlm"] = {"config_fingerprint": "m"}
         context = SimpleNamespace(owner_app_id="knowledge_retrieval", run_id=run_id, task_id=uuid4(),
-            original_input="问题", config_snapshot={
-                "agent": {"owner_app_id": "knowledge_retrieval",
-                          "models": {"composer_llm": {"config_fingerprint": "m"}}},
+            original_input="找一张蓝天白云下的厂区航拍" if image_results else "问题", config_snapshot={
+                "agent": {"owner_app_id": "knowledge_retrieval", "models": models},
                 "app_knowledge": {"turn_ref": str(turn_id), "model_snapshot_ref": "m",
-                                  "payload_budget": encode(PayloadCost(10000, 0, 10000))}},
+                                  "payload_budget": encode(PayloadCost(10000, int(vision), 10000))}},
             input_artifacts=(SimpleNamespace(artifact_type="RETRIEVAL_EVIDENCE", artifact_id=uuid4(),
                                              security_level=0, payload=encode(artifact)),))
         if followup:
@@ -317,9 +386,94 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             context.config_snapshot["conversation"] = {"context": {"recent_items": history}}
             context.input_artifacts += (SimpleNamespace(artifact_type="CONTEXT_REWRITE",
                 payload={"standalone_query": rewrite}, artifact_id=uuid4(), security_level=0),)
-        app = AppKnowledgeComposerSkill(composer_factory=lambda context, text_only: self.composer,
+
+        def composer_factory(context, *, text_only):
+            self.assertEqual(text_only, not vision)
+            return self.composer
+
+        app = AppKnowledgeComposerSkill(composer_factory=composer_factory,
                                         content_port_factory=lambda *args: self.port)
         return ResponseComposerSkill(model_client=None, prompt_resolver=None, app_knowledge=app).execute_stream(context)
+
+    async def _answer_lines(self, body):
+        yield self._model_frame(body) + b"\n"
+        yield b"\n"
+        yield b"data: [DONE]\n"
+        yield b"\n"
+
+    async def test_image_lookup_skips_configured_vlm_and_preserves_candidate(self):
+        stream = await self._stream_skill(self._answer_lines("不应调用"),
+                                          image=True, image_results=True, vision=True, lookup_only=True)
+        result = [item async for item in stream][-1].artifact.payload
+        self.assertEqual(self.requested_models, [])
+        self.assertEqual(result["knowledge_composition"]["model_delivery"], "NOT_APPLICABLE")
+        self.assertEqual(result["knowledge_composition"]["primary_hits"], [{"rank": 1, "key": self.p.stable_key}])
+        self.assertEqual(result["knowledge_composition"]["verified_image_keys"], [])
+        self.assertIn("未经视觉核验", result["answer"])
+
+    async def test_verification_timeout_returns_unverified_candidates_without_retry(self):
+        closed = asyncio.Event()
+
+        async def stalled():
+            try:
+                yield b": heartbeat\n"
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        stream = await self._stream_skill(stalled(), image=True, image_results=True, vision=True)
+        with patch("agent_runtime.adapters.knowledge_model.VERIFY_FIRST_SECONDS", .05):
+            async with asyncio.timeout(2):
+                result = [item async for item in stream][-1].artifact.payload
+        self.assertTrue(closed.is_set())
+        self.assertEqual(self.requested_models, ["/internal/v1/inference"])
+        self.assertEqual(result["knowledge_composition"]["model_delivery"], "UNKNOWN_DELIVERY")
+        self.assertEqual(result["knowledge_composition"]["verified_image_keys"], [])
+        self.assertEqual(result["knowledge_composition"]["primary_hits"][0]["key"], self.p.stable_key)
+        self.assertFalse(result["references"])
+
+    async def test_text_to_image_sends_one_ranked_image_and_keeps_real_citation(self):
+        stream = await self._stream_skill(self._answer_lines("可查看这张厂区照 [D1]"),
+                                          image=True, image_results=True, vision=True)
+        answer = [item async for item in stream][-1].artifact.payload
+        self.assertEqual(self.requested_models, ["/internal/v1/inference"])
+        self.assertEqual(answer["knowledge_composition"]["primary_hits"],
+                         [{"key": self.p.stable_key, "rank": 1}])
+        self.assertEqual(answer["references"][0]["evidence_key"], self.p.stable_key)
+        self.assertEqual(answer["knowledge_composition"]["delivered_count"], 1)
+        self.assertTrue(answer["knowledge_composition"]["image_results_only"])
+        self.assertEqual(answer["knowledge_composition"]["verified_image_keys"], [self.p.stable_key])
+
+    async def test_text_to_image_with_no_vision_or_no_hit_does_not_send_text_instead(self):
+        for image, vision, expected in ((True, False, "图片候选"), (False, True, "未找到可预览的图片")):
+            with self.subTest(image=image, vision=vision):
+                stream = await self._stream_skill(self._answer_lines("模型不应该被调用"),
+                                                  image=image, image_results=True, vision=vision)
+                answer = [item async for item in stream][-1].artifact.payload
+                self.assertIn(expected, answer["answer"])
+                self.assertEqual(answer["status"], "INSUFFICIENT_EVIDENCE")
+                self.assertEqual(len(answer["knowledge_composition"]["primary_hits"]), int(image))
+                self.assertTrue(answer["knowledge_composition"]["image_results_only"])
+                self.assertEqual(answer["knowledge_composition"]["verified_image_keys"], [])
+                self.assertEqual(answer["references"], [])
+                self.assertEqual(self.requested_models, [])
+
+    async def test_uncited_model_reply_preserves_retrieval_and_returns_safe_status(self):
+        for image in (False, True):
+            with self.subTest(image=image):
+                stream = await self._stream_skill(self._answer_lines("没有可靠的证据"),
+                                                  image=image, image_results=image, vision=image)
+                items = [item async for item in stream]
+                answer = items[-1].artifact.payload
+                self.assertEqual(answer["status"], "INSUFFICIENT_EVIDENCE")
+                self.assertNotIn("没有可靠的证据", answer["answer"])
+                self.assertEqual(answer["references"], [])
+                self.assertTrue(answer["knowledge_composition"]["primary_hits"])
+                self.assertEqual(answer["knowledge_composition"]["model_delivery"], "SENT")
+                if image:
+                    self.assertEqual(answer["knowledge_composition"]["verified_image_keys"], [])
+                else:
+                    self.assertNotIn("image_results_only", answer["knowledge_composition"])
 
     async def test_followup_model_input_preserves_user_facts_and_corrections(self):
         async def lines():

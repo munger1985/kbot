@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from decimal import Decimal, InvalidOperation
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -137,6 +137,21 @@ class ConversationStarterCatalog:
             required=required,
         )
 
+    def specialized_evidence_routes(self) -> tuple[dict[str, Any], ...]:
+        """声明可由专用列表入口返回的结构化证据。"""
+        return tuple(
+            {
+                "capability_id": item["starter_id"],
+                "title": item["title"],
+                "evidence_kinds": list(item["specialized_list_evidence_kinds"]),
+                "supported_db_types": list(item["supported_db_types"]),
+                "required_capabilities": list(self._required_capabilities(item)),
+                "parameter_schema": list(self._input_schema(item)),
+            }
+            for item in self._items.values()
+            if item.get("specialized_list_evidence_kinds")
+        )
+
     def resolver_candidates(
         self, *, supported_db_types: set[str]
     ) -> tuple[dict[str, Any], ...]:
@@ -158,7 +173,8 @@ class ConversationStarterCatalog:
         )
 
     def freeze_natural_language(
-        self, *, capability_id: str, parameters: dict[str, Any], supported_db_types: set[str] | None = None
+        self, *, capability_id: str, parameters: dict[str, Any], supported_db_types: set[str] | None = None,
+        reference_time: datetime | None = None,
     ) -> dict[str, Any]:
         item = self._items.get(str(capability_id))
         if item is None:
@@ -175,6 +191,7 @@ class ConversationStarterCatalog:
             supplied_parameters=parameters,
             source="NATURAL_LANGUAGE",
             required=set(self._required_capabilities(item)),
+            reference_time=reference_time,
         )
 
     def _freeze_item(
@@ -185,6 +202,7 @@ class ConversationStarterCatalog:
         source: str,
         database_type: str = "",
         required: set[str],
+        reference_time: datetime | None = None,
     ) -> dict[str, Any]:
         input_schema = self._input_schema(item)
         try:
@@ -205,6 +223,15 @@ class ConversationStarterCatalog:
                 parameters = self._validate_parameters(
                     list(input_schema), supplied_parameters
                 )
+                if item["execution_mode"] == "REPORT":
+                    now = reference_time if reference_time is not None else datetime.now(UTC)
+                    for field in input_schema:
+                        value = parameters.get(field["name"])
+                        if field["type"] != "datetime" or not value:
+                            continue
+                        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                        if instant > now:
+                            raise ValueError(f"{field['label']}不能晚于当前时间。请选择已结束的报告区间。")
                 if str(dict(item.get("planning") or {}).get("kind") or "") == "TOP_SQL_LIST":
                     if parameters.get("window") == "custom" and not (
                         parameters.get("begin_time") and parameters.get("end_time")

@@ -227,7 +227,7 @@ export LD_LIBRARY_PATH="$ORACLE_HOME/lib"
 sql() {
     {
         printf '%s\n' 'whenever oserror exit failure' 'whenever sqlerror exit failure' \
-            'set heading off feedback off pagesize 0 linesize 32767 trimout on verify off define off' "$1" 'exit success'
+            'set sqlblanklines on' 'set heading off feedback off pagesize 0 linesize 32767 trimout on verify off define off' "$1" 'exit success'
     } | "$ORACLE_HOME/bin/sqlplus" -L -s '/ as sysbackup' 2>&1
 }
 has_oracle_error() {
@@ -321,7 +321,8 @@ out=$(rman "${validate/__SET_IDS__/$sets}") || finish ORACLE_RMAN_VALIDATION_FAI
 has_oracle_error "$out" && finish ORACLE_RMAN_VALIDATION_FAILED
 IFS=',' read -r -a keys <<< "$sets"
 [[ $(grep -c 'validation complete' <<< "$out") -ge ${#keys[@]} ]] || finish ORACLE_RMAN_VALIDATION_FAILED
-manifest=$(stat -c '%s %n' -- "${pieces[@]}") || finish ORACLE_RMAN_VALIDATION_FAILED
+# 内容摘要可在异机只读副本上重算；不能仅依赖长度和生产绝对路径。
+manifest=$(cd -- "$dir" && sha256sum -- ./*) || finish ORACLE_RMAN_VALIDATION_FAILED
 digest=$(sha256sum <<< "$manifest") || finish ORACLE_RMAN_VALIDATION_FAILED
 finish VERIFIED "${digest%% *}"
 """

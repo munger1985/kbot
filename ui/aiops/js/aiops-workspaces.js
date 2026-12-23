@@ -2144,6 +2144,17 @@
     return values(item.input_schema).map(field => starterParameterHtml(field, initialParameters, item)).join("");
   }
 
+  function reportWindowError(item, parameters, now = Date.now()) {
+    if (item.execution_mode !== "REPORT") return "";
+    for (const field of item.input_schema.filter(field => field.type === "datetime" && field.name.endsWith("end_time"))) {
+      const end = Date.parse(parameters[field.name]);
+      const begin = Date.parse(parameters[field.name.replace(/end_time$/, "begin_time")]);
+      if (end <= begin) return `${field.label}必须晚于同一区间的开始时间`;
+      if (end > now) return `${field.label}不能晚于当前时间。请选择已结束的报告区间。`;
+    }
+    return "";
+  }
+
   function compatibleStarterSystems(item) {
     const supported = new Set(values(item.supported_db_types));
     return state.starterBusinessSystems.map((system) => ({
@@ -2260,6 +2271,8 @@
           parameters[field.name] = value;
         }
       }
+      const reportError = reportWindowError(item, parameters);
+      if (reportError) return shell.toast(reportError);
       const controls = Array.from(dialog.querySelectorAll('input,select,textarea,button'), control => ({control,disabled:control.disabled}));
       dialog.dataset.busy = 'true';
       controls.forEach(({control}) => { control.disabled = true; });

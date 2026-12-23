@@ -25,11 +25,10 @@ _ISSUES = {
     "ORACLE_SOURCE_OS_AUTH": ("DATABASE", "Oracle 服务端 OS SYSBACKUP 未通过", "确认脚本以非 root 的 OS SYSBACKUP 专用用户运行，并能通过本机认证连接登记的 Oracle SID。"),
     "ORACLE_RMAN_FAILED": ("STORAGE", "Oracle 服务端 RMAN 备份未完成", "请 DBA 在执行端核对 Oracle 告警、备份目录权限和存储空间。保留失败现场。"),
     "ORACLE_RMAN_VALIDATION_FAILED": ("VERIFY", "Oracle 备份覆盖范围或 RMAN 读回校验未通过", "请 DBA 核对备份集、归档、控制文件和 SPFILE，保留失败现场。"),
-    "ORACLE_HOME_REQUIRED": ("NETWORK_TOOL", "未填写 Oracle Home", "在备份计划填写 Worker 所在主机上已安装的 Oracle 19c 客户端目录，保存后重新预检。"),
+    "ORACLE_CLIENT_REQUIRED": ("NETWORK_TOOL", "原 SSH 备份已停止支持", "请编辑为客户端 RMAN，重新保存数据库备份身份和服务端目录。"),
     "ORACLE_ROOT_ENDPOINT_REQUIRED": ("DATABASE", "缺少 Oracle 连接信息", "PDB 目标须填写同一监听下的 CDB Service Name 或 SID；未绑定 PDB 时可沿用已登记的服务名。"),
     "ORACLE_ROOT_AUTH_UNVERIFIED": ("DATABASE", "无法以专用 SYSBACKUP 身份连接 Oracle", "核对 Service Name 或 SID、账号密码、密码文件中的 SYSBACKUP 授权及从 AIOps 的可达性。"),
-    "ORACLE_BACKUP_DIRECTORY_REQUIRED": ("STORAGE", "未填写 Oracle 服务端仓库", "填写 DBA 已批准的绝对路径；路径以 Oracle 服务端或容器内为准，不需要填写 DIRECTORY 对象名。"),
-    "ORACLE_BACKUP_DIRECTORY_UNAPPROVED": ("STORAGE", "Oracle 仓库路径或 DIRECTORY 授权不匹配", "请 DBA 将 DIRECTORY 指向填写的绝对路径（CDB 在 CDB$ROOT 授权），并向专用备份账号直接授予 READ、WRITE，确认 Oracle 进程能访问该路径。"),
+    "ORACLE_BACKUP_DIRECTORY_REQUIRED": ("STORAGE", "未填写 Oracle 服务端仓库", "填写 Oracle 服务端或容器内数据库进程可写的绝对路径。RMAN 不需要 Oracle DIRECTORY 对象。"),
     "BINDING_CHANGED": ("DATABASE", "已保存的备份绑定发生变化", "刷新配置，核对业务库绑定、专用账号和仓库，保存后重新预检。"),
     "BACKUP_PARAMETERS_MISSING": ("STORAGE", "备份计划参数不完整", "检查已保存的周期、备份方式和仓库配置，再重新预检。"),
     "BACKUP_ENDPOINT_REQUIRED": ("DATABASE", "缺少可用的目标连接地址", "在数据库目标填写主机、端口和库名后重新预检；不要填写容器内套接字。"),
@@ -86,10 +85,10 @@ def describe_backup_issues(reason, codes=(), *, tool=None):
             continue
         area, title, action = _ISSUES[code]
         if code == "BACKUP_TOOL_UNAVAILABLE" and tool == "RMAN_REMOTE":
-            title = "执行端无法使用 Oracle 19c SQL*Plus 和 RMAN"
+            title = "执行端无法使用匹配版本的 SQL*Plus 和 RMAN"
             action = (
-                "在备份计划填写 Worker 可用的 Oracle Home（/opt/oracle 下）。"
-                "该目录应由系统管理员安装并保护，包含 Oracle 19c 的 bin/sqlplus、bin/rman 和 lib。"
+                "请管理员核对平台 Worker 的 /opt/oracle 客户端目录及版本，无需在备份计划中填路径。"
+                "19c 使用 oracle19_home，26ai 使用 oracle26_home。确认 SQL*Plus 和 RMAN 均与目标版本匹配，检查 bin 和 lib 的属主及写权限。默认仅信任 root 管理的安装；开发机可由管理员显式信任 Worker 用户安装的客户端。"
                 "保存后重新预检。"
             )
         elif code == "BACKUP_TOOL_UNAVAILABLE" and tool in ("PG_BASEBACKUP", "MYSQLDUMP"):

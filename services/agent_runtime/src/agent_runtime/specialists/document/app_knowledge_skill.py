@@ -10,7 +10,7 @@ from knowledge_algorithms.contracts.query import QueryInput
 from knowledge_algorithms.contracts.retrieval import EvidenceSet
 from knowledge_algorithms.contracts.runtime import AppRetrievalArtifact, CitationLabel, CitationLabelMap, RetrievalEvidenceArtifact, DelegationClaims
 from knowledge_algorithms.contracts.wire import decode, encode
-from agent_runtime.application.knowledge_query import PlannedImageQuery
+from agent_runtime.application.knowledge_query import PlannedImageLookup, PlannedImageQuery
 from agent_runtime.runtime import SkillArtifact, SkillResult
 from agent_runtime.adapters.knowledge_context import owner_app_id
 
@@ -42,6 +42,9 @@ class AppKnowledgeRetrievalSkill:
         transcription_requested = None
         if isinstance(query, PlannedImageQuery):
             query, transcription_requested = query.query, query.transcription_requested
+        lookup_only = isinstance(query, PlannedImageLookup)
+        if lookup_only:
+            query = query.query
         require(isinstance(query, QueryInput), "查询规划没有返回正式查询合同")
         retrieve_started = monotonic()
         raw = await client.retrieve({"scope": encode(scope), "query": encode(query),
@@ -70,6 +73,8 @@ class AppKnowledgeRetrievalSkill:
                     len(evidence.primary_hits), len(evidence.evidence))
         return SkillResult(artifact=SkillArtifact(artifact_type="RETRIEVAL_EVIDENCE",
             schema_version="knowledge.app_retrieval.v1",
-            payload=encode(AppRetrievalArtifact(raw["retrieval_ref"], artifact, transcription_requested)),
+            payload=encode(AppRetrievalArtifact(raw["retrieval_ref"], artifact, transcription_requested,
+                output_types=query.output_types if owner == "knowledge_retrieval" else None,
+                image_text_phrases=query.image_text_phrases, image_lookup_only=lookup_only or None)),
             provenance={"owner_binding_ref": owner, "scope_hash": scope.scope_hash,
                         "spec_hash": configuration["spec_hash"], "pin_ids": pins}))

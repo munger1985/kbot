@@ -1785,8 +1785,14 @@ async def retire_target_fact(
 
 
 @router.get("/data-protection/resources/{resource_id}", response_model=ProtectionPlanView)
-async def get_data_protection(resource_id: UUID, request: Request) -> ProtectionPlanView:
-    payload = await _client(request).get_data_protection(resource_id, auth_context=request.state.auth_context)
+async def get_data_protection(
+    resource_id: UUID, request: Request,
+    offset: int = Query(0, ge=0, le=10000000), limit: int | None = Query(None, ge=1, le=100),
+    reports: bool = False, issues: bool = False,
+) -> ProtectionPlanView:
+    filters = {"offset": offset, "limit": limit, "reports": reports, "issues": issues}
+    options = {"drill_query": filters} if limit is not None else {}
+    payload = await _client(request).get_data_protection(resource_id, auth_context=request.state.auth_context, **options)
     return ProtectionPlanView.model_validate(payload)
 
 

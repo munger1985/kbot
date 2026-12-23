@@ -50,6 +50,10 @@ function installFixture(data,empty,pdfBase64){
   const composition={status:"READY",model_delivery:"SENT",delivered_count:1,coverage_status:"COMPLETE",
     primary_hits:[{key:"a".repeat(64),rank:1}],linked:[],
     items:[{key:"a".repeat(64),kind:"TEXT",mime_type:"text/plain",locators:chatLocators}]};
+  const imageComposition={...composition,image_results_only:true,verified_image_keys:["b".repeat(64)],
+    primary_hits:[{key:"b".repeat(64),rank:1},{key:"c".repeat(64),rank:2}],
+    items:["b","c","d"].map(char=>({key:char.repeat(64),kind:"FIGURE",mime_type:"image/png",locators:chatLocators})),
+    linked:[{anchor_key:"b".repeat(64),linked_keys:["d".repeat(64)]}]};
   globalThis.fixtureRequests=[];globalThis.fixtureUnexpected=[];globalThis.fixturePendingSearch=[];
   globalThis.fixtureRequest=async(path,init={})=>{
     const url=new URL(path,location.origin),raw=url.pathname;
@@ -326,7 +330,7 @@ function installFixture(data,empty,pdfBase64){
         controller.enqueue(frame("answer.delta","2026-11-22T16:01:26Z",{delta:"这是一条实时回答。[D1]"}));
         controller.enqueue(frame("answer.completed","2026-11-22T16:01:26Z",{references:[
           {citation_label:"D1",reference_type:"APP_KNOWLEDGE",title:"实时引用.pdf"},
-        ],knowledge_composition:composition}));
+        ],knowledge_composition:imageComposition}));
         controller.close();
       };
     }}),{headers:{"content-type":"text/event-stream"}});
@@ -349,6 +353,7 @@ function installFixture(data,empty,pdfBase64){
       return {blob:new Blob([Uint8Array.from(binary,char=>char.charCodeAt(0))],{type:"application/pdf"}),contentType:"application/pdf"};
     }
     if((target.pathname.endsWith("/versions/version-png/source") && target.searchParams.get("preview")==="true") ||
+      /\/runs\/run-2\/knowledge\/content\/(?:b{64}|c{64})$/.test(target.pathname) ||
       /\/(?:retrievals|search-history)\/[^/]+\/content\/(?:photo|figure)$/.test(target.pathname)){
       const binary=atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cFqkAAAAASUVORK5CYII=");
       return {blob:new Blob([Uint8Array.from(binary,char=>char.charCodeAt(0))],{type:"image/png"}),contentType:"image/png"};
@@ -362,7 +367,7 @@ function installFixture(data,empty,pdfBase64){
       if(/\/events$/.test(new URL(url,location.origin).pathname))return await fixtureEventStream(url);
       if(/\/(?:source|pdf)$/.test(new URL(url,location.origin).pathname) ||
         /\/(?:retrievals|search-history)\/[^/]+\/content\/(?:photo|figure)$/.test(new URL(url,location.origin).pathname) ||
-        (view==="knowledge" && /\/runs\/run-1\/(?:references\/D1\/content|knowledge\/content\/a{64})$/.test(new URL(url,location.origin).pathname))) {
+        (view==="knowledge" && /\/runs\/(?:run-1\/(?:references\/D1\/content|knowledge\/content\/a{64})|run-2\/knowledge\/content\/(?:b{64}|c{64}))$/.test(new URL(url,location.origin).pathname))) {
         const {blob,contentType}=await fixtureRequestBlob(url,init);
         return new Response(blob,{headers:{"content-type":contentType}});
       }
@@ -702,6 +707,16 @@ try{
          assert.equal(await completedTime.innerText(),"00:01:27");
          await button("引用 D1",liveAnswer).waitFor();
          await liveAnswer.getByRole("button",{name:"查看检索结果"}).waitFor();
+         const inlineImages=liveAnswer.getByLabel("本轮图片结果");
+         for(const rank of [1,2]) {
+           const image=inlineImages.getByRole("img",{name:"知识库图片 "+rank});
+           await image.waitFor();
+           await page.waitForFunction(rank=>[...document.images].some(img=>img.alt==="知识库图片 "+rank && img.naturalWidth>0),rank);
+           assert.match(await image.getAttribute("src"),/^blob:/);
+         }
+         assert.equal(await inlineImages.getByRole("img").count(),2,"只显示有名次的主结果，不显示关联图");
+         await inlineImages.getByText("图片 1 · 视觉模型确认匹配",{exact:true}).waitFor();
+         await inlineImages.getByText("图片 2 · 检索候选，未确认匹配",{exact:true}).waitFor();
          await page.waitForFunction(()=>!document.querySelector(".knowledge-composer textarea").disabled);
          await toggle.click();
          await rail.getByText("解释一下职业道德",{exact:true}).waitFor();

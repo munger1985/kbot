@@ -110,9 +110,12 @@ def _raise(exc: AIOpsAgentError):
 @router.get("")
 async def list_agents(
     request: Request,
+    target_id: UUID | None = None,
     context: AuthContext = Depends(get_aiops_auth_context),
 ):
     domain_id, _ = _scope(request, context)
+    if target_id is not None:
+        return await request.app.state.agent_service.list(domain_id=domain_id, target_id=target_id)
     return await request.app.state.agent_service.list(domain_id=domain_id)
 
 

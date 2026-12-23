@@ -920,9 +920,7 @@
       : link?.state === "unavailable" ? '<p>无法读取备份配置。</p>'
       : link?.state === "configured" ? `<dl>${row("执行方式", esc(link.method))}${row("执行位置", esc(host?.display_name || link.execution))}${row("备份存储", esc(storage?.display_name || backupStorageFallback(link)))}${row("写入目的地", `<code>${esc(link.destination || "尚未配置")}</code>`)}${row("备份状态", esc(link.status))}</dl>`
         : "<p>尚未配置备份。</p>";
-    const config = detail?.status === "ENABLED" && link?.canEdit && link?.oracleSshAvailable
-      ? '<div class="resource-tree-actions"><button id="configure-oracle-ssh-backup" type="button" class="secondary-button">配置 Oracle SSH 备份</button></div>' : "";
-    return `<section class="resource-tree-section"><h3>数据保护</h3>${summary}${config}</section>`;
+    return `<section class="resource-tree-section"><h3>数据保护</h3>${summary}</section>`;
   }
 
   function renderComposition(preserveDrawer = false) {
@@ -1128,13 +1126,6 @@
         item.attributes = {...item.attributes, ssh_address:endpoint.ssh_host, ssh_port:endpoint.ssh_port};
         item.resource_row_version = resource_row_version;
         void refreshBackupLinks(); shell.toast("主机 SSH 配置已保存。");
-      });
-    };
-    const sshConfig = drawer.querySelector("#configure-oracle-ssh-backup");
-    if (sshConfig) sshConfig.onclick = () => {
-      closeResourceDrawer();
-      if (item.resource_id) void globalThis.KBotOpenOracleSshConfig(item, request, () => {
-        void refreshBackupLinks(); shell.toast("SSH 备份配置已保存。可前往数据保护安排周期并预检。");
       });
     };
   }

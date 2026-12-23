@@ -61,6 +61,7 @@ from aiops_agent.entities import (
     OutboxEntity,
 )
 from platform_core.contracts.aiops import (
+    AIOpsCapability,
     ClarificationResponseV1,
     ConversationCreate,
     ConversationSourceContext,
@@ -255,6 +256,7 @@ class ConversationTurnService:
         )
         source = conversation_create.source
         source_run = None
+        context_hint = conversation_create.context_hint
         focused_target_id = await self._focused_target_from_context_hint(
             uow=uow,
             context_hint=conversation_create.context_hint,
@@ -277,6 +279,7 @@ class ConversationTurnService:
                     "AIOPS_SOURCE_SCOPE_DENIED",
                     "来源 Run 不属于当前 Agent 获授权的业务系统",
                 )
+            focused_target_id = source_run.target_id
         elif source.source_type == ConversationSourceType.SITUATION:
             source_situation = await uow.situations.get_situation_scoped(
                 situation_id=source.situation_id,
@@ -295,19 +298,33 @@ class ConversationTurnService:
                     "AIOPS_SOURCE_SCOPE_DENIED",
                     "来源 Situation 不属于当前 Agent 获授权的业务系统",
                 )
+            focused_target_id = source_situation.target_id
+        if source.source_type in {ConversationSourceType.RUN, ConversationSourceType.SITUATION}:
+            if AIOpsCapability.ACTIVE_DIAGNOSIS.value not in (version.capabilities_json or ()):
+                raise self._error("AIOPS_AGENT_SCOPE_DENIED", "当前 Agent 未启用主动诊断")
+            await self._require_existing_target(uow=uow, domain_id=domain_id, target_id=focused_target_id)
+            resource = await uow.business_systems.get_resource_for_target(
+                target_id=focused_target_id, domain_id=domain_id,
+            )
+            if resource is None:
+                raise resource_not_found("Managed database resource")
+            context_hint = TrustedContextHint(
+                source_kind=str(source.source_type), resource_ids=(resource.resource_id,),
+                source_resource_id=source.run_id or source.situation_id,
+            )
         conversation = OpsConversationEntity(
             domain_id=domain_id,
             agent_id=agent.agent_id,
             agent_version_id=version.agent_version_id,
             context_hint_json=(
-                conversation_create.context_hint.model_dump(mode="json")
-                if conversation_create.context_hint is not None
+                context_hint.model_dump(mode="json")
+                if context_hint is not None
                 else None
             ),
             title=conversation_create.title,
             status="ACTIVE",
             source_type=str(source.source_type),
-            source_situation_id=source.situation_id,
+            source_situation_id=source.situation_id or getattr(source_run, "situation_id", None),
             source_run_id=source.run_id,
             source_report_id=source.report_id,
             source_inspection_fire_id=source.inspection_fire_id,
@@ -1692,7 +1709,10 @@ class ConversationTurnService:
                 if conversation.source_situation_id
                 else None
             ),
-            "source_run_id": str(source_run.ops_run_id) if source_run else None,
+            "source_run_id": (
+                str(source_run.ops_run_id) if source_run else
+                str(conversation.source_run_id) if conversation.source_run_id else None
+            ),
             "trace_id": trace_id,
         }
         if effective_context:

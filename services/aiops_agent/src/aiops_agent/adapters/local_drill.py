@@ -11,6 +11,7 @@ from uuid import UUID
 from aiops_agent.adapters import native_drill
 from aiops_agent.adapters.file_local_backup import _local_path, _run_local
 from aiops_agent.adapters.oracle_local_backup import _run_local as _run_oracle
+from aiops_agent.application.drill_registry import config_identity
 from aiops_agent.application.data_protection_backup import backup_storage_key
 from aiops_agent.application.data_protection_execution import DrillDestination, DrillPreflight, DrillRejected
 from aiops_agent.application.data_protection_jobs import ApprovedProtection, _snapshot_binding
@@ -19,7 +20,8 @@ from aiops_agent.application.managed_credentials import AIOpsManagedCredentialEr
 from platform_core.contracts.aiops.data_protection import ProtectionPlanSettings
 
 
-_DB_TYPES = {"RMAN": "ORACLE", "PGBACKREST": "POSTGRESQL", "XTRABACKUP": "MYSQL"}
+_REMOTE_TYPES = {"RMAN_REMOTE": "ORACLE", "PG_BASEBACKUP": "POSTGRESQL", "MYSQLDUMP": "MYSQL"}
+_DB_TYPES = {**_REMOTE_TYPES, "RMAN": "ORACLE", "PGBACKREST": "POSTGRESQL", "XTRABACKUP": "MYSQL"}
 
 
 def machine_id():
@@ -37,7 +39,7 @@ def _isolated_user(config, read_machine):
     except KeyError:
         username = None
     if read_machine() != config.machine_id or os.geteuid() == 0 or username != config.os_user:
-        raise DrillRejected("当前执行位置不是登记的独立演练主机和专用系统用户", code="ISOLATION_UNVERIFIED")
+        raise DrillRejected("当前执行位置或系统用户与登记的演练主机或容器不符", code="ISOLATION_UNVERIFIED")
 
 
 def _private(path):
@@ -71,12 +73,24 @@ class _Site:
     identity: tuple
 
 
+@dataclass(frozen=True)
+class IsolationEvidence:
+    """只能由可信资产与网络核验器生成；不接受计划表单或脚本自报。"""
+
+    machine_id: str
+    site_identity: tuple
+    dedicated: bool
+    production_disjoint: bool
+    network_isolated: bool
+
+
 class LocalDrillBackend:
     backup_resource_ids = frozenset()
 
     def __init__(self, *, bindings, uow_factory, credentials, run=_run_local, run_oracle=_run_oracle,
                  read_machine=machine_id, verify_user=_isolated_user, read_only_mount=_read_only_mount,
-                 engine_factory=native_drill.make_engine):
+                 engine_factory=native_drill.make_engine, isolation_probe=None):
+        self._isolation_probe = isolation_probe
         self._bindings = dict(bindings)
         self.drill_resource_ids = frozenset(bindings)
         self._uow_factory = uow_factory
@@ -87,6 +101,28 @@ class LocalDrillBackend:
         self._verify_user = verify_user
         self._read_only_mount = read_only_mount
         self._engine_factory = engine_factory
+
+    def registered_sites(self):
+        return [(key, config) for key, config in self._bindings.items() if config.tool in _REMOTE_TYPES]
+
+    def handles(self, resource_id, key, identity):
+        config = self._bindings.get(resource_id)
+        return bool(config and config.destination_key == key and config_identity(config) == identity)
+
+    async def describe_site(self, scope, resource_id, config):
+        fields = dict(hostname=os.uname().nodename, available_bytes=0,
+                      instance=getattr(config, "oracle_sid", None) or config.verification_database,
+                      path=str(Path(config.drill_root) / "data"))
+        try:
+            site = self._site(config)
+            await self._isolation(scope, resource_id, config, site)
+            usage = os.statvfs(site.data)
+            fields.update(status="READY", available_bytes=usage.f_bavail * usage.f_frsize)
+        except DrillRejected as exc:
+            fields["status"] = "USED" if exc.code == "NOT_EMPTY" else exc.code
+        except OSError:
+            fields["status"] = "ISOLATION_UNVERIFIED"
+        return fields
 
     def _site(self, config):
         self._verify_user(config, self._read_machine)
@@ -104,6 +140,8 @@ class LocalDrillBackend:
                 _private(child)
                 if name != "stage" and any(child.iterdir()):
                     raise DrillRejected("演练运行或表空间目录非空", code="NOT_EMPTY")
+                if child.stat().st_dev != root.stat().st_dev or os.path.ismount(child):
+                    raise DrillRejected("工作目录不得覆盖登记卷", code="ISOLATION_UNVERIFIED")
             usage = os.statvfs(data)
             if usage.f_bavail * usage.f_frsize < config.required_free_bytes:
                 raise DrillRejected("演练空间低于登记的容量要求")
@@ -112,7 +150,7 @@ class LocalDrillBackend:
         except (OSError, ValueError):
             raise DrillRejected("演练目录或只读备份挂载不可用") from None
 
-    async def _source(self, scope, resource_id, config):
+    async def _source(self, scope, resource_id, config, actor_id):
         async with self._uow_factory() as uow:
             resource = await uow.business_systems.get_resource_scoped(resource_id=resource_id, **scope)
             profile = await uow.business_systems.get_database_profile(resource_id)
@@ -122,6 +160,14 @@ class LocalDrillBackend:
                 or target.db_type != _DB_TYPES[config.tool]
                 or ("tenant_id" in scope and target.tenant_id != scope["tenant_id"])):
                 raise DrillRejected("源端保护绑定已变化", code="BINDING_CHANGED")
+            if config.tool in _REMOTE_TYPES:
+                group_id = target.responsibility_group_id
+                group = await uow.work_items.get_group(group_id=group_id, **scope) if group_id else None
+                member = await uow.work_items.get_group_member(
+                    group_id=group_id, user_id=str(actor_id),
+                ) if group else None
+                if not group or group.status != "ACTIVE" or not member or member.status != "ACTIVE":
+                    raise DrillRejected("演练发起人不再具备备份数据使用权", code="BINDING_CHANGED")
             row = await uow.managed_credentials.find(
                 **scope, namespace="aiops", credential_kind="protection_restore", external_key=str(resource_id),
             )
@@ -140,17 +186,37 @@ class LocalDrillBackend:
                 raise DrillRejected("演练专用身份格式无效")
             return target.version_code, target.row_version, _Identity(row.nonce.hex(), username, password)
 
-    async def _binding(self, scope, resource_id, settings):
+    async def _isolation(self, scope, resource_id, config, site):
+        if self._isolation_probe is None:
+            raise DrillRejected("未取得主备宿主机、数据卷和网络隔离证据", code="ISOLATION_UNVERIFIED")
+        evidence = await self._isolation_probe(scope, resource_id, config, site)
+        if (not isinstance(evidence, IsolationEvidence)
+                or evidence.machine_id != config.machine_id or evidence.site_identity != site.identity
+                or evidence.dedicated is not True or evidence.production_disjoint is not True
+                or evidence.network_isolated is not True):
+            raise DrillRejected("演练环境未证实独立于所有生产主备资产", code="ISOLATION_UNVERIFIED")
+        return evidence
+
+    async def _binding(self, scope, resource_id, settings, actor_id=None):
         config = self._bindings.get(resource_id)
         if (not config or config.tool != settings.tool or config.destination_key != settings.drill_destination_key):
             raise DrillRejected("目标引用与获准演练位置不符", code="DESTINATION_CHANGED")
         site = self._site(config)
-        version, revision, credential = await self._source(scope, resource_id, config)
+        evidence = await self._isolation(scope, resource_id, config, site)
+        version, revision, credential = await self._source(scope, resource_id, config, actor_id)
         preset = restore_preset(config.tool, version, version)
         storage = backup_storage_key(settings)
         if not preset or preset.key != settings.restore_template_key or not storage:
             raise DrillRejected("没有适用于当前数据库版本的批准恢复模板", code="BINDING_CHANGED")
-        if config.tool == "PGBACKREST":
+        if config.tool in _REMOTE_TYPES:
+            if settings.drill_rules:
+                names = tuple(rule.name for rule in settings.drill_rules)
+                if set(names) != set(config.verification_objects):
+                    raise DrillRejected("验证对象超出演练授权范围", code="BINDING_CHANGED")
+                config = config.model_copy(update={"verification_objects": names})
+            if not settings.drill_backup_id or not config.verification_objects:
+                raise DrillRejected("指定备份集和验证对象后才允许恢复")
+        elif config.tool == "PGBACKREST":
             if settings.backup_directory is not None or not settings.storage_key:
                 raise DrillRejected("演练须使用已批准的 pgBackRest 仓库", code="BACKUP_UNAVAILABLE")
         elif settings.backup_directory != str(site.backup_root):
@@ -169,13 +235,21 @@ class LocalDrillBackend:
         return ApprovedProtection(
             config.source_target_id, revision, config.tool, preset.key, preset.revision, storage, version,
             destination, execution_identity,
-        ), engine
+        ), engine, evidence
 
     async def preflight(self, *, scope, actor_id, resource_id, settings, operation):
         if operation != "DRILL":
             raise DrillRejected("独立演练执行位置不执行源端备份")
-        approval, _ = await self._binding(scope, resource_id, settings)
+        approval, _, _ = await self._binding(scope, resource_id, settings, actor_id)
         return approval
+
+    async def validate_media(self, scope, resource_id, settings, actor_id, artifact, request_id):
+        _, engine, _ = await self._binding(scope, resource_id, settings, actor_id)
+        try:
+            media = await engine.media(artifact, request_id, self._read_only_mount)
+            engine.invocation(media)
+        except (OSError, ValueError, KeyError, TypeError):
+            raise DrillRejected("指定介质与清单不一致", code="BACKUP_UNAVAILABLE") from None
 
     async def backup(self, work, invocation):
         raise DrillRejected("独立演练执行位置不执行源端备份")
@@ -193,7 +267,9 @@ class _Runner:
 
     async def _prepare(self, request):
         work, settings = self._work, self._settings
-        current, engine = await self._backend._binding(work.scope, work.resource_id, settings)
+        current, engine, evidence = await self._backend._binding(
+            work.scope, work.resource_id, settings, work.snapshot["approval"].get("actor_id"),
+        )
         frozen = _snapshot_binding(current)
         if (frozen != work.snapshot["approval"]["binding"] or request.destination != current.destination
             or request.backup != work.backup or request.simulated_failure_at != work.scheduled_at):
@@ -202,21 +278,55 @@ class _Runner:
             media = await engine.media(request.backup, work.run_id, self._backend._read_only_mount)
         except (OSError, ValueError, KeyError):
             raise DrillRejected("不能只读核验本次演练用到的备份", code="BACKUP_UNAVAILABLE") from None
-        invocation = render_restore(
-            settings, request, db_version=current.db_version, target_version=engine.db_version,
-            run_id=work.run_id, media=media,
-        )
-        return invocation, engine, media
+        if settings.tool in _REMOTE_TYPES:
+            if str(settings.drill_backup_id) != work.snapshot.get("backup", {}).get("run_id"):
+                raise DrillRejected("演练介质绑定变化", code="BINDING_CHANGED")
+            invocation = engine.invocation(media)
+        else:
+            invocation = render_restore(
+                settings, request, db_version=current.db_version, target_version=engine.db_version,
+                run_id=work.run_id, media=media,
+            )
+        config = self._backend._bindings[work.resource_id]
+        site = self._backend._site(config)
+        if site.identity != evidence.site_identity:
+            raise DrillRejected("演练目录或挂载已变化", code="DESTINATION_CHANGED")
+        verified = await self._backend._isolation(work.scope, work.resource_id, config, site)
+        return invocation, engine, media, verified
 
     async def probe_drill(self, request):
-        await self._prepare(request)
+        _, _, _, evidence = await self._prepare(request)
         return DrillPreflight(
-            request.destination, dedicated_drill_environment=True, no_production_overlap=True,
-            isolated_from_production=True, empty_and_idle=True, permissions_verified=True,
+            request.destination, dedicated_drill_environment=evidence.dedicated,
+            no_production_overlap=evidence.production_disjoint,
+            isolated_from_production=evidence.network_isolated, empty_and_idle=True, permissions_verified=True,
             tool_compatible=True, capacity_verified=True, backup_readable=True,
         )
 
     async def restore_and_verify(self, request):
         # 写入前最后一次读取真实环境；不能复用前一次预检后可能已变化的目录、实例或身份。
-        invocation, engine, media = await self._prepare(request)
-        return await engine.restore(invocation, media, request)
+        invocation, engine, media, evidence = await self._prepare(request)
+        if self._settings.tool in _REMOTE_TYPES:
+            work = self._work
+            config = self._backend._bindings[work.resource_id]
+
+            async def checkpoint(stage):
+                site = engine.site
+                info = site.backup_root.stat()
+                if ((_private(site.root), _private(site.data), (info.st_dev, info.st_ino)) != evidence.site_identity
+                    or not self._backend._read_only_mount(site.backup_root)
+                    or any(path.resolve() != path for path in (site.root, site.data, site.backup_root))):
+                    raise DrillRejected("演练期间挂载变化", code="DESTINATION_CHANGED")
+                await self._backend._isolation(work.scope, work.resource_id, config, site)
+                await self.progress(stage)
+
+            engine.progress = checkpoint
+            await checkpoint("介质准备与恢复")
+        result = await engine.restore(invocation, media, request)
+        if self._settings.tool == "RMAN_REMOTE" and not result.database_verified and not getattr(engine, "stopped", False):
+            raise DrillRejected("RMAN 未确认辅助实例关停", code="AUXILIARY_UNCONFIRMED")
+        self.verified_objects = list(engine.config.verification_objects) if (
+            self._settings.tool in _REMOTE_TYPES and result.database_verified
+        ) else []
+        self.verification_count = len(self.verified_objects)
+        return result

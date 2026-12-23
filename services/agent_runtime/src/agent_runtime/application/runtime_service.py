@@ -235,15 +235,22 @@ class AgentRuntimeService:
                 "MODEL_CATALOG_UNAVAILABLE",
                 "Agent 模型目录解析器尚未初始化",
             )
-        # OCR 和 VLM 都只供带附件的知识问答使用。
-        query_ocr = raw_models.pop("query_ocr", None) if execution_spec.owner_app_id == "knowledge_retrieval" else None
-        if execution_spec.owner_app_id == "knowledge_retrieval" and not command.client_metadata.get("query_images"):
-            raw_models.pop("query_vlm", None)
+        knowledge_run = execution_spec.owner_app_id == "knowledge_retrieval"
+        has_query_images = bool(command.client_metadata.get("query_images"))
+        query_ocr = raw_models.pop("query_ocr", None) if knowledge_run else None
+        # 没有提问图片也可能要看库内图片；冻结可选模型，交给检索结果类型决定是否调用。
+        optional_vlm = raw_models.pop("query_vlm", None) if knowledge_run and not has_query_images else None
         try:
             agent_snapshot["models"] = await self._model_resolver.resolve(
                 raw_models
             )
-            if query_ocr is not None and command.client_metadata.get("query_images"):
+            if optional_vlm is not None:
+                try:
+                    agent_snapshot["models"].update(await self._model_resolver.resolve({"query_vlm": optional_vlm}))
+                except (LookupError, RuntimeError, ValueError) as exc:
+                    logger.warning("库内图片核验模型暂不可用 | request_id={} | error_type={}",
+                                   command.request_id, type(exc).__name__)
+            if query_ocr is not None and has_query_images:
                 try:
                     agent_snapshot["models"].update(await self._model_resolver.resolve({"query_ocr": query_ocr}))
                 except (LookupError, RuntimeError, ValueError) as exc:

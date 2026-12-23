@@ -435,7 +435,7 @@ def bind_discovery_parameters(
         tool = tool_index[action.tool_id]
         discovery_tool_id = str(tool.get("discovery_tool_id") or "").strip()
         if discovery_tool_id not in discovery_cache:
-            discovery_cache[discovery_tool_id] = _discovery_observation(
+            discovery_cache[discovery_tool_id] = discovery_observation(
                 tool_results, discovery_tool_id
             )
         bound, status = _bind_action_from_input(
@@ -914,7 +914,8 @@ def _iso_datetimes_in_text(text: str | None) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _discovery_observation(tool_results: tuple[dict, ...], discovery_tool_id: str) -> dict:
+def discovery_observation(tool_results: tuple[dict, ...], discovery_tool_id: str) -> dict:
+    """提取真实发现结果及其可用于参数绑定的时间戳。"""
     found = False
     failed = False
     columns: list[dict] = []

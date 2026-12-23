@@ -1,0 +1,36 @@
+# 独立非生产演练机或专用 Docker 容器示例（同宿主须提供容器隔离证明），替换资源 UUID、Target UUID、machine_id、路径、对象和容量。
+# 不使用生产凭据；每个执行进程只登记本机允许的工具和本地边界。
+[aiops.worker]
+protection_backup_only = false
+network_backup_only = false
+network_backup_enabled = false
+
+[aiops.local_drills."00000000-0000-7000-8000-000000000001"]
+source_target_id = "00000000-0000-7000-8000-000000000002"
+machine_id = "00000000000000000000000000000000"
+os_user = "oracle"
+tool = "RMAN_REMOTE"
+destination_key = "drill-ora19-01"
+oracle_home = "/opt/oracle/product/19c/dbhome_1"
+oracle_sid = "DRILL19"
+auxiliary_database = "DRILL19"
+drill_root = "/srv/aiops-drill/oracle19"
+backup_root = "/mnt/readonly/oracle19"
+required_free_bytes = 107374182400
+verification_objects = ["ERP.ORDERS", "ERP.ORDER_ITEMS"]
+
+# PostgreSQL 替换上述 Oracle 专用的 oracle_home、oracle_sid、auxiliary_database：
+# tool = "PG_BASEBACKUP"
+# executable = "/usr/lib/postgresql/17/bin/pg_verifybackup"
+# postgres_bin = "/usr/lib/postgresql/17/bin"
+# system_identifier = "1234567890123456789"
+# verification_database = "erp"
+# verification_objects = ["public.orders"]
+
+# MySQL 替换上述 Oracle 专用的三个字段：
+# tool = "MYSQLDUMP"
+# executable = "/opt/mysql84/bin/mysql"
+# mysqld_executable = "/opt/mysql84/bin/mysqld"
+# server_id = 102
+# verification_database = "erp"
+# verification_objects = ["erp.orders"]

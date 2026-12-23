@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from aiops_agent.application.conversation_starters import (
     ConversationStarterCatalog,
 )
+from aiops_agent.application.top_sql_window import top_sql_turn_parameters
 from aiops_agent.application.turn_replay import pending_diagnosis_dispatch
 from aiops_agent.application.alert_query import AlertQueryParameters
 from aiops_agent.application.oracle_service_chat import oracle_service_parameters, select_oracle_service_systems
@@ -52,6 +53,7 @@ from platform_core.contracts.aiops import (
     ScopeResolutionV1,
     ScopeType,
     TopologyRelationRefV1,
+    TurnOutputMode,
     TurnPlanStepV1,
     TurnPlanV1,
     CreateOpsRunCommand,
@@ -74,6 +76,7 @@ class DeterministicTurnPlanReceipt:
     starter_id: str
     catalog_version: str
     resolution_receipt: dict[str, Any] | None = None
+    fallback_router_receipt: dict[str, Any] | None = None
 
     def model_dump(self, **_: Any) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -85,6 +88,8 @@ class DeterministicTurnPlanReceipt:
         }
         if self.resolution_receipt is not None:
             payload["resolution_receipt"] = dict(self.resolution_receipt)
+        if self.fallback_router_receipt is not None:
+            payload["fallback_router_receipt"] = dict(self.fallback_router_receipt)
         return payload
 
 
@@ -163,6 +168,13 @@ def _mentioned_business_systems(
 def _capability_scope_db_types(context: dict[str, Any]) -> set[str]:
     """只按与正式范围解析一致的显式系统、资源或可信系统提示筛选候选。"""
     systems = list(context.get("systems") or ())
+    if source := context.get("source_scope"):
+        return {
+            str(resource["database"]["db_type"]).upper()
+            for system in systems for resource in system["resources"]
+            if source["target_id"] and str(resource.get("target_id")) == source["target_id"]
+            and (resource.get("database") or {}).get("db_type")
+        }
     text = str(context.get("question") or "").casefold()
     selected_systems = _mentioned_business_systems(systems, text)
     if not selected_systems:
@@ -429,7 +441,7 @@ class TurnPlannerService:
     async def resume(self, payload: dict) -> dict:
         """用冻结候选恢复同一 Turn；自由文字重新进入结构化规划。"""
         response = dict(payload.get("response") or {})
-        if not response.get("candidate_id"):
+        if not response.get("candidate_id") or payload.get("source_run_id") or payload.get("source_situation_id"):
             return await self.begin(payload)
         domain_id = int(payload["domain_id"])
         turn_id = UUID(str(payload["turn_id"]))
@@ -1066,6 +1078,7 @@ class TurnPlannerService:
             )
             if conversation is None or version is None:
                 raise resource_not_found("Conversation Agent Version")
+            source_scope = await self._source_scope(uow, domain_id, conversation)
             allowed_ids = tuple(
                 await uow.agents.version_business_system_ids(
                     agent_version_id=version_id
@@ -1242,6 +1255,8 @@ class TurnPlannerService:
                 "actor_id": turn.created_by,
                 "policy_snapshot_hash": _hash(policy),
                 "systems": systems,
+                "source_scope": source_scope,
+                "first_turn": int(turn.turn_no) == 1,
                 "context_hint": dict(conversation.context_hint_json or {}),
                 "conversation_starter": dict(
                     dict(payload.get("execution_context") or {}).get(
@@ -1270,51 +1285,30 @@ class TurnPlannerService:
                 policy_snapshot_hash=context["policy_snapshot_hash"],
             ), DeterministicTurnPlanReceipt(starter_id="sql.selection", catalog_version="SQL_SELECTION.v1")
         starter = dict(context.get("conversation_starter") or {})
+        if (
+            not starter and context.get("first_turn")
+            and (context.get("source_scope") or {}).get("alert")
+            and (context.get("execution_context") or {}).get("interaction_mode") != "AUTONOMOUS"
+        ):
+            if AIOpsCapability.ACTIVE_DIAGNOSIS.value not in context["capabilities"]:
+                raise validation_failed("当前 Agent 未授权主动诊断")
+            return TurnPlanV1(
+                turn_id=context["turn_id"], revision_no=context["plan_revision"],
+                requested_capabilities=(AIOpsCapability.ACTIVE_DIAGNOSIS,),
+                requires_active_diagnosis=True,
+                steps=(TurnPlanStepV1(
+                    step_id="s1", capability=AIOpsCapability.ACTIVE_DIAGNOSIS,
+                    objective="沿用告警来源数据库核验诊断证据", scope_type=ScopeType.RESOURCE,
+                ),),
+                policy_snapshot_hash=context["policy_snapshot_hash"],
+            ), DeterministicTurnPlanReceipt(starter_id="situation.continue", catalog_version="SITUATION_CONTINUATION.v1")
         resolution_receipt = None
         if not starter:
             starter, resolution_receipt = (
                 await self._resolve_natural_language_capability(context)
             )
-            if starter:
-                context["conversation_starter"] = starter
         if starter:
-            if AIOpsCapability.ACTIVE_DIAGNOSIS.value not in {
-                str(item) for item in context["capabilities"]
-            }:
-                raise validation_failed(
-                    "当前 Agent 版本未授权执行该诊断功能入口"
-                )
-            starter_id = str(starter.get("starter_id") or "").strip()
-            catalog_version = str(
-                starter.get("catalog_version") or ""
-            ).strip()
-            if not starter_id or not catalog_version:
-                raise validation_failed("冻结的诊断功能入口上下文不完整")
-            title = str(starter.get("title") or starter_id)
-            plan = TurnPlanV1(
-                turn_id=context["turn_id"],
-                revision_no=context["plan_revision"],
-                requested_capabilities=(AIOpsCapability.ACTIVE_DIAGNOSIS,),
-                requires_active_diagnosis=True,
-                steps=(
-                    TurnPlanStepV1(
-                        step_id="s1",
-                        capability=AIOpsCapability.ACTIVE_DIAGNOSIS,
-                        objective=f"执行功能入口“{title}”",
-                        scope_type=ScopeType.RESOURCE,
-                        parameters={
-                            "starter_id": starter_id,
-                            "catalog_version": catalog_version,
-                        },
-                    ),
-                ),
-                policy_snapshot_hash=context["policy_snapshot_hash"],
-            )
-            return plan, DeterministicTurnPlanReceipt(
-                starter_id=starter_id,
-                catalog_version=catalog_version,
-                resolution_receipt=resolution_receipt,
-            )
+            return self._starter_plan(context, starter, resolution_receipt=resolution_receipt)
         if not all(
             (self._structured_model, self._prompt_registry, self._model_resolver)
         ):
@@ -1323,6 +1317,10 @@ class TurnPlannerService:
         if not model_id:
             raise validation_failed("AIOps Agent 必须配置 models.planner_llm")
         prompt = await self._prompt_registry.resolve("turn_router")
+        evidence_routes = self._conversation_starter_catalog.specialized_evidence_routes()
+        reference_time = datetime.fromisoformat(context["reference_time"]) if context.get("reference_time") else datetime.now(UTC)
+        if reference_time.tzinfo is None:
+            reference_time = reference_time.replace(tzinfo=UTC)
         result = await self._structured_model.generate_structured(
             purpose="aiops_turn_router",
             output_model=TurnPlanV1,
@@ -1343,7 +1341,11 @@ class TurnPlannerService:
                         "policy": "查询当前健康或当前告警使用CURRENT，默认仅最近1小时观测且未恢复/未关闭的入库告警；不混入旧记录。用户明确查历史、已恢复或指定过去时段时使用HISTORY，默认最近24小时。用户指定的时间统一填入time_range，可按status/severity筛选；不得因会话历史存在旧告警就改为历史查询。入库信号不是实时重查，RESOLVED表示告警恢复，不是人工处置完成。",
                     },
                 },
-                "reference_time": datetime.now(UTC).isoformat(),
+                "reference_time": reference_time.isoformat(),
+                "specialized_evidence_routes": {
+                    "policy": "使用目录中的 evidence_kinds 标记所需证据，显式参数按 parameter_schema 填写。普通监控总览不提供这些证据。",
+                    "routes": list(evidence_routes),
+                },
                 "trusted_context_hint": context["context_hint"],
                 "recent_conversation_context": context.get(
                     "recent_conversation_context", []
@@ -1394,7 +1396,102 @@ class TurnPlannerService:
             raise validation_failed("规划器返回了错误的计划版本")
         if plan.policy_snapshot_hash != context["policy_snapshot_hash"]:
             raise validation_failed("规划器返回的策略快照不一致")
+        starter = self._route_specialized_evidence(
+            context, plan, evidence_routes, reference_time=reference_time
+        )
+        if starter:
+            return self._starter_plan(
+                context, starter, resolution_receipt=resolution_receipt,
+                fallback_plan=plan, fallback_router_receipt=result.receipt.model_dump(mode="json"),
+            )
         return plan, result.receipt
+
+    @staticmethod
+    def _starter_plan(
+        context: dict[str, Any],
+        starter: dict[str, Any],
+        *,
+        resolution_receipt: dict[str, Any] | None,
+        fallback_plan: TurnPlanV1 | None = None,
+        fallback_router_receipt: dict[str, Any] | None = None,
+    ) -> tuple[TurnPlanV1, DeterministicTurnPlanReceipt]:
+        capability = AIOpsCapability.ACTIVE_DIAGNOSIS
+        if capability.value not in {str(item) for item in context["capabilities"]}:
+            raise validation_failed("当前 Agent 版本未授权执行该诊断功能入口")
+        starter_id = str(starter.get("starter_id") or "").strip()
+        catalog_version = str(starter.get("catalog_version") or "").strip()
+        if not starter_id or not catalog_version:
+            raise validation_failed("冻结的诊断功能入口上下文不完整")
+        base = fallback_plan.model_dump() if fallback_plan is not None else {}
+        if fallback_plan is not None:
+            # 错误的监控计划可能没有诊断额度。单入口转换只补足一次运行，
+            # 其余预算仍沿用原计划，且此处已经通过 Agent 主动诊断授权校验。
+            base["budget"]["max_diagnosis_runs"] = max(1, fallback_plan.budget.max_diagnosis_runs)
+        title = str(starter.get("title") or starter_id)
+        # 保留已校验的时间与输出形式，仅替换无法兑现证据的步骤。
+        plan = TurnPlanV1.model_validate({
+            **base,
+            "turn_id": context["turn_id"],
+            "revision_no": context["plan_revision"],
+            "requested_capabilities": (capability,),
+            "requires_active_diagnosis": True,
+            "steps": (
+                TurnPlanStepV1(
+                    step_id="s1", capability=capability, objective=f"执行功能入口“{title}”",
+                    scope_type=ScopeType.RESOURCE,
+                    requested_evidence_kinds=(
+                        fallback_plan.steps[0].requested_evidence_kinds if fallback_plan is not None else ()
+                    ),
+                    parameters={"starter_id": starter_id, "catalog_version": catalog_version},
+                ),
+            ),
+            "policy_snapshot_hash": context["policy_snapshot_hash"],
+        })
+        context["conversation_starter"] = starter
+        return plan, DeterministicTurnPlanReceipt(
+            starter_id=starter_id, catalog_version=catalog_version,
+            resolution_receipt=resolution_receipt, fallback_router_receipt=fallback_router_receipt,
+        )
+
+    def _route_specialized_evidence(
+        self, context: dict[str, Any], plan: TurnPlanV1,
+        routes: tuple[dict[str, Any], ...], *, reference_time: datetime,
+    ) -> dict[str, Any] | None:
+        matched = []
+        unsupported_monitoring = False
+        for step in plan.steps:
+            monitoring = step.capability == AIOpsCapability.MONITORING_QUERY
+            # 仅转换单项列表请求；诊断或多步骤分析仍由通用调查处理。
+            diagnosis_list = (
+                step.capability == AIOpsCapability.ACTIVE_DIAGNOSIS
+                and plan.output_mode == TurnOutputMode.TABLE
+            )
+            if not (monitoring or diagnosis_list):
+                continue
+            kinds = {kind.strip().casefold() for kind in step.requested_evidence_kinds}
+            for route in routes:
+                route_kinds = set(route["evidence_kinds"])
+                if kinds & route_kinds:
+                    unsupported_monitoring |= monitoring
+                    if len(plan.steps) == 1 and kinds <= route_kinds:
+                        matched.append((step, route))
+        if len(matched) != 1:
+            if unsupported_monitoring:
+                raise validation_failed("监控总览无法同时提供专用证据，请将专用查询分开提问")
+            return None
+        step, route = matched[0]
+        if not set(route["required_capabilities"]) <= set(context["capabilities"]):
+            raise validation_failed(f"当前 Agent 未授权查询 {route['title']}")
+        db_types = _capability_scope_db_types(context)
+        if not db_types or not db_types <= set(route["supported_db_types"]):
+            raise validation_failed(f"当前授权资源范围不支持查询 {route['title']}")
+        try:
+            parameters = top_sql_turn_parameters(dict(step.parameters), plan.time_range, now=reference_time)
+        except ValueError as exc:
+            raise validation_failed(str(exc)) from exc
+        return self._conversation_starter_catalog.freeze_natural_language(
+            capability_id=route["capability_id"], parameters=parameters, supported_db_types=db_types
+        )
 
     async def _resolve_natural_language_capability(
         self, context: dict[str, Any]
@@ -1475,6 +1572,7 @@ class TurnPlannerService:
                 capability_id=resolution.capability_id,
                 parameters=parameters,
                 supported_db_types=db_types,
+                reference_time=reference_time,
             )
         except AIOpsApplicationError as exc:
             if exc.code != "OPS_VALIDATION_FAILED":
@@ -1501,6 +1599,8 @@ class TurnPlannerService:
                 {"execution_targets": []},
                 None,
             )
+        if source := context.get("source_scope"):
+            return self._resolve_source_scope(context, requested, source)
         systems = list(context["systems"])
         if is_scheduled_inspection(context):
             scope, internal = self._resolved_scope(
@@ -1592,6 +1692,66 @@ class TurnPlannerService:
             tuple(basis),
             active,
         )
+        return scope, internal, None
+
+    @staticmethod
+    async def _source_scope(uow, domain_id, conversation) -> dict[str, Any] | None:
+        """从已持久化的来源查回 Target，不信任网页、模型或澄清候选提供的目标。"""
+        source_type = getattr(conversation, "source_type", None)
+        if source_type == "RUN":
+            source = await uow.runs.get_run_scoped(
+                ops_run_id=conversation.source_run_id, domain_id=domain_id,
+            )
+            target_id = source.target_id if source is not None else None
+            situation_id = getattr(source, "situation_id", None)
+            if situation_id is not None:
+                situation = await uow.situations.get_situation_scoped(
+                    situation_id=situation_id, domain_id=domain_id,
+                )
+                if situation is None or situation.target_id != target_id:
+                    target_id = None
+            saved = dict((source.plan_snapshot_json or {}).get("scope_resolution") or {}) if source else {}
+            preferred = [
+                str(item["business_system_id"]) for item in saved.get("business_systems", ())
+                if isinstance(item, dict) and item.get("business_system_id")
+            ]
+            return {"target_id": str(target_id) if target_id else None, "preferred_system_ids": preferred,
+                    "alert": situation_id is not None}
+        if source_type == "SITUATION":
+            source = await uow.situations.get_situation_scoped(
+                situation_id=conversation.source_situation_id, domain_id=domain_id,
+            )
+            return {"target_id": str(source.target_id) if source else None, "preferred_system_ids": [],
+                    "alert": True}
+        return None
+
+    def _resolve_source_scope(self, context, requested, source):
+        authorization_hash = context["policy_snapshot_hash"]
+        target_id = source["target_id"]
+        selection = context.get("sql_selection") or {}
+        selected = [
+            {**system, "resources": [item for item in system["resources"]
+                if str(item.get("target_id")) == target_id], "relations": []}
+            for system in context["systems"]
+            if target_id and any(str(item.get("target_id")) == target_id for item in system["resources"])
+        ]
+        if not selected or (selection and selection.get("target_id") != target_id):
+            return (ScopeResolutionV1(
+                status=ScopeResolutionStatus.DENIED, scope_type=ScopeType.RESOURCE,
+                resolution_basis=("SOURCE_TARGET_OUT_OF_SCOPE",),
+                authorization_snapshot_hash=authorization_hash,
+            ), {"execution_targets": []}, None)
+        preferences = source["preferred_system_ids"]
+        system = min(selected, key=lambda item: (
+            preferences.index(item["business_system_id"]) if item["business_system_id"] in preferences else len(preferences),
+            item["business_system_id"],
+        ))
+        scope, internal = self._resolved_scope(
+            [system], "", authorization_hash, ("VERIFIED_SOURCE_TARGET",),
+            AIOpsCapability.ACTIVE_DIAGNOSIS in requested,
+        )
+        if scope.status == ScopeResolutionStatus.RESOLVED:
+            scope = scope.model_copy(update={"scope_type": ScopeType.RESOURCE})
         return scope, internal, None
 
     def _clarification_scope(

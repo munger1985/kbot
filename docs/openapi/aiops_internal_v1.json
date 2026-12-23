@@ -6839,6 +6839,107 @@
         "title": "DiagnosticSourceSummary",
         "type": "object"
       },
+      "DrillEnvironment": {
+        "additionalProperties": false,
+        "properties": {
+          "authorized": {
+            "default": false,
+            "title": "Authorized",
+            "type": "boolean"
+          },
+          "available_bytes": {
+            "title": "Available Bytes",
+            "type": "integer"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "hostname": {
+            "title": "Hostname",
+            "type": "string"
+          },
+          "instance": {
+            "title": "Instance",
+            "type": "string"
+          },
+          "key": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "objects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "required_bytes": {
+            "title": "Required Bytes",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tool": {
+            "enum": [
+              "RMAN",
+              "RMAN_REMOTE",
+              "RMAN_SCRIPT",
+              "RMAN_SSH",
+              "PGBACKREST",
+              "XTRABACKUP",
+              "PG_BASEBACKUP",
+              "MYSQLDUMP"
+            ],
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "tool",
+          "instance",
+          "path",
+          "hostname",
+          "available_bytes",
+          "required_bytes",
+          "objects",
+          "checked_at",
+          "status"
+        ],
+        "title": "DrillEnvironment",
+        "type": "object"
+      },
+      "DrillObjectRule": {
+        "additionalProperties": false,
+        "properties": {
+          "minimum_rows": {
+            "default": 1,
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Minimum Rows",
+            "type": "integer"
+          },
+          "name": {
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,62}\\.[a-zA-Z_][a-zA-Z0-9_]{0,62}$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DrillObjectRule",
+        "type": "object"
+      },
       "EditReportRequest": {
         "additionalProperties": false,
         "description": "内部调用携带当前报告版本，避免并发覆盖。",
@@ -17945,14 +18046,62 @@
       "ProtectionBackupScheduleChange": {
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "default": "SCHEDULE",
+            "enum": [
+              "SCHEDULE",
+              "CHECK",
+              "FULL",
+              "STOP_EVIDENCE",
+              "REVIEW_STOP"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "blocked_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Run Id"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{2,95}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
           },
           "expected_revision": {
             "minimum": 1.0,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
           }
         },
         "required": [
@@ -18114,6 +18263,19 @@
             ],
             "title": "Oracle Backup Scope"
           },
+          "retention_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          },
           "storage_key": {
             "anyOf": [
               {
@@ -18178,14 +18340,65 @@
       "ProtectionDrillScheduleChange": {
         "additionalProperties": false,
         "properties": {
+          "confirmation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Id"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "environment_action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "AUTHORIZE",
+                  "DISABLE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Action"
+          },
+          "environment_key": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Key"
           },
           "expected_revision": {
             "minimum": 1.0,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "stop_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Run Id"
           }
         },
         "required": [
@@ -18394,6 +18607,18 @@
             ],
             "title": "Backup Timeout Seconds"
           },
+          "drill_backup_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill Backup Id"
+          },
           "drill_destination_key": {
             "anyOf": [
               {
@@ -18405,6 +18630,20 @@
               }
             ],
             "title": "Drill Destination Key"
+          },
+          "drill_immediate": {
+            "default": false,
+            "title": "Drill Immediate",
+            "type": "boolean"
+          },
+          "drill_rules": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DrillObjectRule"
+            },
+            "maxItems": 16,
+            "title": "Drill Rules",
+            "type": "array"
           },
           "drill_schedule": {
             "anyOf": [
@@ -18442,6 +18681,19 @@
               }
             ],
             "title": "Restore Template Key"
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
           },
           "schedule_window_seconds": {
             "default": 900,
@@ -18543,6 +18795,14 @@
             ],
             "title": "Backup Preflight Status"
           },
+          "backup_sets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ProtectionRunSummary"
+            },
+            "title": "Backup Sets",
+            "type": "array"
+          },
           "backup_template_key": {
             "anyOf": [
               {
@@ -18607,12 +18867,52 @@
             ],
             "title": "Db Version"
           },
+          "drill_confirmation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill Confirmation Id"
+          },
+          "drill_environments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DrillEnvironment"
+            },
+            "title": "Drill Environments",
+            "type": "array"
+          },
+          "drill_history": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ProtectionRunSummary"
+            },
+            "title": "Drill History",
+            "type": "array"
+          },
+          "drill_preflight_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill Preflight Reason"
+          },
           "drill_preflight_status": {
             "anyOf": [
               {
                 "enum": [
                   "PENDING",
-                  "REJECTED"
+                  "REJECTED",
+                  "READY"
                 ],
                 "type": "string"
               },
@@ -18621,6 +18921,17 @@
               }
             ],
             "title": "Drill Preflight Status"
+          },
+          "drill_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill Total"
           },
           "has_backup_identity": {
             "default": false,
@@ -18843,6 +19154,60 @@
       "ProtectionRunSummary": {
         "additionalProperties": false,
         "properties": {
+          "artifact_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Bytes"
+          },
+          "artifact_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Digest"
+          },
+          "artifact_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Reference"
+          },
+          "artifact_tool": {
+            "anyOf": [
+              {
+                "enum": [
+                  "RMAN",
+                  "RMAN_REMOTE",
+                  "RMAN_SCRIPT",
+                  "RMAN_SSH",
+                  "PGBACKREST",
+                  "XTRABACKUP",
+                  "PG_BASEBACKUP",
+                  "MYSQLDUMP"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Tool"
+          },
           "backup_kind": {
             "anyOf": [
               {
@@ -18892,6 +19257,101 @@
               }
             ],
             "title": "Completed At"
+          },
+          "drill_candidate": {
+            "default": false,
+            "title": "Drill Candidate",
+            "type": "boolean"
+          },
+          "drill_coordinate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill Coordinate"
+          },
+          "drill_environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill Environment"
+          },
+          "drill_isolated": {
+            "default": false,
+            "title": "Drill Isolated",
+            "type": "boolean"
+          },
+          "drill_media_verified": {
+            "default": false,
+            "title": "Drill Media Verified",
+            "type": "boolean"
+          },
+          "drill_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill Reason"
+          },
+          "drill_restore_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drill Restore Seconds"
+          },
+          "drill_shutdown": {
+            "default": false,
+            "title": "Drill Shutdown",
+            "type": "boolean"
+          },
+          "drill_stages": {
+            "default": [],
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Drill Stages",
+            "type": "array"
+          },
+          "drill_verified_objects": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Drill Verified Objects",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
           },
           "message": {
             "anyOf": [
@@ -18961,8 +19421,32 @@
             "title": "Scheduled At",
             "type": "string"
           },
+          "source_backup_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Backup Id"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
           "status": {
             "enum": [
+              "QUEUED",
               "RUNNING",
               "SUCCEEDED",
               "FAILED",
@@ -18971,6 +19455,28 @@
               "UNKNOWN"
             ],
             "title": "Status",
+            "type": "string"
+          },
+          "stop_evidence_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Evidence Ref"
+          },
+          "trigger": {
+            "default": "SCHEDULE",
+            "enum": [
+              "SCHEDULE",
+              "CHECK",
+              "FULL",
+              "IMPORT"
+            ],
+            "title": "Trigger",
             "type": "string"
           }
         },
@@ -28350,6 +28856,56 @@
               "format": "uuid",
               "title": "Resource Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reports",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Reports",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "issues",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Issues",
+              "type": "boolean"
             }
           }
         ],

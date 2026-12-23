@@ -303,7 +303,7 @@ class OracleSshBackup:
                 raise BackupPreflightRejected(("BINDING_CHANGED",)) from None
         return self._approval(source, execution, revision, settings, observed)
 
-    async def backup(self, work, invocation, settings):
+    async def backup(self, work, invocation, settings, *, before_write=None):
         binding = work.snapshot["approval"]["binding"]
         try:
             facts = dict(binding.get("source_identity") or {})
@@ -322,6 +322,8 @@ class OracleSshBackup:
         if (_snapshot_binding(approval) != binding or observed.profile != source.profile
             or render_work_backup(settings, work, db_version=source.version) != invocation):
             raise DrillRejected("Oracle SSH 备份绑定或模板发生变化", code="BINDING_CHANGED")
+        if before_write:
+            await before_write()
         try:
             fingerprint = await _call(self._run, execution, identity, source, work.run_id, mode="BACKUP", observed=observed)
         except BackupPreflightRejected as exc:

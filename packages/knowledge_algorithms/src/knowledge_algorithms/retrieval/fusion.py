@@ -11,10 +11,12 @@ from ..contracts.identity import EvidenceKey, RetrievalSnapshot, nonempty
 class NativeHit:
     key: EvidenceKey
     score: float
+    literal_matches: int = 0
 
     def __post_init__(self) -> None:
         require(self.key.projection_ref is not None, "检索候选必须绑定确切投影")
         require(math.isfinite(self.score), "原生分数必须有限")
+        require(type(self.literal_matches) is int and self.literal_matches >= 0, "原句命中数无效")
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,11 +80,11 @@ def merge_channel_shards(shards: tuple[ChannelShard, ...]) -> RankedChannel:
     for shard in shards:
         for hit in shard.hits:
             previous = by_key.get(hit.key)
-            require(previous is None or previous.score == hit.score,
+            require(previous is None or previous == hit,
                     "相同通道同一证据分数矛盾", stage="merge")
             by_key[hit.key] = hit
     ordered = sorted(by_key.values(), key=lambda hit: (
-        -hit.score if first.higher_is_better else hit.score, hit.key.stable_key))
+        -hit.literal_matches, -hit.score if first.higher_is_better else hit.score, hit.key.stable_key))
     return RankedChannel(first.channel_key, first.signal_family, first.snapshot,
                          tuple(ordered), any(s.approximate for s in shards),
                          all(s.exhausted for s in shards),

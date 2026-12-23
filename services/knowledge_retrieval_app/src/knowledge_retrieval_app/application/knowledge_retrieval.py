@@ -166,6 +166,8 @@ class KnowledgeRetrievalService:
         text_only = not query.image_handles and set(query.output_types) <= {"TEXT", "TABLE"}
         # 文字找图与普通文字问答只展开主结果。附件、图文混合和覆盖目标仍使用完整候选。
         images_only = not query.image_handles and set(query.output_types) <= {"FIGURE", "PHOTO", "REGION", "PAGE"}
+        backend.diversify_images = (independent_modalities and not direct and query.mode == QueryMode.RELEVANCE
+                                    and not set(query.output_types) <= {"TEXT", "TABLE"})
         primary_only = direct or (independent_modalities and (text_only or images_only) and not targets)
         evidence = await RetrievalEngine(backend, gateway).retrieve(
             query, scope, profile, targets=targets, primary_relations_only=primary_only,

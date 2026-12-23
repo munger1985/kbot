@@ -29,6 +29,13 @@ def lexical_tokens(text: str) -> tuple[str, ...]:
     return tuple(result)
 
 
+def literal_text(text: str) -> str:
+    """对齐截图与正文，忽略排版差异但保留数字区间和小数的区别。"""
+    value = "".join(unicodedata.normalize("NFKC", text).casefold().split())
+    value = re.sub(r"(?<=\d)[‐‑‒–—−~](?=\d)", "-", value)
+    return re.sub(r"[^\w.-]|_|(?<!\d)[.-]|[.-](?!\d)", "", value)
+
+
 def is_orphan_letter(indexed, query: QueryInput) -> bool:
     """不是本次查找对象的独立字母不应以正文命中；保留原始索引和页内上下文。"""
     unit = indexed.projected.unit
@@ -138,11 +145,16 @@ class ExactIndex:
     def search(self, request: ChannelRequest, *, image_sha256=None, visual_hash=None, candidate_filter=None):
         channel, scores = request.channel, []
         query_terms = Counter(self.tokenizer(request.query.text or ""))
+        phrases = set(filter(None, map(literal_text, request.query.image_text_phrases or ()))) if channel.kind == "LEXICAL" else set()
         for indexed in self.units:
             if not self.eligible(indexed, request.query) or (candidate_filter and not candidate_filter(indexed)):
                 continue
             score = None
+            literal_matches = 0
             if channel.kind == "LEXICAL":
+                if phrases:
+                    body = literal_text(indexed.projected.unit.text)
+                    literal_matches = sum(phrase in body for phrase in phrases)
                 terms = self.terms[indexed.key]
                 length = sum(terms.values())
                 score = 0.0
@@ -155,7 +167,7 @@ class ExactIndex:
                     denominator = count + self.k1 * (
                         1 - self.b + self.b * length / max(self.average_length, 1))
                     score += query_count * inverse * count * (self.k1 + 1) / denominator
-                if score == 0:
+                if score == 0 and not literal_matches:
                     continue
             elif channel.kind in {"DENSE", "MULTIVECTOR"}:
                 spec = channel.representation_spec
@@ -172,8 +184,8 @@ class ExactIndex:
                     score = 1 - (visual_hash ^ indexed.visual_hash).bit_count() / 64
             if score is not None:
                 require(math.isfinite(score), "召回分数溢出")
-                scores.append(NativeHit(indexed.key, score))
-        return tuple(sorted(scores, key=lambda hit: (-hit.score, hit.key.stable_key)))
+                scores.append(NativeHit(indexed.key, score, literal_matches))
+        return tuple(sorted(scores, key=lambda hit: (-hit.literal_matches, -hit.score, hit.key.stable_key)))
 
     def ordered(self, query):
         values = [unit for unit in self.units if self.eligible(unit, query)]

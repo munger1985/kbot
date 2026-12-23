@@ -40,6 +40,7 @@ class BackupPreset:
 _NETWORK_ENGINE = {"PG_BASEBACKUP": "POSTGRESQL", "MYSQLDUMP": "MYSQL", "RMAN_REMOTE": "ORACLE"}
 _PRESETS = {
     ("RMAN_REMOTE", "19c"): BackupPreset("rman.oracle19c.network-backup", "1", "Oracle 19c SQL*Plus 和 RMAN"),
+    ("RMAN_REMOTE", "26ai"): BackupPreset("rman.oracle26ai.network-backup", "1", "Oracle 26ai SQL*Plus 和 RMAN"),
     **{
         (tool, version): BackupPreset(
             f"rman.oracle{version}.{mode}-backup", "1", f"Oracle 服务端 {version} SQL*Plus 和 RMAN",

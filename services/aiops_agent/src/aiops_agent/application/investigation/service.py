@@ -3971,6 +3971,8 @@ class TurnPlanningService:
                 "诊断模型服务暂时不可用，本轮没有执行诊断工具。"
                 "请稍后重新发送问题。"
             )
+        if error_code == "AIOPS_INVESTIGATION_PLAN_TIMEOUT":
+            return "调查计划超时，本轮没有执行诊断工具。请重试，或缩小需要核验的范围。"
         if error_code == "AIOPS_INVESTIGATION_PLAN_INTERNAL_ERROR":
             return (
                 "调查计划处理发生内部错误，本轮没有执行诊断工具。"
@@ -4139,6 +4141,7 @@ class TurnPlanningService:
                 if source is not None:
                     sources.append(source)
             source_run_evidence = None
+            source_situation_id = dict(run.plan_snapshot_json or {}).get("source_situation_id")
             source_run_id = dict(run.plan_snapshot_json or {}).get(
                 "source_run_id"
             )
@@ -4146,6 +4149,9 @@ class TurnPlanningService:
                 source_run = await uow.runs.get_run(
                     ops_run_id=UUID(str(source_run_id))
                 )
+                if source_run is None or int(source_run.domain_id) != domain_id or source_run.target_id != target.target_id:
+                    raise InvestigationPlanValidationError("来源诊断与当前授权数据库不一致，已停止取证")
+                source_situation_id = source_situation_id or getattr(source_run, "situation_id", None)
                 source_artifact = (
                     await uow.runs.get_artifact(
                         artifact_id=source_run.final_artifact_id
@@ -4164,15 +4170,20 @@ class TurnPlanningService:
                         "captured_at": source_artifact.created_at.isoformat(),
                         "payload": source_artifact.payload_json,
                     }
-            source_situation_id = dict(run.plan_snapshot_json or {}).get(
-                "source_situation_id"
-            )
-            if source_situation_id and source_run_evidence is None:
+            if source_situation_id:
                 situation = await uow.situations.get_situation_scoped(
                     situation_id=UUID(str(source_situation_id)),
                     domain_id=domain_id,
                 )
-                if situation is not None and situation.target_id == target.target_id:
+                if situation is None or situation.target_id != target.target_id:
+                    raise InvestigationPlanValidationError("告警与当前授权数据库不一致，已停止取证")
+                if source_run_evidence is not None:
+                    source_run_evidence["source_situation_id"] = str(situation.situation_id)
+                    source_run_evidence["situation_context"] = {
+                        "title": situation.title, "severity": situation.severity, "status": situation.status,
+                        "observed_at": situation.last_observed_at.isoformat(),
+                    }
+                else:
                     signal_events = await uow.situations.list_events_for_situation(
                         situation_id=situation.situation_id,
                         limit=32,
@@ -4730,6 +4741,28 @@ class TurnPlanningService:
             await uow.commit()
             return replace(context, upload_artifact_ids=tuple(persisted))
 
+    @classmethod
+    async def _build_prior_sql_artifact(cls, *, uow, run, turn, payload):
+        from aiops_agent.application.investigation.prior_sql_replay import (
+            ARTIFACT_TYPE, KEY, SCHEMA, prior_sql_security_level, validate_prior_sql_payload,
+        )
+
+        level = None
+        if await validate_prior_sql_payload(uow=uow, run=run, turn=turn, payload=payload):
+            level = await prior_sql_security_level(uow=uow, payload=payload)
+        common = {
+            "ops_run_id": run.ops_run_id, "artifact_key": KEY,
+            "producer": "aiops.prior-turn-linker", "trust_level": "SOURCE_VERIFIED",
+        }
+        if level is None:
+            return cls._artifact(
+                **common, artifact_type="PRIOR_SQL_UNAVAILABLE",
+                schema_version="PRIOR_SQL_UNAVAILABLE.v1", payload={"code": "PRIOR_SQL_SOURCE_UNAVAILABLE"},
+            )
+        artifact = cls._artifact(**common, artifact_type=ARTIFACT_TYPE, schema_version=SCHEMA, payload=payload)
+        artifact.security_level = level
+        return artifact
+
     async def _persist(
         self,
         *,
@@ -4834,22 +4867,13 @@ class TurnPlanningService:
                 if context.source_run_evidence is not None
                 else None
             )
-            prior_sql_artifact = (
-                self._artifact(
-                    ops_run_id=run.ops_run_id, artifact_key="turn-prior-sql-evidence:1",
-                    artifact_type="PRIOR_TURN_SQL_EVIDENCE", schema_version="PRIOR_TURN_SQL_EVIDENCE.v1",
-                    payload=context.prior_sql_evidence, producer="aiops.prior-turn-linker", trust_level="SOURCE_VERIFIED",
-                ) if context.prior_sql_evidence and investigation.task_frame.diagnostic_profile in {DiagnosticProfile.SINGLE_SQL_PERFORMANCE, DiagnosticProfile.SQL_COMPARISON} else None
-            )
-            if prior_sql_artifact is not None:
-                from aiops_agent.application.investigation.prior_sql_replay import validate_prior_sql_payload, prior_sql_security_level
-                if not await validate_prior_sql_payload(uow=uow, run=run, turn=turn, payload=context.prior_sql_evidence):
-                    prior_sql_artifact = self._artifact(ops_run_id=run.ops_run_id,
-                        artifact_key="turn-prior-sql-evidence:1", artifact_type="PRIOR_SQL_UNAVAILABLE",
-                        schema_version="PRIOR_SQL_UNAVAILABLE.v1", payload={"code": "PRIOR_SQL_SOURCE_UNAVAILABLE"},
-                        producer="aiops.prior-turn-linker", trust_level="SOURCE_VERIFIED")
-                else:
-                    prior_sql_artifact.security_level = await prior_sql_security_level(uow=uow, payload=context.prior_sql_evidence)
+            prior_sql_artifact = None
+            if context.prior_sql_evidence and investigation.task_frame.diagnostic_profile in {
+                DiagnosticProfile.SINGLE_SQL_PERFORMANCE, DiagnosticProfile.SQL_COMPARISON,
+            }:
+                prior_sql_artifact = await self._build_prior_sql_artifact(
+                    uow=uow, run=run, turn=turn, payload=context.prior_sql_evidence,
+                )
             recovery_assurance_artifact = (
                 self._artifact(
                     ops_run_id=run.ops_run_id,

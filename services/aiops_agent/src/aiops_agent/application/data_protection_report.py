@@ -74,7 +74,7 @@ def drill_report_input(run):
         recovery_coordinate=result.get("recovery_coordinate"),
         recovered_at_earliest=_time(result.get("recovered_at_earliest")),
         recovered_at_latest=_time(result.get("recovered_at_latest")),
-        database_verified=verified, latest_recovery_scenario=True,
+        database_verified=verified, latest_recovery_scenario=not settings.get("drill_backup_id"),
     )
     recommendation_args = []
     system_results = []
@@ -95,20 +95,29 @@ def drill_report_input(run):
         target_rto=settings.get("rto_seconds") if historical else None,
         target_rpo=settings.get("rpo_seconds") if historical else None,
     )
-    claimed = _time(run.snapshot_json["claimed_at"])
+    claimed = _time(run.snapshot_json.get("claimed_at"))
     stages = {key: result.get(key) for key in ("retrieval_seconds", "restore_seconds", "verification_seconds")}
-    stages["queue_seconds"] = int((claimed - t0).total_seconds())
+    stages["queue_seconds"] = int((claimed - t0).total_seconds()) if claimed else None
     artifact = run.snapshot_json.get("backup") or {}
     binding = run.snapshot_json["approval"]["binding"]
     return {
         "schema_version": "RECOVERY_DRILL_EVIDENCE.v1", "protection_run_id": str(run.run_id),
         "resource_id": str(run.resource_id), "tool": settings["tool"], "result": run.status,
         "message": result.get("message"), "database_verified": verified, "application_verified": False,
+        "isolation_verified": result.get("isolation_verified") is True,
+        "media_verified": result.get("media_verified") is True,
+        "environment": settings.get("drill_destination_key"),
+        "stage_events": result.get("drill_stages", []),
+        "shutdown_verified": result.get("shutdown_verified") is True,
+        "object_checks": [{"name": name, "minimum_rows": next((
+            rule["minimum_rows"] for rule in settings.get("drill_rules", []) if rule["name"] == name
+        ), 1)} for name in result.get("verified_objects", [])] if verified else [],
+        "verified_object_count": result.get("verification_count", 0) if verified else 0,
         "plan_revision": run.snapshot_json["revision"], "template_key": binding["template_key"],
-        "template_revision": binding["template_revision"], "scenario": "LATEST_PROVEN",
+        "template_revision": binding["template_revision"], "scenario": "SELECTED_BACKUP" if settings.get("drill_backup_id") else "LATEST_PROVEN",
         "simulated_failure_at": t0.isoformat(), "completed_at": run.completed_at.astimezone(UTC).isoformat(),
-        "claimed_at": claimed.isoformat(), "verified_at": result.get("verified_at"),
-        "elapsed_seconds": int((run.completed_at - t0).total_seconds()), "stages": stages,
+        "claimed_at": claimed.isoformat() if claimed else None, "verified_at": result.get("verified_at"),
+        "elapsed_seconds": max(0, int((run.completed_at - t0).total_seconds())), "stages": stages,
         "backup": {key: artifact.get(key) for key in (
             "run_id", "reference", "available_at", "continuous_logs_verified", "kind", "dependencies",
         )},
@@ -150,6 +159,7 @@ async def publish_next_drill_report(*, uow_factory, now):
         raw = _artifact(run_id=run_id, task_id=task_id, key="recovery-drill:evidence", artifact_type="DRILL_EVIDENCE",
                         payload=evidence, at=now)
         t0, ended = _time(evidence["simulated_failure_at"]), _time(evidence["completed_at"])
+        t0 = min(t0, ended)
         title = f"{evidence['tool']} 空库恢复演练报告"
         status = ("READY" if evidence["database_verified"] and evidence["rpo"]["measured_min_seconds"] is not None
                   else "PARTIAL")
@@ -176,6 +186,14 @@ async def publish_next_drill_report(*, uow_factory, now):
                 f"{stages}。报告生成时间不计入 RTO。",
                 f"产物：{backup_description}；连续日志："
                 f"{'已验证' if evidence['backup']['continuous_logs_verified'] is True else '未证明连续'}。",
+                *((
+                    f"指定备份集：{backup_fact['run_id']}；隔离核验：{'通过' if evidence['isolation_verified'] else '未证实'}；"
+                    f"介质复核：{'通过' if evidence['media_verified'] else '未证实'}；已验证业务对象：{evidence['verified_object_count']}。",
+                    f"演练环境：{evidence['environment']}；关停：{'已确认，保留现场' if evidence['shutdown_verified'] else '未确认，请核实现场'}。",
+                    *(f"{check['name']}：{'至少 ' + str(check['minimum_rows']) + ' 条' if check['minimum_rows'] else '表存在'}，通过。"
+                      for check in evidence["object_checks"]),
+                    *(f"{event['at']} · {event['name']}" for event in evidence["stage_events"]),
+                ) if evidence["scenario"] == "SELECTED_BACKUP" else ()),
                 f"验证坐标：{evidence['coordinate_kind'] or '未验证'} {evidence['coordinate'] or ''}。",
                 *((
                     f"{system['display_name']}：{system['rto_text']}{system['rpo_text']}"

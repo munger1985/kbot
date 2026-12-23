@@ -27,6 +27,8 @@ class BackupArtifact:
     end_lsn: int | None = None
     start_lsn: int | None = None
     wal_timeline: int | None = None
+    size_bytes: int | None = None
+    media: dict | None = None
 
 
 FILE_BACKUP_REFERENCE = r"aiops-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"
@@ -109,6 +111,7 @@ class DrillVerification:
 
     def evidence(self, tool: ProtectionTool, *, not_before: datetime, not_after: datetime) -> dict:
         kinds = {"RMAN": {"SCN"}, "PGBACKREST": {"TIMELINE_LSN"}, "XTRABACKUP": {"GTID", "BINLOG"}}
+        kinds.update(RMAN_REMOTE={"SCN"}, PG_BASEBACKUP={"TIMELINE_LSN"}, MYSQLDUMP={"DUMP_SHA256"})
         valid_coordinate = (self.recovery_coordinate_kind in kinds.get(tool, ()) and self.recovery_coordinate
                             and fullmatch(r"[a-zA-Z0-9:._/, -]{1,256}", self.recovery_coordinate))
         verified = bool(

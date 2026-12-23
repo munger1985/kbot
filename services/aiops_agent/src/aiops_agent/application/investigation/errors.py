@@ -56,6 +56,9 @@ class TurnPlanningStageError(RuntimeError):
                 if isinstance(cause, PromptNotFoundError)
                 else "AIOPS_PROMPT_INTEGRITY_ERROR"
             )
+        elif getattr(cause, "code", None) == "MODEL_DEADLINE_EXCEEDED":
+            self.retryable = False
+            self.code = "AIOPS_INVESTIGATION_PLAN_TIMEOUT"
         elif not self.retryable:
             self.code = "AIOPS_SCHEMA_INTEGRITY_ERROR"
         elif getattr(cause, "code", None) == "MODEL_SERVICE_UNAVAILABLE":
@@ -75,6 +78,8 @@ class TurnPlanningStageError(RuntimeError):
             return "database-contract-violation"
         if getattr(cause, "code", None) == "MODEL_SERVICE_UNAVAILABLE":
             return "model-service-unavailable"
+        if getattr(cause, "code", None) == "MODEL_DEADLINE_EXCEEDED":
+            return "planning-budget-exhausted"
         if not isinstance(cause, KeyError) or not cause.args:
             return "not-recorded"
         key = str(cause.args[0])

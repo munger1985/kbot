@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 import time
@@ -20,7 +21,10 @@ from agent_runtime.adapters.app_knowledge import AppEvidenceContentPort
 from agent_runtime.adapters.knowledge_model import KnowledgeEvidenceModelGateway
 from agent_runtime.adapters.knowledge_ocr import read_question_images
 from agent_runtime.adapters.knowledge_recorder import RuntimeKnowledgeArtifactRecorder
-from agent_runtime.application.knowledge_delivery import KnowledgeEvidenceComposer, QuestionImage
+from agent_runtime.application.knowledge_delivery import IMAGE_EVIDENCE_MIME_TYPES, KnowledgeEvidenceComposer, QuestionImage
+from agent_runtime.application.knowledge_image_query import (
+    IMAGE_SOURCE_ANSWER_RULE, knowledge_question, needs_image_text, plan_with_image_text, read_visual_query_text, with_image_text,
+)
 from .knowledge import KnowledgeExecutionBinding, freeze_knowledge_context
 
 
@@ -89,31 +93,48 @@ class RuntimeKnowledgeIntegration:
         client = self.clients[scope.owner_binding_ref].for_delegation(configuration["delegation"])
         auth_context = self.auth_context(context, scope)
         handles = []
-        for image in await self.question_images(context):
+        images = await self.question_images(context)
+        for image in images:
             result = await client.register_query_image({"scope": encode(scope),
                 "image_base64": base64.b64encode(image.data).decode("ascii"), "mime_type": image.mime_type},
                 auth_context=auth_context)
             handles.append(result["image_handle"])
-        text = context.original_input
-        for artifact in context.input_artifacts:
-            if artifact.artifact_type == "CONTEXT_REWRITE":
-                rewritten = (artifact.payload or {}).get("standalone_query")
-                if rewritten:
-                    text = rewritten
-            elif artifact.artifact_type == "DOCUMENT_SCOPE":
-                text = artifact.payload["query"]
-        from agent_runtime.application.knowledge_query import plan_knowledge_query
+        is_knowledge_chat = scope.owner_binding_ref == "knowledge_retrieval"
+        text = knowledge_question(context, use_current_images=is_knowledge_chat and bool(images))
+        from agent_runtime.application.knowledge_query import PlannedImageLookup, PlannedImageQuery, plan_knowledge_query
         prompt = await self.prompts.resolve("agent_runtime.knowledge_query_plan")
         config = self.settings.llm
         client = KnowledgeModelBindingClient(base_url=config.base_url, audience=config.audience,
             caller_service=self.caller, timeout_seconds=config.timeout_seconds)
-        return await plan_knowledge_query(text=text, image_handles=handles,
-            model=context.config_snapshot["agent"]["models"]["context_llm"], prompt=prompt.content,
+        models = context.config_snapshot["agent"]["models"]
+        planning = plan_knowledge_query(text=text, image_handles=handles,
+            model=models["context_llm"], prompt=prompt.content,
             client=client, auth_context=auth_context,
-            text_only=scope.owner_binding_ref == "knowledge_retrieval" and not handles,
-            independent_modalities=scope.owner_binding_ref == "knowledge_retrieval",
-            classify_transcription=scope.owner_binding_ref == "knowledge_retrieval"
-                and "query_ocr" in context.config_snapshot["agent"]["models"])
+            independent_modalities=is_knowledge_chat,
+            original_question=context.original_input,
+            classify_transcription=is_knowledge_chat and "query_ocr" in models)
+        async def recognize():
+            recognized = await self.ocr_question_images(context, images) if models.get("query_ocr") else images
+            texts = [image.ocr_text for image in recognized]
+            unreadable = [i for i, text in enumerate(texts) if not text.strip()]
+            if unreadable and models.get("query_vlm"):
+                endpoint = self.settings.vlm
+                vision = KnowledgeModelBindingClient(base_url=endpoint.base_url, audience=endpoint.audience,
+                    caller_service=self.caller, timeout_seconds=endpoint.timeout_seconds)
+                read_back = await read_visual_query_text(tuple((images[i].mime_type, images[i].data) for i in unreadable),
+                    client=vision, model=models["query_vlm"], auth_context=auth_context)
+                for index, value in zip(unreadable, read_back):
+                    texts[index] = value
+            return texts
+
+        planned, texts = await plan_with_image_text(planning, recognize() if is_knowledge_chat and images else None)
+        if isinstance(planned, PlannedImageLookup):
+            return planned
+        query = planned.query if isinstance(planned, PlannedImageQuery) else planned
+        if not is_knowledge_chat or not needs_image_text(query) or getattr(planned, "transcription_requested", False):
+            return planned
+        query = with_image_text(query, texts)
+        return replace(planned, query=query) if isinstance(planned, PlannedImageQuery) else query
 
     async def question_images(self, context):
         """只读取本轮由会话服务冻结且仍符合摘要的图片附件。"""
@@ -177,19 +198,23 @@ class RuntimeKnowledgeIntegration:
         model = models["query_vlm"] if supports_images else models["composer_llm"]
         config = self.settings.vlm if supports_images else self.settings.llm
         prompt = await self.prompts.resolve("agent_runtime.app_knowledge_compose")
+        instructions = prompt.content + self._agent_context(context)
+        if ((context.config_snapshot["agent"].get("owner_app_id") == "knowledge_retrieval")
+                and (context.config_snapshot.get("client_metadata") or {}).get("query_images")):
+            instructions += IMAGE_SOURCE_ANSWER_RULE
         gateway = KnowledgeEvidenceModelGateway(client=KnowledgeModelBindingClient(base_url=config.base_url,
             audience=config.audience, caller_service=self.caller, timeout_seconds=config.timeout_seconds),
             auth_context=self.auth_context(context),
             model_snapshot_ref=model["config_fingerprint"],
             model_payload={"model_id": model["model_id"], "max_tokens": model["max_tokens"]},
-            system_prompt=prompt.content + self._agent_context(context), supports_images=supports_images)
+            system_prompt=instructions, supports_images=supports_images)
         return KnowledgeEvidenceComposer(tokenizer=ByteUpperBoundTokenizer(),
             image_cost=lambda raw, mime: self.settings.knowledge.image_token_cost, model_gateway=gateway,
             artifact_recorder=RuntimeKnowledgeArtifactRecorder(uow_factory=self.uow_factory, context=context),
             max_payload_bytes=self.settings.knowledge.payload_bytes, max_materialized_items=128, max_cover_states=20000,
             estimate_tokens=lambda item: (self.settings.knowledge.image_token_cost
                                           if item.mime_type.startswith("image/") else item.byte_count),
-            image_mime_types=frozenset({"image/png", "image/jpeg", "image/webp"}) if supports_images else frozenset())
+            image_mime_types=IMAGE_EVIDENCE_MIME_TYPES if supports_images else frozenset())
 
     @staticmethod
     def _agent_context(context):
