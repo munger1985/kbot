@@ -19,6 +19,7 @@ from aiops_agent.application.top_sql_window import top_sql_turn_parameters
 from aiops_agent.application.turn_replay import pending_diagnosis_dispatch
 from aiops_agent.application.alert_query import AlertQueryParameters
 from aiops_agent.application.oracle_service_chat import oracle_service_parameters, select_oracle_service_systems
+from aiops_agent.application.protection_chat import PROTECTION_CONTRACT, protection_answer, protection_kinds
 from aiops_agent.application.exadata_chat import (
     exadata_parameters, exadata_parameter_contract, select_exadata_systems,
 )
@@ -1333,7 +1334,7 @@ class TurnPlannerService:
                 "question": context["question"],
                 "allowed_capabilities": list(context["capabilities"]),
                 "capability_parameter_contracts": {
-                    "MONITORING_QUERY": exadata_parameter_contract(),
+                    "MONITORING_QUERY": {**exadata_parameter_contract(), "data_protection": PROTECTION_CONTRACT},
                     "ACTIVE_DIAGNOSIS": {**{key: value for key, value in exadata_parameter_contract(diagnosis=True).items()
                         if key != "metric_catalog"}, "metric_catalog_ref": "MONITORING_QUERY.metric_catalog"},
                     "ALERT_QUERY": {
@@ -2128,6 +2129,16 @@ class TurnPlannerService:
         results: list[CapabilityResult] = []
         for requested in plan.requested_capabilities:
             capability = AIOpsCapability(requested)
+            if capability == AIOpsCapability.MONITORING_QUERY and (kinds := protection_kinds(plan)):
+                access = {"domain_id": int(internal_scope["runtime_context"]["domain_id"])}
+                try:
+                    answer, evidence, gap = await protection_answer(
+                        self._uow_factory, access, scope, internal_scope, kinds, plan.time_range
+                    )
+                except Exception:
+                    answer, evidence, gap = "数据保护记录暂时无法读取，无法确认备份状态。", (), "PROTECTION_QUERY_FAILED"
+                results.append(CapabilityResult(capability, not gap, answer, gap, evidence=evidence))
+                continue
             adapter = self._capability_adapters.get(
                 capability, self._unsupported_adapter
             )
