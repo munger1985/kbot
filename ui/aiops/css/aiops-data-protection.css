@@ -52,6 +52,9 @@
 /* 壳层将抽屉移到主内容区后，仍由数据保护页控制抽屉宽度。 */
 body.aiops-static-page[data-page="data-protection"] dialog.protection-drawer { width: min(700px, calc(100vw - 24px)); }
 body.aiops-static-page[data-page="data-protection"] dialog.protection-drawer-wide { width: min(1120px, calc(100vw - 24px)); }
+.protection-drawer > .admin-drawer-content { padding: 24px 28px; }
+.protection-drawer > .admin-drawer-content > p { color: var(--muted); line-height: 1.7; }
+@media (max-width: 680px) { .protection-drawer > .admin-drawer-content { padding: 20px 18px; } }
 .protection-context p, .protection-section-head p { margin: 4px 0 0; color: var(--muted); }
 .protection-nav { display: flex; flex-wrap: wrap; gap: 12px; padding: 0 20px; border-bottom: 1px solid var(--line); }
 .protection-nav button { border: 0; border-bottom: 3px solid transparent; padding: 9px 4px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
